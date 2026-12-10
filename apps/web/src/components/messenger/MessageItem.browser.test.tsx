@@ -117,12 +117,9 @@ it("quotes the queued topic message and opens the topic's session", async () => 
   );
   await expect.element(screen.getByRole("status").filter({ hasText: "Queued" })).toBeVisible();
   await expect.element(screen.getByText("再核对一遍")).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Open session", exact: true }));
-  expect(actions.openThreadSession).toHaveBeenCalledExactlyOnceWith(
-    "topic-8",
-    assistant.name,
-    room.title,
-  );
+  await expect
+    .element(screen.getByRole("button", { name: "Open session" }))
+    .not.toBeInTheDocument();
 });
 
 function makeActions(): MxActions {
@@ -255,6 +252,13 @@ it("shows new topic button and Mira-aligned vertical more menu", async () => {
   await userEvent.click(screen.getByRole("button", { name: "更多" }));
   await userEvent.click(page.getByRole("menuitem", { name: "彻底删除" }));
   expect(actions.deleteMessage).toHaveBeenCalledExactlyOnceWith("dm-lead", 12);
+
+  await userEvent.hover(screen.getByText("你好，有什么可以帮你？"));
+  await userEvent.click(screen.getByRole("button", { name: "更多" }));
+  await userEvent.hover(page.getByRole("menuitem", { name: "更多" }));
+  await expect.element(page.getByRole("menuitem", { name: "置顶消息" })).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "复制链接" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("menuitem", { name: "记为事项" })).not.toBeInTheDocument();
 });
 
 it("opens assistant settings on left-click and mentions on right-click in channels only", async () => {
@@ -571,6 +575,170 @@ it("lets bubbles fill narrow streams and floats hover actions over the top-right
   expect(actsRect.top).toBeLessThan(bubbleRect.top);
 });
 
+it("places hover actions beside the outer edge of bubbles in wide streams", async () => {
+  const shortMessage: MxMessage = {
+    seq: 160,
+    roomId: "dm-lead",
+    by: "lead",
+    at: 1_900,
+    text: "好的，有需要随时告诉我。",
+    kind: "answer",
+  };
+  const shortOwnMessage: MxMessage = {
+    seq: 161,
+    roomId: "dm-lead",
+    by: ME,
+    at: 1_950,
+    text: "你好",
+    kind: "text",
+  };
+  const longMessage: MxMessage = {
+    seq: 16,
+    roomId: "dm-lead",
+    by: "lead",
+    at: 2_000,
+    text: "这是一段足够长的回复内容，在宽屏主会话里操作栏紧贴气泡右侧外边，不会遮挡气泡正文，也不会溢出滚动容器。这里再补充一些文字，确保在 900px 宽的容器里也会自动换行。",
+    kind: "answer",
+  };
+  const longOwnMessage: MxMessage = {
+    seq: 17,
+    roomId: "dm-lead",
+    by: ME,
+    at: 2_100,
+    text: "这是自己发送的一段足够长的消息，在宽屏主会话里操作栏紧贴气泡左侧外边，不会遮挡气泡正文或时间戳。这里再补充一些文字，确保在 900px 宽的容器里也会自动换行。",
+    kind: "text",
+  };
+  const actions = makeActions();
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 900, height: 600 }}>
+      <div className="mx-conv-main" style={{ width: "100%", height: "100%" }}>
+        <div className="mx-scroll-wrap">
+          <div className="mx-scroll">
+            <div className="mx-scroll-inner">
+              <MessageItem
+                space={space}
+                message={shortMessage}
+                now={2_000}
+                userName="你"
+                actions={actions}
+                onOpenThread={vi.fn()}
+              />
+              <MessageItem
+                space={space}
+                message={shortOwnMessage}
+                now={2_000}
+                userName="你"
+                actions={actions}
+                onOpenThread={vi.fn()}
+              />
+              <MessageItem
+                space={space}
+                message={longMessage}
+                now={2_000}
+                userName="你"
+                actions={actions}
+                onOpenThread={vi.fn()}
+              />
+              <MessageItem
+                space={space}
+                message={longOwnMessage}
+                now={2_100}
+                userName="你"
+                actions={actions}
+                onOpenThread={vi.fn()}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const scrollRect = screen.container.querySelector(".mx-scroll")!.getBoundingClientRect();
+  for (const seq of [160, 16]) {
+    const msg = screen.container.querySelector(`[data-chat-msg="${seq}"]`)!;
+    const bubbleRect = msg.querySelector(".mx-bubble")!.getBoundingClientRect();
+    const actsRect = msg.querySelector(".mx-acts")!.getBoundingClientRect();
+
+    expect(actsRect.left - bubbleRect.right).toBeGreaterThanOrEqual(4);
+    expect(actsRect.left - bubbleRect.right).toBeLessThanOrEqual(16);
+    expect(actsRect.right).toBeLessThanOrEqual(scrollRect.right);
+  }
+  for (const seq of [161, 17]) {
+    const msg = screen.container.querySelector(`[data-chat-msg="${seq}"]`)!;
+    const bubbleRect = msg.querySelector(".mx-bubble")!.getBoundingClientRect();
+    const actsRect = msg.querySelector(".mx-acts")!.getBoundingClientRect();
+
+    expect(bubbleRect.left - actsRect.right).toBeGreaterThanOrEqual(4);
+    expect(bubbleRect.left - actsRect.right).toBeLessThanOrEqual(16);
+    expect(actsRect.left).toBeGreaterThanOrEqual(scrollRect.left);
+  }
+});
+
+it("keeps narrow thread header clean and puts open-session action in the hover bar", async () => {
+  const actions = makeActions();
+  const threadMessage: MxMessage = {
+    seq: 18,
+    roomId: "dm-lead",
+    by: "lead",
+    at: 2_000,
+    text: "在极窄抽屉里，头部名称与时间保持简洁，打开会话收进右上角悬浮操作栏。",
+    kind: "answer",
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 320, height: 480 }}>
+      <aside className="mx-drawer" data-kind="thread" style={{ width: "100%", maxWidth: "100%" }}>
+        <div className="mx-scroll-wrap">
+          <div className="mx-scroll">
+            <div className="mx-scroll-inner">
+              <MessageItem
+                space={space}
+                message={threadMessage}
+                now={2_000}
+                userName="你"
+                actions={actions}
+                inThread
+                rootTask={{
+                  id: "task-1",
+                  roomId: "dm-lead",
+                  title: "开发助手",
+                  requesterId: "lead",
+                  doerId: "dev",
+                  brief: "检查 workdir",
+                  startedAt: 1_500,
+                  status: "done",
+                  sessionTitle: "workdir 检查",
+                }}
+                onOpenThread={vi.fn()}
+              />
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>,
+    { router: false },
+  );
+
+  const msg = screen.container.querySelector('[data-chat-msg="18"]')!;
+  const nameRect = msg.querySelector(".mx-name")!.getBoundingClientRect();
+  const openBtn = screen.getByRole("button", { name: "打开会话" }).element() as HTMLElement;
+
+  expect(nameRect.width).toBeGreaterThanOrEqual(30);
+  expect(msg.querySelector(".mx-tag")).toBeNull();
+  expect(msg.querySelector(".mx-meta-for")).toBeNull();
+  expect(msg.querySelector(".mx-meta .mx-open-session-pill")).toBeNull();
+  expect(openBtn.closest(".mx-acts")).not.toBeNull();
+
+  await userEvent.hover(
+    screen.getByText("在极窄抽屉里，头部名称与时间保持简洁，打开会话收进右上角悬浮操作栏。"),
+  );
+  await userEvent.click(openBtn);
+  expect(actions.openSession).toHaveBeenCalledWith("task-1");
+});
+
 it("renders aggregated stall digest messages as a single interactive card", async () => {
   const actions = makeActions();
   const digestMessage: MxMessage = {
@@ -625,4 +793,179 @@ it("renders aggregated stall digest messages as a single interactive card", asyn
 
   await userEvent.click(screen.getByRole("button", { name: /命令确认：df -h/ }));
   expect(actions.openRoom).toHaveBeenCalledWith("dm-lead");
+});
+
+it("renders four-tier daily briefing with click-to-expand, folded auto-closed/low groups, and inline actions", async () => {
+  const actDigestItem = vi.fn();
+  const actions = { ...makeActions(), actDigestItem };
+  const briefingMessage: MxMessage = {
+    seq: 31,
+    roomId: "dm-lead",
+    by: "lead",
+    at: 2_000,
+    text: "【每日简报】",
+    kind: "text",
+    digest: {
+      kind: "briefing",
+      title: "每日简报",
+      summary: "1 项需接手 · 1 项已自动收尾 · 1 项低优",
+      items: [
+        {
+          id: "choice:1",
+          title: "生产库迁移授权",
+          meta: "已等 28 分钟",
+          detail: "等待确认是否执行迁移脚本",
+          reason: "涉及生产库变更，需你授权",
+          tier: "needs_you",
+          approval: true,
+          status: "open",
+          tone: "warn",
+          channelId: "dm-lead",
+        },
+        {
+          id: "inbox:2",
+          title: "创建简单的 Hello 网页",
+          meta: "已交付",
+          reason: "任务已完整交付且无待决问题，自动归档收尾",
+          tier: "auto_closed",
+          status: "auto_closed",
+          tone: "info",
+          channelId: "dm-lead",
+        },
+        {
+          id: "note:3",
+          title: "夜间定时备份已完成",
+          meta: "免打扰",
+          reason: "免打扰期间记录的知会信息，默认折叠",
+          tier: "low",
+          status: "open",
+          tone: "info",
+        },
+      ],
+    },
+  };
+
+  await using screen = await render(
+    <MessageItem
+      space={space}
+      message={briefingMessage}
+      now={2_000}
+      userName="你"
+      actions={actions}
+      onOpenThread={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  // Needs-you item is visible; auto-closed & low items are folded by default
+  expect(screen.getByText("生产库迁移授权")).toBeTruthy();
+  expect(screen.getByText("1 项 Agent 已自动收尾")).toBeTruthy();
+  expect(screen.getByText("1 项低优与知会")).toBeTruthy();
+  expect(screen.getByText("创建简单的 Hello 网页").query()).toBeNull();
+  expect(screen.getByText("夜间定时备份已完成").query()).toBeNull();
+
+  // Click needs-you row to expand details and trigger done
+  await userEvent.click(screen.getByText("生产库迁移授权"));
+  expect(screen.getByText("涉及生产库变更，需你授权")).toBeTruthy();
+  const doneBtn = screen.getByRole("button", { name: "收尾" }).last();
+  await userEvent.click(doneBtn);
+  expect(actDigestItem).toHaveBeenCalledWith("dm-lead", 31, "choice:1", "done", undefined);
+
+  // Expand auto-closed group and trigger reopen_auto
+  await userEvent.click(screen.getByText("1 项 Agent 已自动收尾"));
+  expect(screen.getByText("创建简单的 Hello 网页")).toBeTruthy();
+  await userEvent.click(screen.getByText("创建简单的 Hello 网页"));
+  expect(screen.getByText("任务已完整交付且无待决问题，自动归档收尾")).toBeTruthy();
+  const reopenBtn = screen.getByRole("button", { name: "撤回收尾" }).last();
+  await userEvent.click(reopenBtn);
+  expect(actDigestItem).toHaveBeenCalledWith("dm-lead", 31, "inbox:2", "reopen_auto", undefined);
+});
+
+it("renders fileRefs on task-report and answer bubbles", async () => {
+  const actions = makeActions();
+  const reportMessage: MxMessage = {
+    seq: 40,
+    roomId: "dm-lead",
+    by: "lead",
+    at: 2_000,
+    text: "网页已制作完成。",
+    kind: "report",
+    fileRefs: [{ path: "/tmp/lead/happy-birthday-page/index.html", name: "index.html" }],
+  };
+
+  await using screen = await render(
+    <MessageItem
+      space={space}
+      message={reportMessage}
+      now={2_000}
+      userName="你"
+      actions={actions}
+      onOpenThread={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  expect(screen.container.querySelector(".mx-msg-files")).not.toBeNull();
+  expect(screen.getByText("index.html")).toBeTruthy();
+});
+
+it("offers steering a queued topic reply into the active session and renders steered indicator", async () => {
+  const steerTurn = vi.fn();
+  const request: MxMessage = {
+    seq: 13,
+    thread: 8,
+    roomId: room.id,
+    by: ME,
+    at: 1_000,
+    text: "再核对一遍",
+    kind: "text",
+  };
+  const reply: MxMessage = {
+    ...message,
+    seq: 14,
+    thread: 8,
+    replyTo: request.seq,
+    state: "working",
+    queued: true,
+    text: "",
+  };
+  const steeredRequest: MxMessage = {
+    seq: 15,
+    thread: 8,
+    roomId: room.id,
+    by: ME,
+    at: 1_100,
+    text: "直接插进会话",
+    kind: "text",
+    joinedInto: 9,
+  };
+  const actions = { ...makeActions(), steerTurn };
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 680 }}>
+      <style>{appStyles}</style>
+      <div className="mx-scroll-inner">
+        <MessageItem
+          space={{ ...space, messages: [request, reply, steeredRequest] }}
+          message={reply}
+          now={1_000}
+          userName="你"
+          actions={actions}
+          inThread
+          onOpenThread={vi.fn()}
+        />
+        <MessageItem
+          space={{ ...space, messages: [request, reply, steeredRequest] }}
+          message={steeredRequest}
+          now={1_100}
+          userName="你"
+          actions={actions}
+          inThread
+          onOpenThread={vi.fn()}
+        />
+      </div>
+    </div>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Steer into session", exact: true }));
+  expect(steerTurn).toHaveBeenCalledWith(room.id, reply.seq);
+  await expect.element(screen.getByText("Steered into session")).toBeVisible();
 });

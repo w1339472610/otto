@@ -1,5 +1,9 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
-import { BotModelSelection, RuntimeMode } from "@t3tools/contracts";
+import {
+  BotModelSelection,
+  BotTaskMode,
+  OrchestratorMcpFailure,
+  RuntimeMode,
+} from "@t3tools/contracts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Context from "effect/Context";
 import * as Fiber from "effect/Fiber";
@@ -49,22 +53,45 @@ const ChatReplyTool = Tool.make("chat_reply", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, insideSpace);
 
+const ChatReportTool = Tool.make("chat_report", {
+  ...shared,
+  description:
+    "Send a formal interim or follow-up report from a task topic and wake the requester assistant (in collaborate mode). Use this when you want to acknowledge pickup or deliver an intermediate conclusion before the task fully ends; use `chat_reply` instead for passive progress notes that should not wake anyone.",
+  parameters: Schema.Struct({
+    text: Schema.String,
+    wakeRequester: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Report task progress to requester")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
 const ChatStartTaskTool = Tool.make("chat_start_task", {
   ...shared,
   description:
-    "Hand work to another assistant in a separate topic and session. Tasks run in parallel unless the assistant's configured limit is reached. The first paragraph of the result echoes back to the main flow. If a request needs multiple independent tasks, call this tool once per task in the same turn, including when they go to the same assistant. End your turn after the last dispatch. `title`: one line. `brief`: background, what is wanted and how to check it. `say`: your reply to the person, naming who does it. `assistant`: that assistant's id.",
+    'Hand work to another assistant in a separate topic and session. Tasks run in parallel unless constrained by `dependsOn` or the assistant\'s concurrency cap. The first paragraph of the result echoes back to the task\'s channel main flow. `mode`: `"collaborate"` (default: retains ownership, wakes you when done to continue) or `"handoff"` (transfers ownership to the target assistant to deliver directly without waking you; inside a task session without dispatch permission only `"collaborate"` is allowed). `dependsOn`: optional array of upstream task ids (e.g. `["t-12345678"]`) that must complete (`done`) before this task starts; when all upstream tasks finish, their summaries are injected automatically and this task launches, while upstream failure/stop cancels the wait and wakes you. `title`: one line. `brief`: background, what is wanted and how to check it. `say`: message shown on the task card, naming who does it. `assistant`: that assistant\'s id. `channel`: optional public channel id or name (from `chat_channels`) when dispatching into another channel instead of the current chat; DMs are rejected. `workspaceRoot`: optional existing local directory path (supports `~`) where the task session starts instead of the assistant\'s default workspace. `modelSelection`: optional `{ instanceId, model }` to override the model for this task only. `environmentId`: optional target environment id (omit for local). `idempotencyKey`: optional deduplication key for retries. `followUp`: legacy alias (defaults to true; overridden by `mode: "handoff"`).',
   parameters: Schema.Struct({
     title: Schema.String,
     brief: Schema.String,
     say: Schema.String,
     assistant: Schema.optional(Schema.String),
+    channel: Schema.optional(Schema.String),
+    workspaceRoot: Schema.optional(Schema.String),
+    modelSelection: Schema.optional(BotModelSelection),
+    mode: Schema.optional(BotTaskMode),
+    dependsOn: Schema.optional(Schema.Array(Schema.String)),
+    environmentId: Schema.optional(Schema.String),
+    idempotencyKey: Schema.optional(Schema.String),
+    followUp: Schema.optional(Schema.Boolean),
   }),
   success: Schema.String,
 })
   .annotate(Tool.Title, "Hand work to an assistant")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, true)
-  .annotate(McpSchema.EnabledWhen, insideChannelSpace);
+  .annotate(McpSchema.EnabledWhen, insideSpace);
 
 const ChatTellTaskTool = Tool.make("chat_tell_task", {
   ...shared,
@@ -76,7 +103,7 @@ const ChatTellTaskTool = Tool.make("chat_tell_task", {
   .annotate(Tool.Title, "Add to a task")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
-  .annotate(McpSchema.EnabledWhen, insideChannelSpace);
+  .annotate(McpSchema.EnabledWhen, insideSpace);
 
 const ChatStopTool = Tool.make("chat_stop", {
   ...shared,
@@ -102,10 +129,29 @@ const ChatRetryTool = Tool.make("chat_retry", {
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, insideChannelSpace);
 
+const ChatArchiveTaskTool = Tool.make("chat_archive_task", {
+  ...shared,
+  description:
+    "Wrap up (archive / 收尾) or reopen (unarchive / 重新打开) one or more tasks/items by id or title from `chat_tasks`. Archiving marks the item as settled, archives its linked inbox item and underlying T3 thread, syncs any digest card items, and clears it from the user's open items list. Running/queued/waiting_dependency tasks are skipped unless stopped first via `chat_stop`. Pass `archived: false` to reopen a previously wrapped-up item.",
+  parameters: Schema.Struct({
+    tasks: Schema.Array(Schema.String),
+    archived: Schema.optional(Schema.Boolean),
+    reason: Schema.optional(Schema.String),
+  }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Archive or reopen tasks")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideChannelSpace);
+
 const ChatTasksTool = Tool.make("chat_tasks", {
   ...shared,
   description:
-    "List the tasks of this space, newest first: who handed each out, who does it, how it stands, and its result.",
+    'List the tasks/items of this space, newest first: who handed each out, who does it, status, whether it is open (未收尾) or archived (已收尾), whether it is pending in the user\'s inbox, and its result. Pass `filter: "open"` to list only unarchived items needing review or wrap-up.',
+  parameters: Schema.Struct({
+    filter: Schema.optional(Schema.Literals(["open", "archived", "all"])),
+  }),
   success: Schema.String,
 })
   .annotate(Tool.Title, "List tasks")
@@ -151,6 +197,17 @@ const RulesRemoveTool = Tool.make("rules_remove", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, insideSpace);
 
+const NotesReadTool = Tool.make("notes_read", {
+  ...shared,
+  description:
+    "Check whether Otto cross-session assistant memory is enabled for you and read all stored `Lessons`, `Background`, and `Done` entries.",
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Read assistant notes")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
 const NotesAddTool = Tool.make("notes_add", {
   ...shared,
   description:
@@ -178,6 +235,22 @@ const NotesFixTool = Tool.make("notes_fix", {
   success: Schema.String,
 })
   .annotate(Tool.Title, "Fix assistant note")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
+const NotesConsolidateTool = Tool.make("notes_consolidate", {
+  ...shared,
+  description:
+    "Atomically replace one or more sections (`lessons`, `background`, `done`) of your Otto cross-session notes after reading them with `notes_read` to merge duplicates and prune stale items. Omitted sections are kept unchanged.",
+  parameters: Schema.Struct({
+    lessons: Schema.optional(Schema.Array(Schema.String)),
+    background: Schema.optional(Schema.Array(Schema.String)),
+    done: Schema.optional(Schema.Array(Schema.String)),
+  }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Consolidate assistant notes")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, insideSpace);
@@ -243,6 +316,7 @@ const ChatSaveAssistantTool = Tool.make("chat_save_assistant", {
     needs: Schema.optional(Schema.String),
     allowCall: Schema.optional(Schema.Array(Schema.String)),
     maxConcurrency: Schema.optional(Schema.Number),
+    memoryEnabled: Schema.optional(Schema.Boolean),
     canDispatch: Schema.optional(Schema.Boolean),
     workspaceRoot: Schema.optional(Schema.String),
     modelSelection: Schema.optional(Schema.NullOr(BotModelSelection)),
@@ -279,6 +353,32 @@ const ChatCreateChannelTool = Tool.make("chat_create_channel", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, insideChannelSpace);
 
+const ChatChannelsTool = Tool.make("chat_channels", {
+  ...shared,
+  description:
+    "List every public channel in this space with its id, name, and members. Use this before `chat_post` or cross-channel `chat_start_task` when you need a channel id or name.",
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "List channels")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
+const ChatPostTool = Tool.make("chat_post", {
+  ...shared,
+  description:
+    "Post a message directly to a specified public channel in this space as yourself (dispatching supervisors only). Cannot post to another assistant's DM. Mentioning an assistant does not trigger a turn; use `chat_start_task` with `channel` to assign work. `channel`: public channel id or name from `chat_channels`. `text`: message body.",
+  parameters: Schema.Struct({
+    channel: Schema.String,
+    text: Schema.String,
+  }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Post to a channel")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideChannelSpace);
+
 const ChatRoutinesTool = Tool.make("chat_routines", {
   ...shared,
   description:
@@ -293,14 +393,17 @@ const ChatRoutinesTool = Tool.make("chat_routines", {
 const ChatSaveRoutineTool = Tool.make("chat_save_routine", {
   ...shared,
   description:
-    "Create or update one of your own scheduled routines. The host runs it on its own thread at the scheduled time and delivers the result back to the person, so you do not watch it. Omit `id` to create; pass the id from `chat_routines` to update and resend every field you want to keep. `time` is HH:MM local; `weekday` is 0=Sunday to 6=Saturday; `intervalMinutes` is at least 15. `quiet` sends nothing when there is no news. Confirm with the person before scheduling anything that costs money, deletes data or sends messages outward.",
+    'Create or update one of your own scheduled routines or one-shot waits. The host runs it on its own thread at the scheduled time and delivers the result back to the person, so you do not watch it. Omit `id` to create; pass the id from `chat_routines` to update and resend every field you want to keep. For recurring schedules: `time` is HH:MM local, `weekday` is 0=Sunday to 6=Saturday, `intervalMinutes` is at least 15. For a one-shot reminder or task timeout wait (`scheduleKind: "once"`): pass ISO timestamp `runAt` (e.g. `2026-12-10T18:00:00+08:00`), optional `waitForTaskId` (auto-cancelled if that task completes before `runAt`), and optional `deleteAfterRun` (defaults to true). `quiet` sends nothing when there is no news. Confirm with the person before scheduling anything that costs money, deletes data or sends messages outward.',
   parameters: Schema.Struct({
     name: Schema.String,
     prompt: Schema.String,
-    scheduleKind: Schema.Literals(["daily", "weekdays", "weekly", "interval"]),
+    scheduleKind: Schema.Literals(["daily", "weekdays", "weekly", "interval", "once"]),
     time: Schema.optional(Schema.String),
     weekday: Schema.optional(Schema.Number),
     intervalMinutes: Schema.optional(Schema.Number),
+    runAt: Schema.optional(Schema.String),
+    waitForTaskId: Schema.optional(Schema.String),
+    deleteAfterRun: Schema.optional(Schema.Boolean),
     quiet: Schema.optional(Schema.Boolean),
     delivery: Schema.optional(Schema.Literals(["dm", "channel"])),
     deliveryChannelId: Schema.optional(Schema.String),
@@ -329,22 +432,28 @@ const ChatDeleteRoutineTool = Tool.make("chat_delete_routine", {
 
 export const ChatToolkit = Toolkit.make(
   ChatReplyTool,
+  ChatReportTool,
   ChatCardTool,
   ChatSearchTool,
   ChatStartTaskTool,
   ChatTellTaskTool,
   ChatStopTool,
   ChatRetryTool,
+  ChatArchiveTaskTool,
   ChatTasksTool,
   ChatHistoryTool,
   RulesAddTool,
   RulesRemoveTool,
+  NotesReadTool,
   NotesAddTool,
   NotesFixTool,
+  NotesConsolidateTool,
   ChatAssistantsTool,
   ChatSaveAssistantTool,
   ChatDeleteAssistantTool,
   ChatCreateChannelTool,
+  ChatChannelsTool,
+  ChatPostTool,
   ChatRoutinesTool,
   ChatSaveRoutineTool,
   ChatDeleteRoutineTool,

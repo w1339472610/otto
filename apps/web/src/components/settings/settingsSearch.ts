@@ -403,6 +403,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "compact-sidebar",
+    title: msg("Compact sidebar"),
+    to: "/settings/appearance",
+    searchTerms: [msg("compact slim single line settled sidebar thread row dense")],
+  },
+  {
     id: "sidebar-row-layout",
     title: msg("Sidebar thread rows"),
     to: "/settings/appearance",
@@ -1036,6 +1042,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Mobile app"),
     to: "/settings/about",
     searchTerms: [msg("phone tablet iPhone iPad iOS Android App Store Google Play QR")],
+    cloudOnly: true,
   },
   {
     id: "welcome-page",
@@ -1592,7 +1599,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Show Agent Dock"),
     to: "/settings/agent-dock",
     targetId: "agent-dock-enabled",
-    searchTerms: ["agent dock", "dock", "停靠栏", "floating", "sidebar"],
+    searchTerms: ["agent dock", "dock", "停靠栏", "floating", "sidebar", "channel", "频道"],
   },
   {
     id: "agent-dock-placement",

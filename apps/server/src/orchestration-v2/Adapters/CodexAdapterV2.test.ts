@@ -16391,4 +16391,12 @@ describe("CodexAdapterV2 app-server process", () => {
         assert.isFalse(yield* child.isRunning.pipe(Effect.orElseSucceed(() => true)));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it("keeps Codex native thread config untouched on bot threads", () => {
+    const botParams = CodexAdapterV2.codexThreadRuntimeParams({
+      threadId: ThreadId.make("bot:dm-lead:lead"),
+      mcpSession: undefined,
+    });
+    assert.isUndefined(botParams.config["features.memories"]);
+  });
 });

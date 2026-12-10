@@ -2,16 +2,19 @@ import type {
   BotAssistant,
   BotBinding,
   BotChannel,
+  BotChannelDoc,
   BotInboxItem,
   BotMessage,
   BotProactiveConfig,
   BotRoutine,
   BotTask,
 } from "@t3tools/contracts";
+import { IsoDateTime } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -125,10 +128,64 @@ export function makeBotStore(deps: BotStoreDeps) {
   const proactiveFile = path.join(botDir, "proactive.json");
   const routinesFile = path.join(botDir, "routines.json");
   const roomsDir = path.join(botDir, "rooms");
+  const docsDir = path.join(botDir, "docs");
 
   const roomDir = (channelId: string) => path.join(roomsDir, safeId(channelId));
   const roomLogFile = (channelId: string) => path.join(roomDir(channelId), "log.jsonl");
   const roomMdDir = (channelId: string) => path.join(roomDir(channelId), "md");
+  const channelDocsDir = (channelId: string) => path.join(docsDir, safeId(channelId));
+
+  const isMarkdownDocName = (name: string) => /\.(?:md|mdx|markdown|mdown|mkd)$/i.test(name);
+
+  const listChannelDocs = Effect.fn("BotStore.listChannelDocs")(function* (
+    channels: ReadonlyArray<BotChannel>,
+  ) {
+    const docs: Array<BotChannelDoc> = [];
+    const pendingDirectories = channels.map((channel) => ({
+      channelId: channel.id,
+      dir: channelDocsDir(channel.id),
+      relPrefix: "",
+      depth: 0,
+    }));
+
+    while (pendingDirectories.length > 0) {
+      const { channelId, dir, relPrefix, depth } = pendingDirectories.pop()!;
+      if (depth > 4) continue;
+      const entries = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed(() => []));
+      for (const entry of entries) {
+        if (entry.startsWith(".")) continue;
+        const fullPath = path.join(dir, entry);
+        const stat = yield* fs.stat(fullPath).pipe(Effect.orElseSucceed(() => null));
+        if (stat === null) continue;
+        const relativePath = relPrefix === "" ? entry : `${relPrefix}/${entry}`;
+        if (stat.type === "Directory") {
+          pendingDirectories.push({
+            channelId,
+            dir: fullPath,
+            relPrefix: relativePath,
+            depth: depth + 1,
+          });
+          continue;
+        }
+        if (stat.type !== "File" || !isMarkdownDocName(entry)) continue;
+        const updatedAtIso = Option.match(stat.mtime, {
+          onNone: () => "1970-01-01T00:00:00.000Z",
+          onSome: (date) => date.toISOString(),
+        });
+        docs.push({
+          channelId,
+          name: entry,
+          relativePath,
+          path: fullPath,
+          sizeBytes: Number(stat.size),
+          updatedAt: IsoDateTime.make(updatedAtIso),
+        });
+      }
+    }
+
+    docs.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    return docs;
+  });
 
   const writeAtomic = (filePath: string, contents: string) =>
     writeFileStringAtomically({ filePath, contents }).pipe(
@@ -271,6 +328,9 @@ export function makeBotStore(deps: BotStoreDeps) {
 
   return {
     roomsDir,
+    docsDir,
+    channelDocsDir,
+    listChannelDocs,
     saveMeta,
     appendEntry,
     load,

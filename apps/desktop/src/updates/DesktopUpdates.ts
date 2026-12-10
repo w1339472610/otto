@@ -1125,13 +1125,22 @@ export const make = Effect.gen(function* () {
   });
 
   // A check can fire before the network is back, as right after a wake. It gets one retry.
+  // Once a background poll finds an offerable update, download it automatically so the user
+  // can restart to apply it without a separate download click.
   const pollForUpdates = Effect.fn("desktop.updates.pollForUpdates")(function* (
     poller: DesktopUpdatePollerError["poller"],
   ) {
     if (!(yield* checkForUpdates(poller))) return;
-    if (!(yield* Ref.get(lastCheckFailedRef))) return;
-    yield* Effect.sleep(AUTO_UPDATE_RETRY_DELAY);
-    if (yield* Ref.get(lastCheckFailedRef)) yield* checkForUpdates(`${poller}-retry`);
+    if (yield* Ref.get(lastCheckFailedRef)) {
+      yield* Effect.sleep(AUTO_UPDATE_RETRY_DELAY);
+      if (yield* Ref.get(lastCheckFailedRef)) {
+        yield* checkForUpdates(`${poller}-retry`);
+      }
+    }
+    if (yield* Ref.get(lastCheckFailedRef)) return;
+    if ((yield* Ref.get(updateStateRef)).status === "available") {
+      yield* downloadAvailableUpdate(false);
+    }
   });
 
   const forkPoller = (

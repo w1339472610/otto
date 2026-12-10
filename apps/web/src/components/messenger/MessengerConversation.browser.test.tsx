@@ -1,10 +1,11 @@
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { MessengerConversation } from "./MessengerConversation";
 import type { MxActions, MxRoom, MxSpace, MxTask } from "./messengerModel";
 import type { BotSpaceConnection } from "./useBotSpace";
+import "./messenger.css";
 
 const ROOM: MxRoom = {
   id: "dm-mira",
@@ -129,13 +130,53 @@ it("places the focus entry first and shows a running status pill when collapsed"
 
   await expect
     .element(
-      screen.getByRole("complementary", { name: "对话事项" }).getByText("制作生日快乐祝福网页"),
+      page.getByRole("complementary", { name: "对话事项" }).getByText("制作生日快乐祝福网页"),
     )
     .toBeVisible();
   const openedToggle = screen.container.querySelector<HTMLButtonElement>(
     "[data-focus-card-toggle]",
   );
   expect(openedToggle?.classList.contains("mx-head-pill")).toBe(false);
+});
+
+it("keeps the centered title clear of the header actions when the conversation is narrow", async () => {
+  const space = makeSpace([
+    makeTask({ id: "t-run", title: "支持填写入驻表单后邀约", status: "running" }),
+  ]);
+  const room: MxRoom = { ...ROOM, title: "支持填写入驻表单后邀约商家并发送通知" };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ display: "flex", width: 620, height: 600 }}>
+      <MessengerConversation
+        space={space}
+        room={room}
+        sessions={[]}
+        now={space.now}
+        userName="你"
+        actions={makeActions()}
+        replyTo={null}
+        tasksOpen={false}
+        settingsOpen={false}
+        mediaOpen={false}
+        hasDrawer
+        rightPanelOpen={false}
+        showRightPanelToggle
+        rightPanelShortcutLabel={null}
+        botSpace={BOT_SPACE}
+        providers={[]}
+        onToggleSettings={vi.fn()}
+        onToggleMedia={vi.fn()}
+        onToggleRightPanel={vi.fn()}
+        demo={false}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const title = screen.container.querySelector(".mx-head-agent-btn")!.getBoundingClientRect();
+  const actions = screen.container.querySelector(".mx-head-actions")!.getBoundingClientRect();
+  expect(title.width).toBeGreaterThan(0);
+  expect(title.right).toBeLessThanOrEqual(actions.left);
 });
 
 it("shows only the highest-priority pending state without counts when both waiting and running tasks exist", async () => {
@@ -222,8 +263,10 @@ it("shows completed tasks in a dispatcher DM focus card just like assistant DMs"
   expect(toggle).not.toBeNull();
   await userEvent.click(toggle!);
 
-  const focusCard = screen.getByRole("complementary", { name: "对话事项" });
+  const focusCard = page.getByRole("complementary", { name: "对话事项" });
   await expect.element(focusCard.getByText("当前无待办")).toBeVisible();
+  expect(focusCard.element().classList.contains("dropdown-glass")).toBe(true);
+  expect(focusCard.element().closest(".mx-head")).toBeNull();
   const doneToggle = focusCard.getByRole("button", { name: /已收尾/ });
   await expect.element(doneToggle).toBeVisible();
 
@@ -233,4 +276,343 @@ it("shows completed tasks in a dispatcher DM focus card just like assistant DMs"
 
   await userEvent.click(taskButton);
   expect(actions.openThread).toHaveBeenCalledExactlyOnceWith("dm-mira", 1);
+});
+
+function makeLongSpace(count: number, room: MxRoom = ROOM): MxSpace {
+  const base = 1_700_000_000_000;
+  return {
+    now: base + count * 60_000,
+    assistants: [
+      {
+        id: "mira",
+        name: "主管",
+        tagline: "总调度",
+        canDispatch: true,
+        ink: "#8b6ff5",
+        shape: "orb",
+      },
+    ],
+    rooms: [room],
+    messages: Array.from({ length: count }, (_, index) => ({
+      seq: index + 1,
+      roomId: room.id,
+      by: index % 2 === 0 ? "me" : "mira",
+      at: base + index * 60_000,
+      kind: "text" as const,
+      text: `历史消息 [${index + 1}]`,
+    })),
+  };
+}
+
+it("lazily renders only the newest messages and loads earlier batches on click while preserving scroll", async () => {
+  const space = makeLongSpace(300);
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 900, height: 600 }}>
+      <MessengerConversation
+        space={space}
+        room={ROOM}
+        sessions={[]}
+        now={space.now}
+        userName="你"
+        actions={makeActions()}
+        replyTo={null}
+        tasksOpen={false}
+        settingsOpen={false}
+        mediaOpen={false}
+        hasDrawer
+        rightPanelOpen={false}
+        showRightPanelToggle
+        rightPanelShortcutLabel={null}
+        botSpace={BOT_SPACE}
+        providers={[]}
+        onToggleSettings={vi.fn()}
+        onToggleMedia={vi.fn()}
+        onToggleRightPanel={vi.fn()}
+        demo={false}
+      />
+    </div>,
+    { router: false },
+  );
+
+  // Initially only the latest 75 messages (226..300) are rendered.
+  expect(screen.container.textContent).toContain("历史消息 [300]");
+  expect(screen.container.textContent).toContain("历史消息 [226]");
+  expect(screen.container.textContent).not.toContain("历史消息 [225]");
+
+  const loadBtn = screen.container.querySelector<HTMLButtonElement>(".mx-load-earlier");
+  expect(loadBtn).not.toBeNull();
+  expect(loadBtn?.textContent).toContain("加载更早消息");
+  expect(loadBtn?.textContent).toContain("还有 225 条");
+
+  const scrollEl = screen.container.querySelector<HTMLDivElement>(".mx-scroll")!;
+  // Scroll up to the top to click the button.
+  scrollEl.scrollTop = 0;
+  scrollEl.dispatchEvent(new Event("scroll"));
+  const heightBefore = scrollEl.scrollHeight;
+
+  await userEvent.click(loadBtn!);
+
+  // Now messages 26..300 are rendered (275 total), 25 remain hidden.
+  await vi.waitFor(() => {
+    expect(screen.container.textContent).toContain("历史消息 [26]");
+  });
+  expect(screen.container.textContent).not.toContain("历史消息 [25]");
+  expect(scrollEl.scrollHeight).toBeGreaterThan(heightBefore);
+  expect(scrollEl.scrollTop).toBeGreaterThan(0);
+
+  const secondBtn = screen.container.querySelector<HTMLButtonElement>(".mx-load-earlier");
+  expect(secondBtn).not.toBeNull();
+  expect(secondBtn?.textContent).toContain("加载全部更早消息");
+  expect(secondBtn?.textContent).toContain("还有 25 条");
+
+  await userEvent.click(secondBtn!);
+
+  await vi.waitFor(() => {
+    expect(screen.container.textContent).toContain("历史消息 [1]");
+  });
+  expect(screen.container.querySelector(".mx-load-earlier")).toBeNull();
+});
+
+it("fetches older pages from the server once local messages are exhausted", async () => {
+  const base = 1_700_000_000_000;
+  const initialSpace: MxSpace = {
+    ...makeLongSpace(20),
+    messages: Array.from({ length: 20 }, (_, index) => ({
+      seq: 101 + index,
+      roomId: ROOM.id,
+      by: index % 2 === 0 ? "me" : "mira",
+      at: base + (101 + index) * 60_000,
+      kind: "text" as const,
+      text: `历史消息 [${101 + index}]`,
+    })),
+    olderMessageCounts: { [ROOM.id]: 10 },
+  };
+
+  const loadEarlierMessages = vi.fn(async () => ({
+    messages: Array.from({ length: 10 }, (_, index) => ({
+      seq: 91 + index,
+      channelId: ROOM.id,
+      by: "user",
+      text: `历史消息 [${91 + index}]`,
+      mentions: [],
+      createdAt: new Date(base + (91 + index) * 60_000).toISOString(),
+    })),
+    remaining: 0,
+  }));
+
+  const botSpace: BotSpaceConnection = {
+    ...BOT_SPACE,
+    loadEarlierMessages,
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 900, height: 600 }}>
+      <MessengerConversation
+        space={initialSpace}
+        room={ROOM}
+        sessions={[]}
+        now={initialSpace.now}
+        userName="你"
+        actions={makeActions()}
+        replyTo={null}
+        tasksOpen={false}
+        settingsOpen={false}
+        mediaOpen={false}
+        hasDrawer
+        rightPanelOpen={false}
+        showRightPanelToggle
+        rightPanelShortcutLabel={null}
+        botSpace={botSpace}
+        providers={[]}
+        onToggleSettings={vi.fn()}
+        onToggleMedia={vi.fn()}
+        onToggleRightPanel={vi.fn()}
+        demo={false}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const loadBtn = screen.container.querySelector<HTMLButtonElement>(".mx-load-earlier");
+  expect(loadBtn).not.toBeNull();
+  expect(loadBtn?.textContent).toContain("还有 10 条");
+
+  await userEvent.click(loadBtn!);
+  expect(loadEarlierMessages).toHaveBeenCalledExactlyOnceWith({
+    channelId: ROOM.id,
+    beforeSeq: 101,
+    limit: 200,
+  });
+
+  const mergedSpace: MxSpace = {
+    ...initialSpace,
+    messages: [
+      ...Array.from({ length: 10 }, (_, index) => ({
+        seq: 91 + index,
+        roomId: ROOM.id,
+        by: "me",
+        at: base + (91 + index) * 60_000,
+        kind: "text" as const,
+        text: `历史消息 [${91 + index}]`,
+      })),
+      ...initialSpace.messages,
+    ],
+    olderMessageCounts: {},
+  };
+
+  await screen.rerender(
+    <div className="mx-root" style={{ width: 900, height: 600 }}>
+      <MessengerConversation
+        space={mergedSpace}
+        room={ROOM}
+        sessions={[]}
+        now={mergedSpace.now}
+        userName="你"
+        actions={makeActions()}
+        replyTo={null}
+        tasksOpen={false}
+        settingsOpen={false}
+        mediaOpen={false}
+        hasDrawer
+        rightPanelOpen={false}
+        showRightPanelToggle
+        rightPanelShortcutLabel={null}
+        botSpace={botSpace}
+        providers={[]}
+        onToggleSettings={vi.fn()}
+        onToggleMedia={vi.fn()}
+        onToggleRightPanel={vi.fn()}
+        demo={false}
+      />
+    </div>,
+  );
+
+  await vi.waitFor(() => {
+    expect(screen.container.textContent).toContain("历史消息 [91]");
+  });
+  expect(screen.container.querySelector(".mx-load-earlier")).toBeNull();
+});
+
+it("renders the top-right search icon button and triggers onToggleSearch", async () => {
+  await page.viewport(1024, 720);
+  const onToggleSearch = vi.fn();
+  const space = makeSpace([]);
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 900, height: 600 }}>
+      <MessengerConversation
+        space={space}
+        room={ROOM}
+        sessions={[]}
+        now={space.now}
+        userName="你"
+        actions={makeActions()}
+        replyTo={null}
+        tasksOpen={false}
+        settingsOpen={false}
+        mediaOpen={false}
+        searchOpen={false}
+        hasDrawer={false}
+        rightPanelOpen={false}
+        showRightPanelToggle
+        rightPanelShortcutLabel={null}
+        botSpace={BOT_SPACE}
+        providers={[]}
+        onToggleSettings={vi.fn()}
+        onToggleMedia={vi.fn()}
+        onToggleSearch={onToggleSearch}
+        onToggleRightPanel={vi.fn()}
+        demo={false}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const searchBtn = screen.getByRole("button", { name: "搜索聊天记录" });
+  await expect.element(searchBtn).toBeVisible();
+  await userEvent.click(searchBtn);
+  expect(onToggleSearch).toHaveBeenCalledTimes(1);
+});
+
+it("clears previous jump highlight when jumping to another message and auto-clears after timeout", async () => {
+  await page.viewport(1024, 720);
+  const space: MxSpace = {
+    ...makeSpace([]),
+    messages: [
+      {
+        seq: 1,
+        roomId: ROOM.id,
+        by: "me",
+        at: 1_700_000_001_000,
+        kind: "text",
+        text: "第一条消息",
+      },
+      {
+        seq: 2,
+        roomId: ROOM.id,
+        by: "mira",
+        at: 1_700_000_002_000,
+        kind: "answer",
+        text: "第二条消息",
+      },
+    ],
+  };
+
+  let focusMessage: ((seq: number) => void) | null = null;
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 900, height: 600 }}>
+      <MessengerConversation
+        space={space}
+        room={ROOM}
+        sessions={[]}
+        now={space.now}
+        userName="你"
+        actions={makeActions()}
+        replyTo={null}
+        tasksOpen={false}
+        settingsOpen={false}
+        mediaOpen={false}
+        searchOpen
+        hasDrawer
+        rightPanelOpen={false}
+        showRightPanelToggle
+        rightPanelShortcutLabel={null}
+        botSpace={BOT_SPACE}
+        providers={[]}
+        onToggleSettings={vi.fn()}
+        onToggleMedia={vi.fn()}
+        onToggleSearch={vi.fn()}
+        onToggleRightPanel={vi.fn()}
+        onFocusMessageRef={(fn) => {
+          focusMessage = fn;
+        }}
+        demo={false}
+      />
+    </div>,
+    { router: false },
+  );
+
+  await vi.waitFor(() => {
+    expect(focusMessage).not.toBeNull();
+  });
+
+  const msg1 = screen.container.querySelector<HTMLElement>('[data-chat-msg="1"]');
+  const msg2 = screen.container.querySelector<HTMLElement>('[data-chat-msg="2"]');
+  expect(msg1).not.toBeNull();
+  expect(msg2).not.toBeNull();
+
+  focusMessage!(1);
+  expect(msg1?.dataset.jumpFlash).toBe("true");
+
+  focusMessage!(2);
+  expect(msg1?.dataset.jumpFlash).toBeUndefined();
+  expect(msg2?.dataset.jumpFlash).toBe("true");
+
+  await vi.waitFor(
+    () => {
+      expect(msg2?.dataset.jumpFlash).toBeUndefined();
+    },
+    { timeout: 3000 },
+  );
 });

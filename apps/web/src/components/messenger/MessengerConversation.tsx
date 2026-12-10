@@ -1,10 +1,13 @@
 import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
 import {
   ArrowDownIcon,
+  FileTextIcon,
   FolderOpenIcon,
   MessageSquareIcon,
+  MoreHorizontalIcon,
   PanelRightIcon,
   PinIcon,
+  SearchIcon,
   SquareMenuIcon,
   XIcon,
 } from "lucide-react";
@@ -16,9 +19,10 @@ import { observeResize } from "~/lib/observeResize";
 import { ConversationFocusCard } from "./ConversationFocusCard";
 import { RoomFace, AssistantFace } from "./Faces";
 import { BotSelectionToolbar } from "./BotSelectionToolbar";
+import { LoadEarlierMessages } from "./LoadEarlierMessages";
 import { MessageItem, Star } from "./MessageItem";
 import { MessengerComposer } from "./MessengerComposer";
-import { useAutoScroll } from "./messengerHooks";
+import { useAutoScroll, useVisibleMessages } from "./messengerHooks";
 import {
   ME,
   assistantOf,
@@ -36,6 +40,9 @@ import {
   type MxSpace,
 } from "./messengerModel";
 import { toggleFocusRailOpen, togglePinMessage, useMessengerUiState } from "./messengerUiStore";
+import { THREAD_DETAILS_CARD_GAP } from "../chat/threadDetailsCardLayout";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Toggle } from "../ui/toggle";
 import type { BotSpaceConnection } from "./useBotSpace";
 
@@ -80,6 +87,8 @@ export function MessengerConversation(props: {
   readonly tasksOpen: boolean;
   readonly settingsOpen: boolean;
   readonly mediaOpen: boolean;
+  readonly summaryOpen?: boolean | undefined;
+  readonly searchOpen?: boolean | undefined;
   readonly hasDrawer?: boolean | undefined;
   readonly rightPanelOpen: boolean;
   readonly showRightPanelToggle: boolean;
@@ -88,16 +97,21 @@ export function MessengerConversation(props: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly onToggleSettings: () => void;
   readonly onToggleMedia: () => void;
+  readonly onToggleSummary?: (() => void) | undefined;
+  readonly onToggleSearch?: (() => void) | undefined;
   readonly onToggleRightPanel: () => void;
   readonly onFocusMessageRef?: ((focus: (seq: number) => void) => void) | undefined;
+  readonly onRestoreDraftRef?: ((restore: (text: string) => boolean) => void) | undefined;
   /** The page runs on made-up content; the header says so. */
   readonly demo: boolean;
 }) {
   const { space, room, now, actions } = props;
   const ui = useMessengerUiState();
   const [openMenu, setOpenMenu] = useState<"focus" | "pins" | null>(null);
+  const [focusPopoverHandle] = useState(PopoverCreateHandle);
   const [convWidth, setConvWidth] = useState(0);
   const convMainRef = useRef<HTMLDivElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
   const quoteRef = useRef<(text: string) => boolean>(() => false);
   const assistantMentionRef = useRef<(assistantId: string) => boolean>(() => false);
 
@@ -128,7 +142,7 @@ export function MessengerConversation(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes header popovers on outside click or Escape
   useEffect(() => {
-    if (openMenu === null) return;
+    if (openMenu !== "pins") return;
     const onPointerDown = (event: PointerEvent) => {
       if (event.target instanceof HTMLElement && event.target.closest("[data-mx-head-popover]")) {
         return;
@@ -155,9 +169,35 @@ export function MessengerConversation(props: {
     scrollToBottom,
     element: scrollElement,
   } = useAutoScroll();
+  const serverHiddenCount = space.olderMessageCounts?.[room.id] ?? 0;
+  const loadingEarlier = props.botSpace.loadingEarlierChannelId === room.id;
+  const {
+    visible: visibleMain,
+    hiddenCount,
+    step: loadStep,
+    loadEarlier,
+    revealSeq,
+  } = useVisibleMessages(room.id, main, {
+    scrollElement,
+    onBeforeLoadEarlier: pauseFollowing,
+    serverHiddenCount,
+    ...(props.botSpace.loadEarlierMessages === undefined
+      ? {}
+      : {
+          onFetchEarlier: async (beforeSeq: number, limit: number) => {
+            const result = await props.botSpace.loadEarlierMessages?.({
+              channelId: room.id,
+              beforeSeq,
+              limit,
+            });
+            if (result === null || result === undefined) return null;
+            return { oldestSeq: result.messages[0]?.seq, remaining: result.remaining };
+          },
+        }),
+  });
   let day: string | null = null;
   const rows: ReactNode[] = [];
-  main.forEach((message, index) => {
+  visibleMain.forEach((message, index) => {
     const label = dayLabel(message.at, now);
     if (label !== day) {
       day = label;
@@ -177,8 +217,8 @@ export function MessengerConversation(props: {
         now={now}
         userName={props.userName}
         actions={actions}
-        grouped={isGrouped(message, main[index - 1])}
-        joined={isGrouped(main[index + 1], message)}
+        grouped={isGrouped(message, visibleMain[index - 1])}
+        joined={isGrouped(visibleMain[index + 1], message)}
         foldedChoice={folds.under.get(message.seq)}
         choiceFolded={folds.on.has(message.seq)}
         onExpandBody={pauseFollowing}
@@ -212,12 +252,16 @@ export function MessengerConversation(props: {
       ? task.roomId === room.id || task.doerId === room.assistantId
       : task.roomId === room.id,
   );
-  const waitingTasks = roomTasks.filter(({ task }) => task.status === "waiting");
-  const runningTasks = roomTasks.filter(({ task }) => task.status === "running");
-  const queuedTasks = roomTasks.filter(({ task }) => task.status === "queued");
-  const completedRoomTasks = roomTasks.filter(
+  const activeRoomTasks = roomTasks.filter(({ task }) => task.archived !== true);
+  const waitingTasks = activeRoomTasks.filter(({ task }) => task.status === "waiting");
+  const runningTasks = activeRoomTasks.filter(({ task }) => task.status === "running");
+  const queuedTasks = activeRoomTasks.filter(
+    ({ task }) => task.status === "queued" || task.status === "waiting_dependency",
+  );
+  const completedRoomTasks = activeRoomTasks.filter(
     ({ task }) => task.status === "done" || task.status === "failed",
   );
+  const settledRoomTasks = roomTasks.filter(({ task }) => task.archived === true);
   const unansweredChoices = main.filter(
     (msg) =>
       msg.by !== ME &&
@@ -289,16 +333,112 @@ export function MessengerConversation(props: {
     }
   };
 
-  const focusMessage = () => {
-    scrollToBottom();
+  const pendingJumpSeqRef = useRef<number | null>(null);
+  const jumpFlashTimerRef = useRef<number | null>(null);
+  const jumpFlashElRef = useRef<HTMLElement | null>(null);
+
+  const clearJumpFlash = () => {
+    if (jumpFlashTimerRef.current !== null) {
+      window.clearTimeout(jumpFlashTimerRef.current);
+      jumpFlashTimerRef.current = null;
+    }
+    if (jumpFlashElRef.current !== null) {
+      delete jumpFlashElRef.current.dataset.jumpFlash;
+      jumpFlashElRef.current = null;
+    }
   };
 
-  props.onFocusMessageRef?.(focusMessage);
+  const highlightAndScrollTo = (target: HTMLElement) => {
+    pauseFollowing();
+    target.scrollIntoView({ block: "center", behavior: "smooth" });
+    clearJumpFlash();
+    void target.offsetWidth;
+    target.dataset.jumpFlash = "true";
+    jumpFlashElRef.current = target;
+    jumpFlashTimerRef.current = window.setTimeout(() => {
+      delete target.dataset.jumpFlash;
+      if (jumpFlashElRef.current === target) jumpFlashElRef.current = null;
+      jumpFlashTimerRef.current = null;
+    }, 1800);
+  };
+
+  const focusMessage = (seq?: number) => {
+    if (seq === undefined) {
+      scrollToBottom();
+      return;
+    }
+    pauseFollowing();
+    const existing = scrollElement?.querySelector<HTMLElement>(`[data-chat-msg="${seq}"]`);
+    if (existing !== null && existing !== undefined) {
+      pendingJumpSeqRef.current = null;
+      highlightAndScrollTo(existing);
+      return;
+    }
+    pendingJumpSeqRef.current = seq;
+    void revealSeq(seq).then((found) => {
+      if (!found && pendingJumpSeqRef.current === seq) {
+        pendingJumpSeqRef.current = null;
+      }
+    });
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- exposes focusMessage imperative callback to parent drawer
+  useEffect(() => {
+    props.onFocusMessageRef?.(focusMessage);
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to a requested message once it is rendered in the DOM
+  useEffect(() => {
+    const seq = pendingJumpSeqRef.current;
+    if (seq === null || scrollElement === null || visibleMain.length === 0) return;
+    const target = scrollElement.querySelector<HTMLElement>(`[data-chat-msg="${seq}"]`);
+    if (target === null) return;
+    pendingJumpSeqRef.current = null;
+    pauseFollowing();
+    target.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (jumpFlashTimerRef.current !== null) {
+      window.clearTimeout(jumpFlashTimerRef.current);
+      jumpFlashTimerRef.current = null;
+    }
+    if (jumpFlashElRef.current !== null) {
+      delete jumpFlashElRef.current.dataset.jumpFlash;
+      jumpFlashElRef.current = null;
+    }
+    void target.offsetWidth;
+    target.dataset.jumpFlash = "true";
+    jumpFlashElRef.current = target;
+    jumpFlashTimerRef.current = window.setTimeout(() => {
+      delete target.dataset.jumpFlash;
+      if (jumpFlashElRef.current === target) jumpFlashElRef.current = null;
+      jumpFlashTimerRef.current = null;
+    }, 1800);
+  }, [scrollElement, visibleMain.length, pauseFollowing]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears any pending jump highlight timer on unmount
+  useEffect(() => {
+    return () => {
+      if (jumpFlashTimerRef.current !== null) {
+        window.clearTimeout(jumpFlashTimerRef.current);
+        jumpFlashTimerRef.current = null;
+      }
+      if (jumpFlashElRef.current !== null) {
+        delete jumpFlashElRef.current.dataset.jumpFlash;
+        jumpFlashElRef.current = null;
+      }
+    };
+  }, []);
 
   const pinnedSeqs = ui.pinnedMessageSeqs[room.id] ?? [];
   const pinnedMessages = pinnedSeqs
     .map((seq) => space.messages.find((m) => m.roomId === room.id && m.seq === seq))
     .filter((m): m is MxMessage => m !== undefined);
+
+  const autoReplyAssistant =
+    room.kind === "channel" &&
+    room.autoReplyAssistantId !== undefined &&
+    room.members.includes(room.autoReplyAssistantId)
+      ? assistantOf(space, room.autoReplyAssistantId)
+      : undefined;
 
   let sub: ReactNode;
   if (live !== undefined) {
@@ -311,7 +451,10 @@ export function MessengerConversation(props: {
   } else if (room.kind === "dm") {
     sub = assistant?.tagline ?? "";
   } else {
-    sub = `${room.members.length - 1} 个助手`;
+    sub =
+      autoReplyAssistant !== undefined
+        ? `${room.members.length - 1} 个助手 · ${autoReplyAssistant.name} 主动应答`
+        : `${room.members.length - 1} 个助手`;
   }
 
   return (
@@ -320,7 +463,14 @@ export function MessengerConversation(props: {
       ref={convMainRef}
       data-focus-inline={focusInlineVisible ? "true" : undefined}
     >
-      <header className={isElectron ? "mx-head drag-region" : "mx-head"}>
+      <header
+        ref={headerRef}
+        className={isElectron ? "mx-head drag-region" : "mx-head"}
+        data-sheet-open={openMenu === "pins" ? "true" : undefined}
+      >
+        {openMenu === "pins" && (
+          <div className="mx-sheet-backdrop" aria-hidden="true" onClick={() => setOpenMenu(null)} />
+        )}
         <button
           type="button"
           className="mx-head-agent-btn"
@@ -339,80 +489,107 @@ export function MessengerConversation(props: {
         </button>
 
         <div className="mx-head-actions">
-          <div className="mx-v2-popover-anchor" data-mx-head-popover="">
-            {focusPill !== null ? (
-              <button
-                type="button"
-                className="mx-head-pill"
-                aria-label="展开对话事项"
-                aria-pressed={false}
-                data-focus-card-toggle=""
-                data-tone={focusPill.tone}
-                data-has-faces={focusPill.faces.length > 0 || undefined}
-                data-compact={focusPillCompact || undefined}
-                data-tip={focusSummaryTip}
-                data-tip-pos="below"
-                onClick={toggleFocusCard}
-              >
-                {focusPill.faces.length > 0 && (
-                  <span className="mx-head-pill-faces" aria-hidden="true">
-                    {focusPill.faces.map((face) => (
-                      <span key={face.id} className="mx-head-pill-face">
-                        <AssistantFace
-                          assistant={face}
-                          size={18}
-                          working={focusPill.tone === "run"}
-                        />
+          <div className="mx-v2-popover-anchor">
+            {(() => {
+              const focusTrigger =
+                focusPill !== null ? (
+                  <button
+                    type="button"
+                    className="mx-head-pill"
+                    aria-label="展开对话事项"
+                    aria-pressed={false}
+                    data-focus-card-toggle=""
+                    data-tone={focusPill.tone}
+                    data-has-faces={focusPill.faces.length > 0 || undefined}
+                    data-compact={focusPillCompact || undefined}
+                    data-tip={focusSummaryTip}
+                    data-tip-pos="below"
+                    onClick={focusMode === "popover" ? undefined : toggleFocusCard}
+                  >
+                    {focusPill.faces.length > 0 && (
+                      <span className="mx-head-pill-faces" aria-hidden="true">
+                        {focusPill.faces.map((face) => (
+                          <span key={face.id} className="mx-head-pill-face">
+                            <AssistantFace
+                              assistant={face}
+                              size={18}
+                              working={focusPill.tone === "run"}
+                            />
+                          </span>
+                        ))}
                       </span>
-                    ))}
-                  </span>
-                )}
-                {focusPill.tone === "run" && (
-                  <span className="mx-head-dots" aria-hidden="true">
-                    <i />
-                    <i />
-                    <i />
-                  </span>
-                )}
-                {focusPill.tone === "warn" && (
-                  <span className="mx-head-pill-dot" data-tone="warn" aria-hidden="true" />
-                )}
-                <span className="mx-head-pill-label">{focusPill.label}</span>
-              </button>
-            ) : (
-              <Toggle
-                className="relative"
-                variant="ghost"
-                size="sm"
-                pressed={focusTogglePressed}
-                onPressedChange={toggleFocusCard}
-                aria-label="展开 / 收起对话事项"
-                data-focus-card-toggle=""
-                data-tip={focusPopoverVisible ? undefined : "展开 / 收起对话事项"}
-                data-tip-pos="below"
-              >
-                <SquareMenuIcon className="size-4" />
-              </Toggle>
-            )}
-            {focusPopoverVisible && (
-              <ConversationFocusCard
-                space={space}
-                waitingTasks={waitingTasks}
-                unansweredChoices={unansweredChoices}
-                runningTasks={runningTasks}
-                queuedTasks={queuedTasks}
-                completedTasks={completedRoomTasks}
-                mode="popover"
-                actions={actions}
-                onFocusMessage={focusMessage}
-                onDismissPopover={() => setOpenMenu(null)}
-              />
-            )}
+                    )}
+                    {focusPill.tone === "run" && (
+                      <span className="mx-head-dots" aria-hidden="true">
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                    )}
+                    {focusPill.tone === "warn" && (
+                      <span className="mx-head-pill-dot" data-tone="warn" aria-hidden="true" />
+                    )}
+                    <span className="mx-head-pill-label">{focusPill.label}</span>
+                  </button>
+                ) : (
+                  <Toggle
+                    className="relative"
+                    variant="ghost"
+                    size="sm"
+                    pressed={focusTogglePressed}
+                    onPressedChange={focusMode === "popover" ? undefined : toggleFocusCard}
+                    aria-label="展开 / 收起对话事项"
+                    data-focus-card-toggle=""
+                    data-tip={focusPopoverVisible ? undefined : "展开 / 收起对话事项"}
+                    data-tip-pos="below"
+                  >
+                    <SquareMenuIcon className="size-4" />
+                  </Toggle>
+                );
+              return focusMode === "popover" ? (
+                <PopoverTrigger handle={focusPopoverHandle} render={focusTrigger} />
+              ) : (
+                focusTrigger
+              );
+            })()}
           </div>
+
+          {props.onToggleSearch !== undefined && (
+            <button
+              type="button"
+              className="mx-icon-btn mx-desktop-only-action"
+              aria-label="搜索聊天记录"
+              data-tip={props.searchOpen ? "收起搜索聊天记录" : "搜索聊天记录"}
+              data-tip-pos="below"
+              data-on={props.searchOpen || undefined}
+              data-search-drawer-toggle=""
+              onClick={props.onToggleSearch}
+            >
+              <SearchIcon className="size-4" />
+            </button>
+          )}
+
+          {room.kind === "channel" && props.onToggleSummary !== undefined && (
+            <button
+              type="button"
+              className="mx-icon-btn mx-desktop-only-action relative"
+              aria-label="频道总结"
+              data-tip={props.summaryOpen ? "收起频道总结" : "频道总结"}
+              data-tip-pos="below"
+              data-on={props.summaryOpen || undefined}
+              data-summary-drawer-toggle=""
+              onClick={props.onToggleSummary}
+            >
+              <FileTextIcon className="size-4" />
+              {room.summary !== undefined && room.summary.text.trim() !== "" && (
+                <span className="mx-pin-active-dot" />
+              )}
+            </button>
+          )}
 
           <button
             type="button"
-            className="mx-icon-btn"
+            className="mx-icon-btn mx-desktop-only-action"
             aria-label="图片、文件和链接"
             data-tip={props.mediaOpen ? "收起图片、文件和链接" : "图片、文件和链接"}
             data-tip-pos="below"
@@ -426,7 +603,7 @@ export function MessengerConversation(props: {
           <div className="mx-v2-popover-anchor" data-mx-head-popover="">
             <button
               type="button"
-              className="mx-icon-btn relative"
+              className="mx-icon-btn mx-desktop-only-action relative"
               aria-label="置顶消息"
               data-tip={openMenu === "pins" ? undefined : "查看当前对话置顶消息"}
               data-tip-pos="below"
@@ -469,6 +646,45 @@ export function MessengerConversation(props: {
             )}
           </div>
 
+          <Menu>
+            <MenuTrigger
+              render={
+                <button
+                  type="button"
+                  className="mx-icon-btn mx-mobile-only-btn relative"
+                  aria-label="更多对话操作"
+                />
+              }
+            >
+              <MoreHorizontalIcon className="size-4" />
+              {pinnedMessages.length > 0 && <span className="mx-pin-active-dot" />}
+            </MenuTrigger>
+            <MenuPopup align="end">
+              {props.onToggleSearch !== undefined && (
+                <MenuItem onClick={props.onToggleSearch}>
+                  <SearchIcon className="size-4" />
+                  <MenuItemLabel>搜索聊天记录</MenuItemLabel>
+                </MenuItem>
+              )}
+              {room.kind === "channel" && props.onToggleSummary !== undefined && (
+                <MenuItem onClick={props.onToggleSummary}>
+                  <FileTextIcon className="size-4" />
+                  <MenuItemLabel>频道总结</MenuItemLabel>
+                </MenuItem>
+              )}
+              <MenuItem onClick={props.onToggleMedia}>
+                <FolderOpenIcon className="size-4" />
+                <MenuItemLabel>图片、文件和链接</MenuItemLabel>
+              </MenuItem>
+              <MenuItem onClick={() => setOpenMenu("pins")}>
+                <PinIcon className="size-4" />
+                <MenuItemLabel>
+                  {pinnedMessages.length > 0 ? `置顶消息 (${pinnedMessages.length})` : "置顶消息"}
+                </MenuItemLabel>
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+
           {props.showRightPanelToggle && (
             <Toggle
               size="sm"
@@ -491,6 +707,12 @@ export function MessengerConversation(props: {
       <div className="mx-scroll-wrap">
         <div className="mx-scroll" key={room.id} ref={scrollRef}>
           <div className="mx-scroll-inner">
+            <LoadEarlierMessages
+              hiddenCount={hiddenCount}
+              step={loadStep}
+              loading={loadingEarlier}
+              onLoad={loadEarlier}
+            />
             {rows.length === 0 && (
               <div className="mx-empty">
                 <MessageSquareIcon />
@@ -505,17 +727,60 @@ export function MessengerConversation(props: {
         </div>
         {focusInlineVisible && (
           <ConversationFocusCard
+            key={room.id}
             space={space}
             waitingTasks={waitingTasks}
             unansweredChoices={unansweredChoices}
             runningTasks={runningTasks}
             queuedTasks={queuedTasks}
             completedTasks={completedRoomTasks}
+            settledTasks={settledRoomTasks}
             mode="inline"
             actions={actions}
             onFocusMessage={focusMessage}
           />
         )}
+        <Popover
+          handle={focusPopoverHandle}
+          open={focusPopoverVisible}
+          onOpenChange={(open) => {
+            setOpenMenu((current) => {
+              if (open) return "focus";
+              return current === "focus" ? null : current;
+            });
+          }}
+        >
+          <PopoverPopup
+            role="dialog"
+            anchor={headerRef}
+            align="end"
+            alignOffset={THREAD_DETAILS_CARD_GAP - 8}
+            collisionAvoidance={{ side: "shift", align: "shift", fallbackAxisSide: "none" }}
+            side="bottom"
+            sideOffset={0}
+            variant="panel"
+            padding="none"
+          >
+            {focusPopoverVisible ? (
+              <div className="mx-popover-portal">
+                <ConversationFocusCard
+                  key={room.id}
+                  space={space}
+                  waitingTasks={waitingTasks}
+                  unansweredChoices={unansweredChoices}
+                  runningTasks={runningTasks}
+                  queuedTasks={queuedTasks}
+                  completedTasks={completedRoomTasks}
+                  settledTasks={settledRoomTasks}
+                  mode="popover"
+                  actions={actions}
+                  onFocusMessage={focusMessage}
+                  onDismissPopover={() => setOpenMenu(null)}
+                />
+              </div>
+            ) : null}
+          </PopoverPopup>
+        </Popover>
         {isAway && (
           <button
             type="button"
@@ -537,6 +802,13 @@ export function MessengerConversation(props: {
         actions={actions}
         userName={props.userName}
         replyTo={props.replyTo}
+        sessionBusy={space.messages.some(
+          (candidate) =>
+            candidate.roomId === room.id &&
+            candidate.thread === undefined &&
+            candidate.state === "working" &&
+            candidate.queued !== true,
+        )}
         onCancelReply={() => actions.replyTo(room.id, null)}
         onQuoteRef={(quote) => {
           quoteRef.current = quote;
@@ -544,6 +816,9 @@ export function MessengerConversation(props: {
         onAssistantMentionRef={(mention) => {
           assistantMentionRef.current = mention;
         }}
+        {...(props.onRestoreDraftRef === undefined
+          ? {}
+          : { onRestoreDraftRef: props.onRestoreDraftRef })}
       />
       <BotSelectionToolbar viewport={scrollElement} onQuote={(text) => quoteRef.current(text)} />
     </div>

@@ -1,5 +1,6 @@
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 
+import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { AndroidIcon, AppleIcon } from "../Icons";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
@@ -26,6 +27,8 @@ export function MobileAppSettingsRow() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
+  // T3 Code's App Store / Google Play listings belong to hosted T3 builds only.
+  if (!hasCloudPublicConfig()) return null;
   return (
     <SettingsRow
       {...searchableSetting("mobile-app")}

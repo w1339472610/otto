@@ -5,6 +5,7 @@ import {
   ME,
   type MxAssistant,
   type MxBinding,
+  type MxDoc,
   type MxMessage,
   type MxMessageKind,
   type MxRoom,
@@ -27,6 +28,13 @@ function adaptTask(task: BotTask, now: number): MxTask {
     doerId: task.doerId,
     roomId: task.channelId,
     status: task.status === "stopped" ? "failed" : task.status,
+    ...(task.mode === undefined ? {} : { mode: task.mode }),
+    ...(task.dependsOn === undefined ? {} : { dependsOn: task.dependsOn }),
+    ...(task.parentTaskId === undefined ? {} : { parentTaskId: task.parentTaskId }),
+    ...(task.blockedReason === undefined ? {} : { blockedReason: task.blockedReason }),
+    requestSeq: task.requestSeq,
+    ...(task.followUpDepth === undefined ? {} : { followUpDepth: task.followUpDepth }),
+    ...(task.wakeRequester === undefined ? {} : { wakeRequester: task.wakeRequester }),
     brief: task.brief,
     ...(task.step === undefined
       ? {}
@@ -45,6 +53,8 @@ function adaptTask(task: BotTask, now: number): MxTask {
     ...(task.threadId !== null ? { sessionTitle: task.title } : {}),
     recordSeq: task.recordSeq,
     threadId: task.threadId,
+    ...(task.workspaceRoot === undefined ? {} : { workspaceRoot: task.workspaceRoot }),
+    ...(task.modelSelection === undefined ? {} : { modelSelection: task.modelSelection }),
   };
 }
 
@@ -156,6 +166,7 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
         ? {}
         : { state: card.state }),
       ...(card?.queued === true ? { queued: true } : {}),
+      ...(message.joinedInto === undefined ? {} : { joinedInto: message.joinedInto }),
       ...(card?.startedAt === undefined ? {} : { startedAt: parseTime(card.startedAt, now) }),
       ...(card !== undefined && card.notes.length > 0 ? { notes: [...card.notes] } : {}),
       ...(card?.trail !== undefined && card.trail.length > 0
@@ -191,14 +202,21 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
               title: message.digest.title,
               ...(message.digest.summary === undefined ? {} : { summary: message.digest.summary }),
               items: message.digest.items.map((item) => ({
+                ...(item.id === undefined ? {} : { id: item.id }),
                 title: item.title,
                 ...(item.meta === undefined ? {} : { meta: item.meta }),
                 ...(item.detail === undefined ? {} : { detail: item.detail }),
+                ...(item.reason === undefined ? {} : { reason: item.reason }),
+                ...(item.tier === undefined ? {} : { tier: item.tier }),
+                ...(item.approval === undefined ? {} : { approval: item.approval }),
+                ...(item.status === undefined ? {} : { status: item.status }),
+                ...(item.snoozedUntil === undefined ? {} : { snoozedUntil: item.snoozedUntil }),
                 ...(item.tone === undefined ? {} : { tone: item.tone }),
                 ...(item.assistantId === undefined ? {} : { assistantId: item.assistantId }),
                 ...(item.channelId === undefined ? {} : { channelId: item.channelId }),
                 ...(item.seq === undefined ? {} : { seq: item.seq }),
                 ...(item.taskId === undefined ? {} : { taskId: item.taskId }),
+                ...(item.inboxId === undefined ? {} : { inboxId: item.inboxId }),
               })),
             },
           }),
@@ -222,6 +240,16 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
               path: file.path,
               ...(file.workspace === undefined ? {} : { workspace: file.workspace }),
               ...(file.name === undefined ? {} : { name: file.name }),
+            })),
+          }),
+      ...(message.htmlRenders === undefined || message.htmlRenders.length === 0
+        ? {}
+        : {
+            htmlRenders: message.htmlRenders.map((render) => ({
+              attachmentId: render.attachmentId,
+              title: render.title,
+              height: render.height,
+              ...(render.heights === undefined ? {} : { heights: render.heights }),
             })),
           }),
     };
@@ -253,6 +281,12 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
       channel.memberIds !== undefined
         ? channel.memberIds.filter((id) => validAssistantIdSet.has(id))
         : allAssistantIds;
+    const autoReplyAssistantId =
+      kind === "channel" &&
+      channel.autoReplyAssistantId !== undefined &&
+      channelMemberIds.includes(channel.autoReplyAssistantId)
+        ? channel.autoReplyAssistantId
+        : undefined;
     return {
       id: channel.id,
       kind,
@@ -262,7 +296,21 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
         kind === "dm" && channel.assistantId !== undefined
           ? [ME, channel.assistantId]
           : [ME, ...channelMemberIds],
+      ...(autoReplyAssistantId === undefined ? {} : { autoReplyAssistantId }),
+      ...(kind === "channel" && channel.autoFollowUp === false ? { autoFollowUp: false } : {}),
       ...(channel.avatar === undefined ? {} : { avatar: channel.avatar }),
+      ...(channel.summary === undefined
+        ? {}
+        : {
+            summary: {
+              text: channel.summary.text,
+              lastSummarizedSeq: channel.summary.lastSummarizedSeq,
+              updatedAt: parseTime(channel.summary.updatedAt, now),
+              ...(channel.summary.updatedBy === undefined
+                ? {}
+                : { updatedBy: channel.summary.updatedBy }),
+            },
+          }),
       lastAt: lastAtByRoom.get(channel.id) ?? parseTime(channel.createdAt, now),
       unread: unreadByRoom.get(channel.id) ?? 0,
     };
@@ -275,11 +323,30 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
     threadId: binding.threadId,
   }));
 
+  const docs: ReadonlyArray<MxDoc> | undefined =
+    snapshot.docs === undefined
+      ? undefined
+      : snapshot.docs.map((doc) => ({
+          channelId: doc.channelId,
+          name: doc.name,
+          relativePath: doc.relativePath,
+          path: doc.path,
+          sizeBytes: doc.sizeBytes,
+          updatedAt: parseTime(doc.updatedAt, now),
+        }));
+
   return {
     assistants,
     rooms,
     messages,
+    ...(snapshot.olderMessageCounts !== undefined
+      ? { olderMessageCounts: snapshot.olderMessageCounts }
+      : {}),
     bindings,
+    ...(docs !== undefined ? { docs } : {}),
+    ...(snapshot.summarizingChannelIds !== undefined
+      ? { summarizingChannelIds: snapshot.summarizingChannelIds }
+      : {}),
     now,
   };
 }

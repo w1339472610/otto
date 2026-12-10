@@ -1,6 +1,6 @@
 import type { ChatAttachment } from "@t3tools/contracts";
 
-import type { MxFileRef, MxPicture, MxSpace } from "./messengerModel";
+import type { MxPicture, MxSpace } from "./messengerModel";
 
 export type ChannelMediaKind = "file" | "image" | "link";
 
@@ -26,7 +26,8 @@ export interface ChannelLocalFileItem extends ChannelMediaBase {
   readonly extension: string | null;
   readonly path: string;
   readonly displayPath: string;
-  readonly source: "turn" | "markdown";
+  readonly sizeBytes: number;
+  readonly source: "doc";
 }
 
 export type ChannelFileItem = ChannelAttachmentFileItem | ChannelLocalFileItem;
@@ -54,19 +55,11 @@ export interface ChannelMediaMonthGroup<T> {
   readonly items: ReadonlyArray<T>;
 }
 
-const KNOWN_FILE_EXT_RE =
-  /\.(?:md|markdown|txt|pdf|docx?|xlsx?|pptx?|csv|tsv|json|ya?ml|toml|xml|html?|css|scss|less|js|mjs|cjs|jsx|ts|tsx|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|hpp|sh|zsh|bash|sql|svg|png|jpe?g|webp|gif|bmp|ico|mp4|mov|webm|mp3|wav|m4a|zip|tar|gz|tgz|7z|rar|rtf|epub|log|ini|env|conf|cfg)$/i;
-
 const MARKDOWN_LINK_RE = /\[([^\]\n]+)\]\(([^)\s]+)\)/g;
-const INLINE_CODE_PATH_RE = /`((?:\/|~\/|[a-zA-Z]:[\\/])[^`\n]+)`/g;
 const RAW_URL_RE = /https?:\/\/[^\s<>"'`]+/g;
 const CJK_OR_STOP_RE = /[\u00b7\u2010-\u206f\u2E80-\u9FFF\u8C48-\uFAFF\u3000-\u303F\uFF00-\uFFEF]/;
 const TRAILING_URL_PUNCT_RE = /[([{<,.;:!?'"`)\]}]+$/;
 const VALID_URL_RE = /^https?:\/\/[^/]/;
-
-export function shortenDisplayPath(rawPath: string): string {
-  return rawPath.replace(/^\/(?:Users|home)\/[^/]+\//, "~/");
-}
 
 export function fileExtensionBadge(name: string): string | null {
   const base = name.split(/[\\/]/).pop() ?? name;
@@ -75,82 +68,6 @@ export function fileExtensionBadge(name: string): string | null {
   const ext = base.slice(dot + 1).toUpperCase();
   if (!/^[A-Z0-9]{1,5}$/.test(ext)) return null;
   return ext.length <= 4 ? ext : ext.slice(0, 4);
-}
-
-function fileNameFromPath(path: string): string {
-  const trimmed = path.replace(/[\\/]+$/, "");
-  const last = trimmed.split(/[\\/]/).pop();
-  return last && last.length > 0 ? last : path;
-}
-
-function resolveFileRefPath(ref: MxFileRef): string {
-  if (
-    ref.workspace !== undefined &&
-    ref.workspace !== "" &&
-    !ref.path.startsWith("/") &&
-    !ref.path.startsWith("~/") &&
-    !/^[a-zA-Z]:[\\/]/.test(ref.path)
-  ) {
-    return `${ref.workspace.replace(/[\\/]+$/, "")}/${ref.path.replace(/^[\\/]+/, "")}`;
-  }
-  return ref.path;
-}
-
-function normalizeLocalFileTarget(raw: string): string | null {
-  let target = raw.trim();
-  if (target === "" || /^https?:\/\//i.test(target) || /^mailto:/i.test(target)) return null;
-  if (/^file:\/\//i.test(target)) {
-    try {
-      target = decodeURIComponent(new URL(target).pathname);
-    } catch {
-      target = target.replace(/^file:\/\//i, "");
-    }
-  }
-  // Strip line anchors like `#L10-L20` or `:42` / `:42:10`
-  target = target.replace(/#L\d+(?:-L?\d+)?$/i, "").replace(/:\d+(?::\d+)?$/, "");
-  if (!target.startsWith("/") && !target.startsWith("~/") && !/^[a-zA-Z]:[\\/]/.test(target)) {
-    return null;
-  }
-  // Reject obvious URL fragments or directories without a file extension
-  if (target.endsWith("/") || target.endsWith("\\")) return null;
-  if (!KNOWN_FILE_EXT_RE.test(target)) return null;
-  return target;
-}
-
-function extractMarkdownFiles(text: string): Array<{ path: string; name: string }> {
-  if (text === "" || (!text.includes("/") && !text.includes("\\"))) return [];
-  const results: Array<{ path: string; name: string }> = [];
-  const seen = new Set<string>();
-
-  MARKDOWN_LINK_RE.lastIndex = 0;
-  for (
-    let match = MARKDOWN_LINK_RE.exec(text);
-    match !== null;
-    match = MARKDOWN_LINK_RE.exec(text)
-  ) {
-    const href = match[2];
-    if (href === undefined) continue;
-    const normalized = normalizeLocalFileTarget(href);
-    if (normalized === null || seen.has(normalized)) continue;
-    seen.add(normalized);
-    results.push({ path: normalized, name: fileNameFromPath(normalized) });
-  }
-
-  INLINE_CODE_PATH_RE.lastIndex = 0;
-  for (
-    let match = INLINE_CODE_PATH_RE.exec(text);
-    match !== null;
-    match = INLINE_CODE_PATH_RE.exec(text)
-  ) {
-    const candidate = match[1];
-    if (candidate === undefined) continue;
-    const normalized = normalizeLocalFileTarget(candidate);
-    if (normalized === null || seen.has(normalized)) continue;
-    seen.add(normalized);
-    results.push({ path: normalized, name: fileNameFromPath(normalized) });
-  }
-
-  return results;
 }
 
 function cleanUrl(raw: string): string | null {
@@ -206,8 +123,8 @@ function extractLinks(text: string): Array<{ url: string; label: string; host: s
 }
 
 /**
- * Aggregates all files (uploaded attachments, turn-created workspace files, and markdown file
- * references), images, and links across a room's main flow and every sub-thread, newest first.
+ * Aggregates files (documents written into this room's dedicated docs space `bot/docs/<channelId>/`
+ * plus uploaded attachments), images, and links across a room's main flow and sub-threads, newest first.
  */
 export function collectChannelMedia(space: MxSpace, roomId: string): ChannelMediaCollection {
   const roomAll = space.messages
@@ -218,6 +135,24 @@ export function collectChannelMedia(space: MxSpace, roomId: string): ChannelMedi
   const images: ChannelImageItem[] = [];
   const links: ChannelLinkItem[] = [];
 
+  for (const doc of space.docs ?? []) {
+    if (doc.channelId !== roomId) continue;
+    files.push({
+      key: `doc:${doc.channelId}:${doc.relativePath}`,
+      seq: 0,
+      by: "",
+      at: doc.updatedAt,
+      kind: "local",
+      name: doc.name,
+      extension: fileExtensionBadge(doc.name),
+      path: doc.path,
+      displayPath: doc.relativePath,
+      sizeBytes: doc.sizeBytes,
+      source: "doc",
+    });
+  }
+
+  const seenAttachments = new Set<string>();
   for (const message of roomAll) {
     const base = {
       seq: message.seq,
@@ -226,7 +161,6 @@ export function collectChannelMedia(space: MxSpace, roomId: string): ChannelMedi
       at: message.at,
     };
 
-    const seenAttachments = new Set<string>();
     for (const file of message.files ?? []) {
       if (seenAttachments.has(file.attachment.id)) continue;
       seenAttachments.add(file.attachment.id);
@@ -238,39 +172,6 @@ export function collectChannelMedia(space: MxSpace, roomId: string): ChannelMedi
         extension: fileExtensionBadge(file.attachment.name),
         sizeBytes: file.attachment.sizeBytes,
         attachment: file.attachment,
-      });
-    }
-
-    const seenLocalPaths = new Set<string>();
-    for (const ref of message.fileRefs ?? []) {
-      const resolved = resolveFileRefPath(ref);
-      if (seenLocalPaths.has(resolved)) continue;
-      seenLocalPaths.add(resolved);
-      const name = ref.name ?? fileNameFromPath(resolved);
-      files.push({
-        ...base,
-        key: `${message.seq}:ref:${resolved}`,
-        kind: "local",
-        name,
-        extension: fileExtensionBadge(name),
-        path: resolved,
-        displayPath: shortenDisplayPath(resolved),
-        source: "turn",
-      });
-    }
-
-    for (const mdFile of extractMarkdownFiles(message.text)) {
-      if (seenLocalPaths.has(mdFile.path)) continue;
-      seenLocalPaths.add(mdFile.path);
-      files.push({
-        ...base,
-        key: `${message.seq}:md:${mdFile.path}`,
-        kind: "local",
-        name: mdFile.name,
-        extension: fileExtensionBadge(mdFile.name),
-        path: mdFile.path,
-        displayPath: shortenDisplayPath(mdFile.path),
-        source: "markdown",
       });
     }
 
@@ -297,6 +198,8 @@ export function collectChannelMedia(space: MxSpace, roomId: string): ChannelMedi
       });
     }
   }
+
+  files.sort((left, right) => right.at - left.at);
 
   return { files, images, links };
 }

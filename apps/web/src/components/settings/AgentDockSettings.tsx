@@ -6,9 +6,11 @@ import {
   MIN_AGENT_DOCK_QUICK_CHAT_SCALE,
   type AgentDockEdge,
   type AgentDockPlacement,
+  type BotAssistant,
+  type BotChannel,
   type DesktopDisplayInfo,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { part, plural, T, useGT } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -18,9 +20,15 @@ import { usePrimaryEnvironmentId } from "~/state/environments";
 import {
   clampAgentDockQuickChatScale,
   clampAgentDockScale,
+  decodeAgentDockPinKey,
+  encodeAgentDockPinKey,
+  isGroupBotChannel,
   pinnedAssistantsForEnvironment,
 } from "../agentDock/agentDockModel";
-import { BotFace } from "../messenger/Faces";
+import { adaptBotAssistants } from "../messenger/adaptBotSnapshot";
+import { AssistantFace, RoomFace } from "../messenger/Faces";
+import { ME, type MxRoom } from "../messenger/messengerModel";
+import "../messenger/messenger.css";
 import { useBotSpace } from "../messenger/useBotSpace";
 import { Button } from "../ui/button";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
@@ -72,45 +80,101 @@ export function AgentDockSettings() {
     ? settings.agentDockPlacement
     : "window";
 
-  const pinnedIds = pinnedAssistantsForEnvironment(settings, environmentId);
-  const pinnedSet = new Set(pinnedIds);
+  const pinnedKeys = pinnedAssistantsForEnvironment(settings, environmentId);
+  const pinnedSet = new Set(pinnedKeys);
   const assistants = snapshot?.assistants ?? [];
-  const sortedAssistants = [
-    ...pinnedIds
-      .map((id) => assistants.find((assistant) => assistant.id === id))
-      .filter((assistant): assistant is NonNullable<typeof assistant> => assistant !== undefined),
-    ...assistants.filter((assistant) => !pinnedSet.has(assistant.id)),
-  ];
+  const mxAssistants = adaptBotAssistants(assistants);
+  const mxAssistantById = new Map(mxAssistants.map((assistant) => [assistant.id, assistant]));
+  const assistantById = new Map(assistants.map((assistant) => [assistant.id, assistant]));
+  const allAssistantIds = assistants.map((assistant) => assistant.id);
+  const groupChannels = (snapshot?.channels ?? []).filter(isGroupBotChannel);
+  const channelById = new Map(groupChannels.map((channel) => [channel.id, channel]));
 
-  const updatePinnedIds = (nextIds: readonly string[]) => {
+  type DockEntry =
+    | {
+        readonly kind: "assistant";
+        readonly pinKey: string;
+        readonly assistant: BotAssistant;
+      }
+    | {
+        readonly kind: "channel";
+        readonly pinKey: string;
+        readonly channel: BotChannel;
+        readonly memberCount: number;
+      };
+
+  const toChannelEntry = (channel: BotChannel): DockEntry => ({
+    kind: "channel",
+    pinKey: encodeAgentDockPinKey("channel", channel.id),
+    channel,
+    memberCount:
+      channel.memberIds !== undefined
+        ? channel.memberIds.filter((id) => assistantById.has(id)).length
+        : assistants.length,
+  });
+
+  const sortedEntries: DockEntry[] = [];
+  const includedPinKeys = new Set<string>();
+  for (const rawKey of pinnedKeys) {
+    const { kind, id } = decodeAgentDockPinKey(rawKey);
+    const pinKey = encodeAgentDockPinKey(kind, id);
+    if (includedPinKeys.has(pinKey)) continue;
+    if (kind === "channel") {
+      const channel = channelById.get(id);
+      if (channel) {
+        sortedEntries.push(toChannelEntry(channel));
+        includedPinKeys.add(pinKey);
+      }
+    } else {
+      const assistant = assistantById.get(id);
+      if (assistant) {
+        sortedEntries.push({ kind: "assistant", pinKey, assistant });
+        includedPinKeys.add(pinKey);
+      }
+    }
+  }
+  for (const assistant of assistants) {
+    const pinKey = encodeAgentDockPinKey("assistant", assistant.id);
+    if (includedPinKeys.has(pinKey)) continue;
+    sortedEntries.push({ kind: "assistant", pinKey, assistant });
+    includedPinKeys.add(pinKey);
+  }
+  for (const channel of groupChannels) {
+    const pinKey = encodeAgentDockPinKey("channel", channel.id);
+    if (includedPinKeys.has(pinKey)) continue;
+    sortedEntries.push(toChannelEntry(channel));
+    includedPinKeys.add(pinKey);
+  }
+
+  const updatePinnedKeys = (nextKeys: readonly string[]) => {
     if (!environmentId) return;
     updateClientSettings({
       agentDockPinnedAssistantsByEnvironment: {
         ...settings.agentDockPinnedAssistantsByEnvironment,
-        [environmentId]: nextIds,
+        [environmentId]: nextKeys,
       },
     });
   };
 
-  const togglePinned = (assistantId: string, pinned: boolean) => {
+  const togglePinned = (pinKey: string, pinned: boolean) => {
     if (pinned) {
-      if (pinnedSet.has(assistantId)) return;
-      updatePinnedIds([...pinnedIds, assistantId]);
+      if (pinnedSet.has(pinKey)) return;
+      updatePinnedKeys([...pinnedKeys, pinKey]);
     } else {
-      updatePinnedIds(pinnedIds.filter((id) => id !== assistantId));
+      updatePinnedKeys(pinnedKeys.filter((id) => id !== pinKey));
     }
   };
 
-  const movePinned = (assistantId: string, delta: -1 | 1) => {
-    const index = pinnedIds.indexOf(assistantId);
+  const movePinned = (pinKey: string, delta: -1 | 1) => {
+    const index = pinnedKeys.indexOf(pinKey);
     if (index === -1) return;
     const target = index + delta;
-    if (target < 0 || target >= pinnedIds.length) return;
-    const next = [...pinnedIds];
+    if (target < 0 || target >= pinnedKeys.length) return;
+    const next = [...pinnedKeys];
     const [moved] = next.splice(index, 1);
     if (moved === undefined) return;
     next.splice(target, 0, moved);
-    updatePinnedIds(next);
+    updatePinnedKeys(next);
   };
 
   const placementLabel =
@@ -380,28 +444,83 @@ export function AgentDockSettings() {
         />
       </SettingsSection>
 
-      <SettingsSection title={gt`Agents in Dock`}>
+      <SettingsSection title={gt`Agents & Channels in Dock`}>
         <div className="px-4 py-2.5 text-xs text-muted-foreground">
-          <T>Otto agents. Each server has its own dock.</T>
+          <T>Otto agents and channels. Each server has its own dock.</T>
         </div>
-        {sortedAssistants.length === 0 ? (
+        {sortedEntries.length === 0 ? (
           <div className="px-4 py-4 text-sm text-muted-foreground">
-            <T>This server has no agents yet.</T>
+            <T>This server has no agents or channels yet.</T>
           </div>
         ) : (
-          sortedAssistants.map((assistant) => {
-            const isPinned = pinnedSet.has(assistant.id);
-            const pinnedIndex = pinnedIds.indexOf(assistant.id);
+          sortedEntries.map((entry) => {
+            const isPinned = pinnedSet.has(entry.pinKey);
+            const pinnedIndex = pinnedKeys.indexOf(entry.pinKey);
+            if (entry.kind === "channel") {
+              const count = entry.memberCount;
+              const room: MxRoom = {
+                id: entry.channel.id,
+                kind: "channel",
+                title: entry.channel.name,
+                members: [ME, ...(entry.channel.memberIds ?? allAssistantIds)],
+                ...(entry.channel.avatar === undefined ? {} : { avatar: entry.channel.avatar }),
+                lastAt: 0,
+                unread: 0,
+              };
+              return (
+                <SettingsRow
+                  key={entry.pinKey}
+                  title={
+                    <span className="inline-flex items-center gap-2">
+                      <RoomFace size={20} room={room} assistants={mxAssistants} />
+                      <span>{entry.channel.name}</span>
+                    </span>
+                  }
+                  description={gt`Channel · ${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`}
+                  control={
+                    <div className="flex items-center gap-1.5">
+                      {isPinned ? (
+                        <>
+                          <Button
+                            size="icon-xs"
+                            variant="ghost"
+                            disabled={pinnedIndex <= 0}
+                            aria-label={gt`Move up`}
+                            onClick={() => movePinned(entry.pinKey, -1)}
+                          >
+                            <ArrowUpIcon className="size-3.5" />
+                          </Button>
+                          <Button
+                            size="icon-xs"
+                            variant="ghost"
+                            disabled={pinnedIndex < 0 || pinnedIndex >= pinnedKeys.length - 1}
+                            aria-label={gt`Move down`}
+                            onClick={() => movePinned(entry.pinKey, 1)}
+                          >
+                            <ArrowDownIcon className="size-3.5" />
+                          </Button>
+                        </>
+                      ) : null}
+                      <Switch
+                        checked={isPinned}
+                        onCheckedChange={(checked) => togglePinned(entry.pinKey, checked)}
+                        aria-label={entry.channel.name}
+                      />
+                    </div>
+                  }
+                />
+              );
+            }
             return (
               <SettingsRow
-                key={assistant.id}
+                key={entry.pinKey}
                 title={
                   <span className="inline-flex items-center gap-2">
-                    <BotFace seed={assistant.id} size={20} />
-                    <span>{assistant.name}</span>
+                    <AssistantFace assistant={mxAssistantById.get(entry.assistant.id)} size={20} />
+                    <span>{entry.assistant.name}</span>
                   </span>
                 }
-                description={assistant.tagline || undefined}
+                description={entry.assistant.tagline || undefined}
                 control={
                   <div className="flex items-center gap-1.5">
                     {isPinned ? (
@@ -411,16 +530,16 @@ export function AgentDockSettings() {
                           variant="ghost"
                           disabled={pinnedIndex <= 0}
                           aria-label={gt`Move up`}
-                          onClick={() => movePinned(assistant.id, -1)}
+                          onClick={() => movePinned(entry.pinKey, -1)}
                         >
                           <ArrowUpIcon className="size-3.5" />
                         </Button>
                         <Button
                           size="icon-xs"
                           variant="ghost"
-                          disabled={pinnedIndex < 0 || pinnedIndex >= pinnedIds.length - 1}
+                          disabled={pinnedIndex < 0 || pinnedIndex >= pinnedKeys.length - 1}
                           aria-label={gt`Move down`}
-                          onClick={() => movePinned(assistant.id, 1)}
+                          onClick={() => movePinned(entry.pinKey, 1)}
                         >
                           <ArrowDownIcon className="size-3.5" />
                         </Button>
@@ -428,8 +547,8 @@ export function AgentDockSettings() {
                     ) : null}
                     <Switch
                       checked={isPinned}
-                      onCheckedChange={(checked) => togglePinned(assistant.id, checked)}
-                      aria-label={assistant.name}
+                      onCheckedChange={(checked) => togglePinned(entry.pinKey, checked)}
+                      aria-label={entry.assistant.name}
                     />
                   </div>
                 }

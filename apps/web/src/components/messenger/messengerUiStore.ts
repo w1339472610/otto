@@ -196,6 +196,18 @@ export function setLastSessionPath(path: string): void {
   updatePersisted((prev) => ({ ...prev, lastSessionPath: path }));
 }
 
+// In memory only: an open topic or drawer is worth restoring when switching modes, not after a reload.
+let lastSpaceHref: string | null = null;
+
+export function setLastSpaceHref(href: string): void {
+  if (href === "/space" || href.startsWith("/space?")) lastSpaceHref = href;
+}
+
+/** The Bot view as last left, with its topic or drawer, so switching back from Sessions restores it. */
+export function getLastSpaceHref(): string | null {
+  return lastSpaceHref;
+}
+
 export function setLastBotReturn(target: BotReturnTarget | null): void {
   currentState = { ...currentState, lastBotReturn: target };
   emit();
@@ -258,7 +270,7 @@ export function togglePinRoom(roomId: string): boolean {
   return !exists;
 }
 
-export function solveRoom(roomId: string, roomTitle?: string): void {
+export function solveRoom(roomId: string): void {
   updatePersisted((prev) => ({
     ...prev,
     solvedRoomIds: prev.solvedRoomIds.includes(roomId)
@@ -266,14 +278,6 @@ export function solveRoom(roomId: string, roomTitle?: string): void {
       : [...prev.solvedRoomIds, roomId],
     markedUnreadRoomIds: prev.markedUnreadRoomIds.filter((id) => id !== roomId),
   }));
-  if (roomTitle) {
-    showUndoToast(`已收起「${roomTitle}」`, () => {
-      updatePersisted((prev) => ({
-        ...prev,
-        solvedRoomIds: prev.solvedRoomIds.filter((id) => id !== roomId),
-      }));
-    });
-  }
 }
 
 export function unsolveRoom(roomId: string): void {

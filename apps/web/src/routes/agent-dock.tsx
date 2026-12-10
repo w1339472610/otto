@@ -8,6 +8,14 @@ import { useEffect, useState } from "react";
 
 import { AgentDockSurface } from "../components/agentDock/AgentDockSurface";
 
+function handleAgentDockAction(action: AgentDockAction) {
+  void window.desktopBridge?.agentDock?.dispatchAction(action);
+}
+
+function handleAgentDockOverlayPointerPolicy(policy: AgentDockOverlayPointerPolicy) {
+  void window.desktopBridge?.agentDock?.setOverlayPointerPolicy(policy);
+}
+
 function AgentDockOverlayPage() {
   const [projection, setProjection] = useState<AgentDockProjection | null>(null);
 
@@ -15,12 +23,19 @@ function AgentDockOverlayPage() {
   useEffect(() => {
     const html = document.documentElement;
     const body = document.body;
+    const prevSurface = html.dataset.surface;
     const prevHtmlBg = html.style.background;
+    const prevHtmlBgColor = html.style.backgroundColor;
     const prevBodyBg = body.style.background;
+    html.dataset.surface = "agent-dock";
     html.style.background = "transparent";
+    html.style.backgroundColor = "transparent";
     body.style.background = "transparent";
     return () => {
+      if (prevSurface === undefined) delete html.dataset.surface;
+      else html.dataset.surface = prevSurface;
       html.style.background = prevHtmlBg;
+      html.style.backgroundColor = prevHtmlBgColor;
       body.style.background = prevBodyBg;
     };
   }, []);
@@ -42,22 +57,16 @@ function AgentDockOverlayPage() {
     };
   }, []);
 
-  const handleAction = (action: AgentDockAction) => {
-    void window.desktopBridge?.agentDock?.dispatchAction(action);
-  };
-
-  const handleOverlayPointerPolicy = (policy: AgentDockOverlayPointerPolicy) => {
-    void window.desktopBridge?.agentDock?.setOverlayPointerPolicy(policy);
-  };
-
-  if (!projection || !projection.settings.enabled) return null;
+  if (!projection || !projection.settings.enabled || projection.settings.placement !== "overlay") {
+    return null;
+  }
 
   return (
     <AgentDockSurface
       projection={projection}
       overlay={true}
-      onAction={handleAction}
-      onOverlayPointerPolicy={handleOverlayPointerPolicy}
+      onAction={handleAgentDockAction}
+      onOverlayPointerPolicy={handleAgentDockOverlayPointerPolicy}
     />
   );
 }

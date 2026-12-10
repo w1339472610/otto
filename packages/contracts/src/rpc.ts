@@ -477,7 +477,15 @@ import {
   ScheduledTaskUpsertInput,
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
-import { BotCommand, BotError, BotSnapshot } from "./bot.ts";
+import {
+  BotCommand,
+  BotEarlierMessagesInput,
+  BotEarlierMessagesResult,
+  BotError,
+  BotSearchMessagesInput,
+  BotSearchMessagesResult,
+  BotSnapshot,
+} from "./bot.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -776,6 +784,8 @@ export const WS_METHODS = {
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
   botSubscribe: "bot.subscribe",
   botCommand: "bot.command",
+  botEarlierMessages: "bot.earlierMessages",
+  botSearchMessages: "bot.searchMessages",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2542,6 +2552,18 @@ const WsBotCommandRpc = Rpc.make(WS_METHODS.botCommand, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotEarlierMessagesRpc = Rpc.make(WS_METHODS.botEarlierMessages, {
+  payload: BotEarlierMessagesInput,
+  success: BotEarlierMessagesResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotSearchMessagesRpc = Rpc.make(WS_METHODS.botSearchMessages, {
+  payload: BotSearchMessagesInput,
+  success: BotSearchMessagesResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2736,6 +2758,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksSubscribeRpc,
   WsBotSubscribeRpc,
   WsBotCommandRpc,
+  WsBotEarlierMessagesRpc,
+  WsBotSearchMessagesRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,

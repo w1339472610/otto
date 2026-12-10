@@ -3,9 +3,22 @@ import type {
   BotAssistantId,
   BotAvatarEyes,
   BotAvatarShape,
+  BotMemoryHistoryEntry,
+  BotMemoryHistoryKind,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { CheckIcon, PlusIcon, SaveIcon, ShuffleIcon, UploadIcon, XIcon } from "lucide-react";
+import {
+  CheckIcon,
+  PencilIcon,
+  PlayIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  SaveIcon,
+  ShuffleIcon,
+  Trash2Icon,
+  UploadIcon,
+  XIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -487,36 +500,424 @@ export function RulesSubpage(props: { readonly draft: BotAssistant; readonly set
   );
 }
 
+type MemorySectionKey = "lessons" | "background" | "done";
+
+interface ParsedMemorySections {
+  readonly lessons: ReadonlyArray<string>;
+  readonly background: ReadonlyArray<string>;
+  readonly done: ReadonlyArray<string>;
+}
+
+function parseMemorySections(raw: string): ParsedMemorySections {
+  const done: Array<string> = [];
+  const lessons: Array<string> = [];
+  const background: Array<string> = [];
+  let section: MemorySectionKey | null = null;
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (/^##\s+Done$/i.test(trimmed)) {
+      section = "done";
+      continue;
+    }
+    if (/^##\s+Lessons$/i.test(trimmed)) {
+      section = "lessons";
+      continue;
+    }
+    if (/^##\s+Background$/i.test(trimmed)) {
+      section = "background";
+      continue;
+    }
+    if (section === null) continue;
+    const match = /^-\s+(.+)$/.exec(trimmed);
+    if (match?.[1] === undefined) continue;
+    const text = match[1].trim();
+    if (text === "") continue;
+    if (section === "done") done.push(text);
+    else if (section === "lessons") lessons.push(text);
+    else background.push(text);
+  }
+  return { lessons, background, done };
+}
+
+function serializeMemorySections(assistantName: string, sections: ParsedMemorySections): string {
+  const lines: Array<string> = [`# ${assistantName} 笔记`];
+  const emit = (heading: string, items: ReadonlyArray<string>) => {
+    if (items.length === 0) return;
+    lines.push("", heading, "");
+    for (const item of items) lines.push(`- ${item}`);
+  };
+  emit("## Done", sections.done);
+  emit("## Lessons", sections.lessons);
+  emit("## Background", sections.background);
+  return `${lines.join("\n")}\n`;
+}
+
+const HISTORY_KIND_LABELS: Record<BotMemoryHistoryKind, string> = {
+  add: "新增",
+  fix: "修改",
+  consolidate: "合并",
+  tidy: "整理",
+  edit: "编辑",
+  undo: "撤销",
+};
+
 export function MemorySubpage(props: {
+  readonly assistantName: string;
+  readonly memoryEnabled: boolean;
+  readonly savingMemorySetting: boolean;
+  readonly tidyingNotes: boolean;
   readonly notesRaw: string;
   readonly savingNotes: boolean;
+  readonly memoryHistory: ReadonlyArray<BotMemoryHistoryEntry>;
+  readonly undoingHistoryId: string | null;
+  readonly onToggleMemory: (next: boolean) => void;
+  readonly onTidyNotes: () => void;
   readonly onChange: (next: string) => void;
-  readonly onSaveNotes: () => void;
+  readonly onSaveNotes: (rawOverride?: string) => void;
+  readonly onUndoHistory: (historyId: string) => void;
 }) {
+  const [view, setView] = useState<"cards" | "raw" | "history">("cards");
+  const [newSection, setNewSection] = useState<"lessons" | "background">("lessons");
+  const [newText, setNewText] = useState("");
+  const [editingItem, setEditingItem] = useState<{
+    readonly section: MemorySectionKey;
+    readonly index: number;
+    readonly value: string;
+  } | null>(null);
+
+  const parsed = parseMemorySections(props.notesRaw);
+  const totalCount = parsed.lessons.length + parsed.background.length + parsed.done.length;
+
+  const commitSections = (next: ParsedMemorySections) => {
+    const serialized = serializeMemorySections(props.assistantName, next);
+    props.onChange(serialized);
+    props.onSaveNotes(serialized);
+  };
+
+  const addQuickItem = () => {
+    const cleaned = newText.trim().replace(/\s+/g, " ");
+    if (cleaned === "") return;
+    const nowDate = new Date().toISOString().slice(5, 10);
+    const line = /^\d{2}-\d{2}\s+/.test(cleaned) ? cleaned : `${nowDate} ${cleaned}`;
+    const nextList = [...parsed[newSection], line];
+    setNewText("");
+    commitSections({ ...parsed, [newSection]: nextList });
+  };
+
+  const saveEditedItem = () => {
+    if (editingItem === null) return;
+    const cleaned = editingItem.value.trim().replace(/\s+/g, " ");
+    if (cleaned === "") return;
+    const nextList = parsed[editingItem.section].map((item, idx) =>
+      idx === editingItem.index ? cleaned : item,
+    );
+    setEditingItem(null);
+    commitSections({ ...parsed, [editingItem.section]: nextList });
+  };
+
+  const removeItem = (section: MemorySectionKey, index: number) => {
+    const nextList = parsed[section].filter((_, idx) => idx !== index);
+    if (editingItem?.section === section && editingItem.index === index) {
+      setEditingItem(null);
+    }
+    commitSections({ ...parsed, [section]: nextList });
+  };
+
+  const sections: ReadonlyArray<{
+    readonly key: MemorySectionKey;
+    readonly title: string;
+    readonly items: ReadonlyArray<string>;
+  }> = [
+    { key: "lessons", title: "Lessons（经验与避坑）", items: parsed.lessons },
+    { key: "background", title: "Background（背景与偏好）", items: parsed.background },
+    { key: "done", title: "Done（近期做过的事）", items: parsed.done },
+  ];
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div className="mx-botset-subtitle">它记住了什么</div>
-      <div className="text-xs text-muted-foreground">
-        跨会话持久笔记（Done / Lessons / Background），供助手在后续会话中参考。
+      <div className="mx-pro-group">
+        <div className="mx-pro-item">
+          <div className="mx-botset-pro-row">
+            <div className="mx-botset-pro-info">
+              <div className="mx-botset-pro-title">开启 Otto 跨会话记忆</div>
+              <div className="mx-botset-pro-desc">
+                持久化保存 Done / Lessons / Background，跨会话与跨模型共用
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-label="开启 Otto 跨会话记忆"
+              aria-checked={props.memoryEnabled}
+              disabled={props.savingMemorySetting}
+              className="mx-botset-switch"
+              data-on={props.memoryEnabled}
+              onClick={() => props.onToggleMemory(!props.memoryEnabled)}
+            />
+          </div>
+        </div>
       </div>
-      <textarea
-        className="min-h-64 rounded-md border border-border bg-background p-2.5 font-mono text-xs leading-relaxed"
-        value={props.notesRaw}
-        placeholder="# 笔记&#10;&#10;## Done&#10;&#10;## Lessons&#10;&#10;## Background"
-        onChange={(event) => props.onChange(event.target.value)}
-      />
-      <div>
+
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          flexWrap: "wrap",
+        }}
+      >
+        <div className="text-xs text-muted-foreground">
+          {props.memoryEnabled
+            ? `经验 ${parsed.lessons.length} · 背景 ${parsed.background.length} · 记录 ${parsed.done.length}`
+            : "当前已关闭：不再读取、写入或自动整理（已有内容会保留）"}
+        </div>
         <button
           type="button"
           className="mx-head-btn"
-          data-on
-          disabled={props.savingNotes}
-          onClick={props.onSaveNotes}
+          disabled={!props.memoryEnabled || props.notesRaw.trim() === "" || props.tidyingNotes}
+          onClick={props.onTidyNotes}
         >
-          <SaveIcon style={{ width: 13, height: 13 }} />
-          {props.savingNotes ? "保存中…" : "保存笔记"}
+          <PlayIcon style={{ width: 12, height: 12 }} />
+          {props.tidyingNotes ? "整理中…" : "立即整理"}
         </button>
       </div>
+
+      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+        <button
+          type="button"
+          className="mx-head-btn"
+          data-on={view === "cards"}
+          onClick={() => setView("cards")}
+        >
+          记忆条目{totalCount > 0 ? ` (${totalCount})` : ""}
+        </button>
+        <button
+          type="button"
+          className="mx-head-btn"
+          data-on={view === "raw"}
+          onClick={() => setView("raw")}
+        >
+          Markdown 原文
+        </button>
+        <button
+          type="button"
+          className="mx-head-btn"
+          data-on={view === "history"}
+          onClick={() => setView("history")}
+        >
+          变更历史{props.memoryHistory.length > 0 ? ` (${props.memoryHistory.length})` : ""}
+        </button>
+      </div>
+
+      {view === "cards" ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <select
+              aria-label="记忆分类"
+              className="h-8 rounded-md border border-border bg-background px-2 text-xs"
+              value={newSection}
+              onChange={(event) => setNewSection(event.target.value as "lessons" | "background")}
+            >
+              <option value="lessons">经验</option>
+              <option value="background">背景</option>
+            </select>
+            <input
+              type="text"
+              className="h-8 flex-1 rounded-md border border-border bg-background px-2.5 text-xs"
+              placeholder="快速添加一条偏好、规矩或避坑经验…"
+              value={newText}
+              onChange={(event) => setNewText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  addQuickItem();
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="mx-head-btn"
+              data-on
+              disabled={props.savingNotes || newText.trim() === ""}
+              onClick={addQuickItem}
+            >
+              <PlusIcon style={{ width: 12, height: 12 }} />
+              添加
+            </button>
+          </div>
+
+          {totalCount === 0 ? (
+            <div className="rounded-md border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+              暂无记忆条目，可在上方快速添加，或在对话中由助手自动沉淀。
+            </div>
+          ) : (
+            sections.map((sec) =>
+              sec.items.length === 0 ? null : (
+                <div key={sec.key} className="mx-pro-group">
+                  <div
+                    className="mx-pro-item text-xs font-medium text-muted-foreground"
+                    style={{ paddingBlock: 6 }}
+                  >
+                    {sec.title} · {sec.items.length}
+                  </div>
+                  {(() => {
+                    const seen = new Map<string, number>();
+                    return sec.items.map((item, idx) => {
+                      const occ = (seen.get(item) ?? 0) + 1;
+                      seen.set(item, occ);
+                      const isEditing =
+                        editingItem?.section === sec.key && editingItem.index === idx;
+                      return (
+                        <div
+                          key={`${sec.key}-${item}-${occ}`}
+                          className="mx-pro-item"
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 6,
+                            paddingBlock: 6,
+                            opacity: props.memoryEnabled ? 1 : 0.6,
+                          }}
+                        >
+                          {isEditing ? (
+                            <>
+                              <input
+                                type="text"
+                                className="h-7 flex-1 rounded border border-border bg-background px-2 text-xs"
+                                value={editingItem.value}
+                                onChange={(event) =>
+                                  setEditingItem({ ...editingItem, value: event.target.value })
+                                }
+                                onKeyDown={(event) => {
+                                  if (event.key === "Enter") {
+                                    event.preventDefault();
+                                    saveEditedItem();
+                                  } else if (event.key === "Escape") {
+                                    setEditingItem(null);
+                                  }
+                                }}
+                              />
+                              <button
+                                type="button"
+                                className="mx-head-btn"
+                                aria-label="保存条目"
+                                disabled={props.savingNotes}
+                                onClick={saveEditedItem}
+                              >
+                                <CheckIcon style={{ width: 12, height: 12 }} />
+                              </button>
+                              <button
+                                type="button"
+                                className="mx-head-btn"
+                                aria-label="取消编辑"
+                                onClick={() => setEditingItem(null)}
+                              >
+                                <XIcon style={{ width: 12, height: 12 }} />
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <span className="flex-1 text-xs leading-relaxed">{item}</span>
+                              <button
+                                type="button"
+                                className="mx-head-btn"
+                                aria-label={`编辑 ${sec.key} 第 ${idx + 1} 条`}
+                                disabled={props.savingNotes}
+                                onClick={() =>
+                                  setEditingItem({ section: sec.key, index: idx, value: item })
+                                }
+                              >
+                                <PencilIcon style={{ width: 11, height: 11 }} />
+                              </button>
+                              <button
+                                type="button"
+                                className="mx-head-btn"
+                                aria-label={`删除 ${sec.key} 第 ${idx + 1} 条`}
+                                disabled={props.savingNotes}
+                                onClick={() => removeItem(sec.key, idx)}
+                              >
+                                <Trash2Icon style={{ width: 11, height: 11 }} />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              ),
+            )
+          )}
+        </div>
+      ) : view === "raw" ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <textarea
+            className="min-h-64 rounded-md border border-border bg-background p-2.5 font-mono text-xs leading-relaxed"
+            style={!props.memoryEnabled ? { opacity: 0.6 } : undefined}
+            value={props.notesRaw}
+            placeholder="# 笔记&#10;&#10;## Done&#10;&#10;## Lessons&#10;&#10;## Background"
+            onChange={(event) => props.onChange(event.target.value)}
+          />
+          <div>
+            <button
+              type="button"
+              className="mx-head-btn"
+              data-on
+              disabled={props.savingNotes}
+              onClick={() => props.onSaveNotes()}
+            >
+              <SaveIcon style={{ width: 13, height: 13 }} />
+              {props.savingNotes ? "保存中…" : "保存笔记"}
+            </button>
+          </div>
+        </div>
+      ) : props.memoryHistory.length === 0 ? (
+        <div className="rounded-md border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+          暂无记忆变更历史；后续新增、整理或手动编辑都会记录在这里，并支持一键撤销。
+        </div>
+      ) : (
+        <div className="mx-pro-group">
+          {props.memoryHistory.map((entry) => {
+            const isUndone = entry.undoneAt !== undefined;
+            return (
+              <div
+                key={entry.id}
+                className="mx-pro-item"
+                style={{ display: "flex", alignItems: "center", gap: 8, paddingBlock: 7 }}
+              >
+                <div className="flex-1" style={{ minWidth: 0 }}>
+                  <div
+                    className="text-xs font-medium"
+                    style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}
+                  >
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-3xs">
+                      {HISTORY_KIND_LABELS[entry.kind]}
+                    </span>
+                    <span className="truncate">{entry.summary}</span>
+                  </div>
+                  <div className="mt-0.5 text-2xs text-muted-foreground">
+                    {entry.at.slice(0, 16).replace("T", " ")}
+                    {isUndone
+                      ? ` · 已于 ${entry.undoneAt!.slice(0, 16).replace("T", " ")} 撤销`
+                      : ""}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="mx-head-btn"
+                  disabled={isUndone || props.undoingHistoryId !== null}
+                  onClick={() => props.onUndoHistory(entry.id)}
+                >
+                  <RotateCcwIcon style={{ width: 11, height: 11 }} />
+                  {props.undoingHistoryId === entry.id ? "撤销中…" : isUndone ? "已撤销" : "撤销"}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

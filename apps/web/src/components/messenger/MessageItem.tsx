@@ -15,17 +15,18 @@ import {
   BellIcon,
   CheckIcon,
   ChevronRightIcon,
+  ClockIcon,
   CopyIcon,
+  CornerDownRightIcon,
   FileTextIcon,
   ForwardIcon,
-  LinkIcon,
   ListChecksIcon,
-  ListTodoIcon,
   MessageSquareIcon,
   MoreHorizontalIcon,
   PaperclipIcon,
   PinIcon,
   ReplyIcon,
+  RotateCcwIcon,
   SendIcon,
   BotIcon,
   SquareArrowOutUpRightIcon,
@@ -38,6 +39,7 @@ import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from "r
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import ChatMarkdown from "~/components/ChatMarkdown";
+import { HtmlRenderFrame } from "~/components/chat/HtmlRenderFrame";
 import {
   Menu,
   MenuItem,
@@ -52,6 +54,12 @@ import {
 import { formatBytes } from "~/lib/formatBytes";
 
 import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
+import {
+  buildSnoozePresets,
+  formatSnoozeUntilZh,
+  partitionDigestItems,
+  shownDigestRowCount,
+} from "./digestSnooze";
 import { AssistantFace, IdentityFace } from "./Faces";
 import { useFlash } from "./messengerContext";
 import { togglePinMessage, useMessengerUiState } from "./messengerUiStore";
@@ -75,6 +83,7 @@ import {
   type MxDigest,
   type MxDigestItem,
   type MxFile,
+  type MxFileRef,
   type MxMessage,
   type MxPicture,
   type MxSession,
@@ -184,22 +193,25 @@ function QueuedTopicReply(props: {
   readonly space: MxSpace;
   readonly quoted: ReadonlyArray<MxMessage>;
   readonly userName: string;
-  readonly onOpenSession: (() => void) | undefined;
+  readonly onSteer?: (() => void) | undefined;
 }) {
   const gt = useGT();
   return (
-    <div className="mx-bubble w-fit max-w-full">
+    <div className="mx-bubble mx-queued-bubble w-fit max-w-full">
       <QuoteList space={props.space} quoted={props.quoted} userName={props.userName} />
-      <div className="flex min-h-6 flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
-        <span role="status">{gt`Queued`}</span>
-        {props.onOpenSession !== undefined && (
-          <button
-            type="button"
-            className="flex items-center gap-1.5 rounded-sm font-medium hover:underline"
-            onClick={props.onOpenSession}
-          >
-            <FileTextIcon className="size-3.5" aria-hidden />
-            {gt`Open session`}
+      <div className="flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted-foreground">
+        <span className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground">
+          <span className="mx-wait-dots text-info-foreground" aria-hidden>
+            <span />
+            <span />
+            <span />
+          </span>
+          <span role="status">{gt`Queued`}</span>
+        </span>
+        {props.onSteer !== undefined && (
+          <button type="button" className="mx-steer-pill" onClick={props.onSteer}>
+            <CornerDownRightIcon className="size-3.5" aria-hidden />
+            {gt`Steer into session`}
           </button>
         )}
       </div>
@@ -351,6 +363,7 @@ function TaskMirrorCard(props: {
       : gt`Assigned by ${{ requesterName }}`;
   const status = {
     queued: gt`Queued`,
+    waiting_dependency: TASK_WORDS.waiting_dependency,
     running: gt`In progress`,
     waiting: gt`Waiting for you`,
     done: gt`Completed`,
@@ -361,7 +374,7 @@ function TaskMirrorCard(props: {
       ? "done"
       : task.status === "failed"
         ? "failed"
-        : task.status === "waiting"
+        : task.status === "waiting" || task.status === "waiting_dependency"
           ? "warn"
           : "working";
   return (
@@ -406,6 +419,12 @@ function TaskReportBubble(props: {
           <Markdown text={message.text} context={props.markdownContext} />
         </CollapsibleMessageBody>
       )}
+      <MessageArtifacts
+        message={message}
+        environmentId={props.markdownContext.environmentId}
+        threadRef={props.markdownContext.threadRef}
+        cwd={props.markdownContext.cwd}
+      />
       {showTopicChip && (
         <button type="button" className="mx-topic-chip" onClick={props.onOpen}>
           <MessageSquareIcon className="mx-topic-chip-icon" />
@@ -435,7 +454,10 @@ function ThreadEntry(props: {
   const doer = task === undefined ? undefined : assistantOf(space, task.doerId);
   const pending =
     task !== undefined &&
-    (task.status === "running" || task.status === "queued" || task.status === "waiting");
+    (task.status === "running" ||
+      task.status === "queued" ||
+      task.status === "waiting_dependency" ||
+      task.status === "waiting");
   const failed = task?.status === "failed";
   const authors = [...new Set(replies.map((reply) => reply.by))].filter((id) => id !== ME);
   const faces =
@@ -587,18 +609,238 @@ function Files(props: { readonly files: ReadonlyArray<MxFile> }) {
   );
 }
 
+const IMAGE_FILE_REF_RE = /\.(?:png|jpe?g|webp|gif|svg|bmp|ico)$/i;
+
+function isAbsoluteFileRefPath(filePath: string): boolean {
+  return filePath.startsWith("/") || filePath.startsWith("~/") || /^[a-zA-Z]:[\\/]/.test(filePath);
+}
+
+function resolveFileRefPath(ref: MxFileRef, fallbackCwd?: string): string {
+  if (isAbsoluteFileRefPath(ref.path)) return ref.path;
+  const base = ref.workspace?.trim() || fallbackCwd?.trim();
+  if (base !== undefined && base !== "") {
+    return `${base.replace(/[\\/]+$/, "")}/${ref.path.replace(/^[\\/]+/, "")}`;
+  }
+  return ref.path;
+}
+
+function fileRefDisplayName(ref: MxFileRef): string {
+  if (ref.name !== undefined && ref.name !== "") return ref.name;
+  return ref.path.split(/[\\/]/).pop() ?? ref.path;
+}
+
+function WorkspacePicture(props: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly path: string;
+  readonly name: string;
+  readonly onOpen?: (() => void) | undefined;
+}) {
+  const asset = useAssetUrlState(props.environmentId, {
+    _tag: "draft-workspace-file",
+    cwd: props.cwd,
+    path: props.path,
+  });
+  if (asset._tag !== "Success") return null;
+  const img = <img src={asset.url} alt={props.name} loading="lazy" />;
+  if (props.onOpen === undefined) return img;
+  return (
+    <button
+      type="button"
+      className="mx-pic-btn"
+      onClick={props.onOpen}
+      aria-label={props.name}
+      data-tip={props.name}
+      data-tip-pos="above"
+    >
+      {img}
+    </button>
+  );
+}
+
+function FileRefs(props: {
+  readonly fileRefs: ReadonlyArray<MxFileRef>;
+  readonly environmentId?: EnvironmentId | undefined;
+  readonly cwd?: string | undefined;
+}) {
+  const imageRefs: Array<{ ref: MxFileRef; resolved: string; name: string; cwd: string }> = [];
+  const otherRefs: Array<{ ref: MxFileRef; resolved: string; name: string }> = [];
+  for (const ref of props.fileRefs) {
+    const name = fileRefDisplayName(ref);
+    const resolved = resolveFileRefPath(ref, props.cwd);
+    const baseCwd = ref.workspace?.trim() || props.cwd?.trim() || "/";
+    if (IMAGE_FILE_REF_RE.test(name) && props.environmentId !== undefined) {
+      imageRefs.push({ ref, resolved, name, cwd: baseCwd });
+    } else {
+      otherRefs.push({ ref, resolved, name });
+    }
+  }
+  const openFile = (resolvedPath: string) => {
+    if (props.environmentId === undefined) return;
+    useRightPanelStore.getState().openFile(globalRightPanelRef(props.environmentId), resolvedPath);
+  };
+  return (
+    <>
+      {imageRefs.length > 0 && props.environmentId !== undefined && (
+        <div className="mx-pics">
+          {imageRefs.map(({ resolved, name, cwd }) => (
+            <div key={resolved} className="mx-pic">
+              <WorkspacePicture
+                environmentId={props.environmentId!}
+                cwd={cwd}
+                path={resolved}
+                name={name}
+                onOpen={() => openFile(resolved)}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+      {otherRefs.length > 0 && (
+        <div className="mx-msg-files">
+          {otherRefs.map(({ resolved, name }) =>
+            props.environmentId !== undefined ? (
+              <button
+                key={resolved}
+                type="button"
+                className="mx-msg-file mx-msg-file-btn"
+                data-tip={resolved}
+                data-tip-pos="above"
+                onClick={() => openFile(resolved)}
+              >
+                <FileTextIcon />
+                <span className="mx-msg-file-name">{name}</span>
+              </button>
+            ) : (
+              <span key={resolved} className="mx-msg-file" data-tip={resolved} data-tip-pos="above">
+                <FileTextIcon />
+                <span className="mx-msg-file-name">{name}</span>
+              </span>
+            ),
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function MessageArtifacts(props: {
+  readonly message: MxMessage;
+  readonly environmentId?: EnvironmentId | undefined;
+  readonly threadRef?: ScopedThreadRef | undefined;
+  readonly cwd?: string | undefined;
+}) {
+  const { message, environmentId, threadRef, cwd } = props;
+  const hasHtmlRenders =
+    environmentId !== undefined &&
+    message.htmlRenders !== undefined &&
+    message.htmlRenders.length > 0;
+  return (
+    <>
+      {message.pictures !== undefined && message.pictures.length > 0 && (
+        <Pictures pictures={message.pictures} environmentId={environmentId} />
+      )}
+      {message.files !== undefined && message.files.length > 0 && <Files files={message.files} />}
+      {message.fileRefs !== undefined && message.fileRefs.length > 0 && (
+        <FileRefs fileRefs={message.fileRefs} environmentId={environmentId} cwd={cwd} />
+      )}
+      {hasHtmlRenders && (
+        <div className="mx-msg-html-renders">
+          {message.htmlRenders!.map((htmlRender) => (
+            <HtmlRenderFrame
+              key={htmlRender.attachmentId}
+              environmentId={environmentId}
+              htmlRender={htmlRender}
+              threadRef={threadRef}
+            />
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 const DIGEST_PREVIEW_LIMIT = 5;
 
-/** Aggregated proactive reminder / daily briefing card (replaces plain-text alert bursts). */
+interface DigestUndoState {
+  readonly itemId: string;
+  readonly label: string;
+  readonly undoAction: "restore" | "done";
+}
+
+function DigestSnoozeMenu(props: {
+  readonly nowMs: number;
+  readonly onPick: (untilIso: string) => void;
+  readonly triggerClassName?: string;
+  readonly triggerLabel?: string;
+  readonly iconOnly?: boolean;
+}) {
+  const presets = buildSnoozePresets(props.nowMs);
+  return (
+    <Menu>
+      <MenuTrigger
+        render={
+          <button
+            type="button"
+            className={props.triggerClassName ?? "mx-digest-icon-btn"}
+            data-tip="稍后处理"
+            aria-label="稍后处理"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <ClockIcon className="size-3.5" />
+            {props.iconOnly !== true && <span>{props.triggerLabel ?? "稍后"}</span>}
+          </button>
+        }
+      />
+      <MenuPopup align="end" sideOffset={4}>
+        {presets.map((preset) => (
+          <MenuItem
+            key={preset.id}
+            onClick={(event) => {
+              event.stopPropagation();
+              props.onPick(preset.untilIso);
+            }}
+          >
+            <MenuItemLabel>{preset.label}</MenuItemLabel>
+            <span className="ml-auto pl-4 text-xs text-muted-foreground tabular-nums">
+              {preset.hint}
+            </span>
+          </MenuItem>
+        ))}
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+/** Aggregated proactive reminder / daily briefing card (four-tier triage + inline wrap-up & snooze). */
 function DigestCard(props: {
   readonly space: MxSpace;
+  readonly roomId: string;
+  readonly seq: number;
   readonly digest: MxDigest;
   readonly actions: MxActions;
 }) {
-  const { space, digest, actions } = props;
-  const [expanded, setExpanded] = useState(false);
-  const visibleItems = expanded ? digest.items : digest.items.slice(0, DIGEST_PREVIEW_LIMIT);
-  const hiddenCount = digest.items.length - visibleItems.length;
+  const { space, roomId, seq, digest, actions } = props;
+  const [expandedNeedsAll, setExpandedNeedsAll] = useState(false);
+  const [openAuto, setOpenAuto] = useState(false);
+  const [openLow, setOpenLow] = useState(false);
+  const [openHandled, setOpenHandled] = useState(false);
+  const [openRowKey, setOpenRowKey] = useState<string | null>(null);
+  const [lastUndo, setLastUndo] = useState<DigestUndoState | null>(null);
+
+  const canAct = actions.actDigestItem !== undefined;
+  const isTriagedBriefing =
+    digest.kind === "briefing" &&
+    digest.items.some((item) => item.tier !== undefined || item.id !== undefined);
+
+  const { needsYou, autoClosed, low, handled } = partitionDigestItems(digest.items);
+  const approvalCount = needsYou.filter((item) => item.approval === true).length;
+  const baseCap = Math.max(DIGEST_PREVIEW_LIMIT, approvalCount);
+  const visibleNeedsLimit = expandedNeedsAll
+    ? needsYou.length
+    : shownDigestRowCount(needsYou.length, baseCap);
+  const visibleNeeds = needsYou.slice(0, visibleNeedsLimit);
+  const hiddenNeedsCount = needsYou.length - visibleNeeds.length;
 
   const navigateItem = (item: MxDigestItem): (() => void) | undefined => {
     if (item.taskId !== undefined) {
@@ -609,8 +851,8 @@ function DigestCard(props: {
         return () => actions.openThread(targetTask.roomId, recordSeq);
       }
       if (item.channelId !== undefined && item.seq !== undefined) {
-        const { channelId, seq } = item;
-        return () => actions.openThread(channelId, seq);
+        const { channelId, seq: targetSeq } = item;
+        return () => actions.openThread(channelId, targetSeq);
       }
     }
     if (item.channelId !== undefined) {
@@ -618,6 +860,227 @@ function DigestCard(props: {
       return () => actions.openRoom(targetChannelId);
     }
     return undefined;
+  };
+
+  const runAction = (
+    item: MxDigestItem,
+    action: "done" | "snooze" | "restore" | "reopen_auto",
+    snoozedUntil?: string,
+  ) => {
+    if (!canAct || item.id === undefined) return;
+    actions.actDigestItem?.(roomId, seq, item.id, action, snoozedUntil);
+    if (action === "done") {
+      setLastUndo({ itemId: item.id, label: "已收尾", undoAction: "restore" });
+    } else if (action === "snooze") {
+      setLastUndo({ itemId: item.id, label: "已延后", undoAction: "restore" });
+    } else if (action === "reopen_auto") {
+      setLastUndo({ itemId: item.id, label: "已撤回收尾", undoAction: "done" });
+    } else {
+      setLastUndo(null);
+    }
+    setOpenRowKey((prev) => (prev === item.id ? null : prev));
+  };
+
+  const headerParts: Array<string> = [];
+  if (isTriagedBriefing) {
+    if (needsYou.length > 0) headerParts.push(`${needsYou.length} 项需接手`);
+    if (autoClosed.length > 0) headerParts.push(`${autoClosed.length} 项自动收尾`);
+    if (low.length > 0) headerParts.push(`${low.length} 项低优`);
+    if (headerParts.length === 0) headerParts.push("已全部处理");
+  }
+
+  const renderCompactRow = (
+    item: MxDigestItem,
+    idx: number,
+    group: "needs" | "auto" | "low" | "handled",
+  ) => {
+    const key =
+      item.id ?? `${group}:${item.taskId ?? item.channelId ?? ""}:${item.seq ?? ""}:${idx}`;
+    const isExpanded = openRowKey === key;
+    const onOpen = navigateItem(item);
+    const tone =
+      group === "auto"
+        ? "auto"
+        : group === "handled"
+          ? "muted"
+          : item.approval === true
+            ? "error"
+            : (item.tone ?? (digest.kind === "stall" ? "warn" : "info"));
+    const actionable = canAct && item.id !== undefined;
+    const hasDetails =
+      item.reason !== undefined || item.detail !== undefined || onOpen !== undefined || actionable;
+
+    const rightMeta =
+      group === "handled"
+        ? item.status === "snoozed"
+          ? `延至 ${formatSnoozeUntilZh(item.snoozedUntil, space.now)}`
+          : "已收尾"
+        : group === "auto"
+          ? "自动"
+          : item.meta;
+
+    return (
+      <div
+        key={key}
+        className="mx-digest-item"
+        data-group={group}
+        data-expanded={isExpanded ? "true" : undefined}
+        data-approval={item.approval === true ? "true" : undefined}
+      >
+        <div
+          role="button"
+          tabIndex={0}
+          className="mx-digest-row"
+          onClick={() => {
+            if (isTriagedBriefing && hasDetails) {
+              setOpenRowKey((prev) => (prev === key ? null : key));
+            } else {
+              onOpen?.();
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              if (isTriagedBriefing && hasDetails) {
+                setOpenRowKey((prev) => (prev === key ? null : key));
+              } else {
+                onOpen?.();
+              }
+            }
+          }}
+        >
+          <span className="mx-digest-dot-only" data-tone={tone} />
+          <span className="mx-digest-title" data-tip={item.title}>
+            {item.title}
+          </span>
+          {item.approval === true && group === "needs" && (
+            <span className="mx-digest-tag" data-tone="approval">
+              审批
+            </span>
+          )}
+          <span className="mx-digest-tail">
+            {rightMeta !== undefined && (
+              <span className="mx-digest-meta" data-group={group}>
+                {rightMeta}
+              </span>
+            )}
+            {actionable && (
+              <span
+                className="mx-digest-hover-actions"
+                onClick={(event) => event.stopPropagation()}
+              >
+                {(group === "needs" || group === "low") && (
+                  <>
+                    <button
+                      type="button"
+                      className="mx-digest-icon-btn"
+                      data-tip="收尾"
+                      aria-label="收尾"
+                      onClick={() => runAction(item, "done")}
+                    >
+                      <CheckIcon className="size-3.5" />
+                    </button>
+                    <DigestSnoozeMenu
+                      nowMs={space.now}
+                      iconOnly
+                      onPick={(untilIso) => runAction(item, "snooze", untilIso)}
+                    />
+                  </>
+                )}
+                {group === "auto" && (
+                  <button
+                    type="button"
+                    className="mx-digest-text-btn"
+                    aria-label="撤回收尾"
+                    onClick={() => runAction(item, "reopen_auto")}
+                  >
+                    <RotateCcwIcon className="size-3" />
+                    <span>撤回收尾</span>
+                  </button>
+                )}
+                {group === "handled" && (
+                  <button
+                    type="button"
+                    className="mx-digest-text-btn"
+                    aria-label={item.status === "snoozed" ? "取消延后" : "恢复"}
+                    onClick={() => runAction(item, "restore")}
+                  >
+                    <RotateCcwIcon className="size-3" />
+                    <span>{item.status === "snoozed" ? "取消延后" : "恢复"}</span>
+                  </button>
+                )}
+              </span>
+            )}
+            {!isTriagedBriefing && onOpen !== undefined && (
+              <ChevronRightIcon className="mx-digest-chev" />
+            )}
+          </span>
+        </div>
+
+        {isExpanded && (
+          <div className="mx-digest-expand">
+            {item.reason !== undefined && (
+              <p className="mx-digest-reason">
+                <span className="mx-digest-reason-label">
+                  {group === "auto" ? "自动收尾依据" : "判定依据"}
+                </span>
+                <span>{item.reason}</span>
+              </p>
+            )}
+            {item.detail !== undefined && item.detail !== item.reason && (
+              <p className="mx-digest-expand-detail">{item.detail}</p>
+            )}
+            <div className="mx-digest-expand-actions">
+              {actionable && (group === "needs" || group === "low") && (
+                <>
+                  <button
+                    type="button"
+                    className="mx-digest-action-btn"
+                    data-primary="true"
+                    onClick={() => runAction(item, "done")}
+                  >
+                    <CheckIcon className="size-3" />
+                    <span>收尾</span>
+                  </button>
+                  <DigestSnoozeMenu
+                    nowMs={space.now}
+                    triggerClassName="mx-digest-action-btn"
+                    triggerLabel="稍后"
+                    onPick={(untilIso) => runAction(item, "snooze", untilIso)}
+                  />
+                </>
+              )}
+              {actionable && group === "auto" && (
+                <button
+                  type="button"
+                  className="mx-digest-action-btn"
+                  onClick={() => runAction(item, "reopen_auto")}
+                >
+                  <RotateCcwIcon className="size-3" />
+                  <span>撤回收尾</span>
+                </button>
+              )}
+              {actionable && group === "handled" && (
+                <button
+                  type="button"
+                  className="mx-digest-action-btn"
+                  onClick={() => runAction(item, "restore")}
+                >
+                  <RotateCcwIcon className="size-3" />
+                  <span>{item.status === "snoozed" ? "取消延后" : "恢复"}</span>
+                </button>
+              )}
+              {onOpen !== undefined && (
+                <button type="button" className="mx-digest-action-btn" onClick={onOpen}>
+                  <span>打开话题</span>
+                  <ChevronRightIcon className="size-3" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -628,67 +1091,118 @@ function DigestCard(props: {
         </span>
         <div className="mx-digest-head-text">
           <h4>{digest.title}</h4>
-          {digest.summary !== undefined && (
-            <span className="mx-digest-summary">{digest.summary}</span>
-          )}
+          <span className="mx-digest-summary">
+            {isTriagedBriefing
+              ? headerParts.join(" · ")
+              : (digest.summary ?? `${digest.items.length} 项`)}
+          </span>
         </div>
-        <span className="mx-state-pill" data-s={digest.kind === "stall" ? "waiting" : "brand"}>
-          {digest.items.length} 项
-        </span>
-      </header>
-      <div className="mx-digest-list">
-        {visibleItems.map((item, idx) => {
-          const itemAssistant =
-            item.assistantId === undefined ? undefined : assistantOf(space, item.assistantId);
-          const onClick = navigateItem(item);
-          const tone = item.tone ?? (digest.kind === "stall" ? "warn" : "info");
-          const content = (
-            <>
-              <span className="mx-digest-lead">
-                {itemAssistant !== undefined ? (
-                  <span className="mx-digest-face">
-                    <AssistantFace assistant={itemAssistant} size={20} />
-                    <span className="mx-digest-dot" data-tone={tone} />
-                  </span>
-                ) : (
-                  <span className="mx-digest-dot-only" data-tone={tone} />
-                )}
-              </span>
-              <span className="mx-digest-main">
-                <span className="mx-digest-title" data-tip={item.title}>
-                  {item.title}
-                </span>
-                {item.detail !== undefined && (
-                  <span className="mx-digest-detail">{item.detail}</span>
-                )}
-              </span>
-              {item.meta !== undefined && <span className="mx-digest-meta">{item.meta}</span>}
-              {onClick !== undefined && <ChevronRightIcon className="mx-digest-chev" />}
-            </>
-          );
-          const key = `${item.taskId ?? item.channelId ?? ""}:${item.seq ?? ""}:${idx}`;
-          return onClick !== undefined ? (
-            <button key={key} type="button" className="mx-digest-row" onClick={onClick}>
-              {content}
-            </button>
-          ) : (
-            <div key={key} className="mx-digest-row" data-static="true">
-              {content}
-            </div>
-          );
-        })}
-      </div>
-      {digest.items.length > DIGEST_PREVIEW_LIMIT && (
-        <footer className="mx-digest-foot">
+        {lastUndo !== null && canAct ? (
           <button
             type="button"
-            className="mx-digest-more"
-            onClick={() => setExpanded((value) => !value)}
+            className="mx-digest-undo"
+            onClick={() => {
+              actions.actDigestItem?.(roomId, seq, lastUndo.itemId, lastUndo.undoAction);
+              setLastUndo(null);
+            }}
           >
-            {expanded ? "收起" : `展开其余 ${hiddenCount} 项`}
+            <Undo2Icon className="size-3" />
+            <span>撤销{lastUndo.label}</span>
           </button>
-        </footer>
-      )}
+        ) : !isTriagedBriefing ? (
+          <span className="mx-state-pill" data-s={digest.kind === "stall" ? "waiting" : "brand"}>
+            {digest.items.length} 项
+          </span>
+        ) : null}
+      </header>
+
+      <div className="mx-digest-list">
+        {visibleNeeds.length > 0 ? (
+          visibleNeeds.map((item, idx) => renderCompactRow(item, idx, "needs"))
+        ) : isTriagedBriefing ? (
+          <div className="mx-digest-clear">暂无需要你立即接手的事项</div>
+        ) : null}
+
+        {hiddenNeedsCount > 0 && (
+          <button
+            type="button"
+            className="mx-digest-fold-toggle"
+            onClick={() => setExpandedNeedsAll((value) => !value)}
+          >
+            <ChevronRightIcon
+              className="mx-digest-fold-chev"
+              data-open={expandedNeedsAll ? "true" : undefined}
+            />
+            <span>
+              {expandedNeedsAll ? "收起多余需接手项" : `展开其余 ${hiddenNeedsCount} 项需接手`}
+            </span>
+          </button>
+        )}
+
+        {autoClosed.length > 0 && (
+          <div className="mx-digest-fold-group">
+            <button
+              type="button"
+              className="mx-digest-fold-toggle"
+              onClick={() => setOpenAuto((value) => !value)}
+            >
+              <ChevronRightIcon
+                className="mx-digest-fold-chev"
+                data-open={openAuto ? "true" : undefined}
+              />
+              <span className="mx-digest-dot-only" data-tone="auto" />
+              <span>{autoClosed.length} 项 Agent 已自动收尾</span>
+            </button>
+            {openAuto && (
+              <div className="mx-digest-fold-body">
+                {autoClosed.map((item, idx) => renderCompactRow(item, idx, "auto"))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {low.length > 0 && (
+          <div className="mx-digest-fold-group">
+            <button
+              type="button"
+              className="mx-digest-fold-toggle"
+              onClick={() => setOpenLow((value) => !value)}
+            >
+              <ChevronRightIcon
+                className="mx-digest-fold-chev"
+                data-open={openLow ? "true" : undefined}
+              />
+              <span>{low.length} 项低优与知会</span>
+            </button>
+            {openLow && (
+              <div className="mx-digest-fold-body">
+                {low.map((item, idx) => renderCompactRow(item, idx, "low"))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {handled.length > 0 && (
+          <div className="mx-digest-fold-group">
+            <button
+              type="button"
+              className="mx-digest-fold-toggle"
+              onClick={() => setOpenHandled((value) => !value)}
+            >
+              <ChevronRightIcon
+                className="mx-digest-fold-chev"
+                data-open={openHandled ? "true" : undefined}
+              />
+              <span>{handled.length} 项已处理</span>
+            </button>
+            {openHandled && (
+              <div className="mx-digest-fold-body">
+                {handled.map((item, idx) => renderCompactRow(item, idx, "handled"))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }
@@ -769,6 +1283,8 @@ function HoverBar(props: {
   readonly userName: string;
   readonly inThread: boolean;
   readonly hasThread: boolean;
+  readonly queued?: boolean;
+  readonly rootTask?: MxTask | undefined;
   readonly onOpenThread: () => void;
   readonly actions: MxActions;
   readonly onMentionAssistant?: ((assistantId: string) => boolean) | undefined;
@@ -803,12 +1319,24 @@ function HoverBar(props: {
             candidate.assistantId === bindingAssistantId &&
             candidate.thread === undefined,
         ));
+  const rootThreadSessionTaskId =
+    props.inThread &&
+    props.queued !== true &&
+    message.by !== ME &&
+    props.rootTask?.sessionTitle !== undefined
+      ? props.rootTask.id
+      : undefined;
   const canOpenSession =
     task?.sessionTitle !== undefined ||
+    rootThreadSessionTaskId !== undefined ||
     (binding !== undefined && actions.openThreadSession !== undefined);
   const openSession = () => {
     if (task?.sessionTitle !== undefined) {
       actions.openSession(task.id);
+      return;
+    }
+    if (rootThreadSessionTaskId !== undefined) {
+      actions.openSession(rootThreadSessionTaskId);
       return;
     }
     if (binding !== undefined && actions.openThreadSession !== undefined) {
@@ -825,9 +1353,6 @@ function HoverBar(props: {
     }
     flash(done);
   };
-  const link = `/space?channel=${encodeURIComponent(message.roomId)}${
-    message.thread === undefined ? "" : `&thread=${message.thread}`
-  }#msg-${message.seq}`;
   const sender = speakerName(space, message.by, props.userName);
   const shareText =
     message.text.trim() !== "" ? message.text.trim() : task !== undefined ? task.title : "";
@@ -876,6 +1401,17 @@ function HoverBar(props: {
           onClick={props.onOpenThread}
         >
           <MessageSquareIcon />
+        </button>
+      )}
+      {canOpenSession && (
+        <button
+          type="button"
+          aria-label="打开会话"
+          data-tip="打开会话"
+          data-tip-pos="below"
+          onClick={openSession}
+        >
+          <FileTextIcon />
         </button>
       )}
       <Menu open={menu} onOpenChange={setMenu}>
@@ -963,14 +1499,6 @@ function HoverBar(props: {
               >
                 <PinIcon className="size-4" />
                 <MenuItemLabel>{pinned ? "取消置顶" : "置顶消息"}</MenuItemLabel>
-              </MenuItem>
-              <MenuItem onClick={() => void copy(link, "已复制链接")}>
-                <LinkIcon className="size-4" />
-                <MenuItemLabel>复制链接</MenuItemLabel>
-              </MenuItem>
-              <MenuItem onClick={() => flash("演示：接上功能后这里会记成一条事项")}>
-                <ListTodoIcon className="size-4" />
-                <MenuItemLabel>记为事项</MenuItemLabel>
               </MenuItem>
               <MenuSeparator />
               {QUICK_WORDS.map((word) => (
@@ -1148,13 +1676,18 @@ export function MessageItem(props: MessageItemProps) {
       ? scopeThreadRef(environmentId, ThreadId.make(sessionThreadId))
       : undefined;
   const session = useQuietThreadShell(sessionRef ?? null);
+  const gt = useGT();
   const sessionProject =
     environmentId !== undefined && session !== null
       ? projects.find(
           (project) => project.environmentId === environmentId && project.id === session.projectId,
         )
       : undefined;
-  const sessionRoot = session?.worktreePath ?? sessionProject?.workspaceRoot;
+  const sessionRoot =
+    session?.worktreePath ??
+    sessionProject?.workspaceRoot ??
+    task?.workspaceRoot ??
+    props.rootTask?.workspaceRoot;
   const sessionWorkspace: FileSurfaceWorkspace | undefined =
     sessionRoot === undefined
       ? undefined
@@ -1233,17 +1766,10 @@ export function MessageItem(props: MessageItemProps) {
         space={space}
         quoted={quotedList}
         userName={userName}
-        onOpenSession={
-          rootTask?.sessionTitle !== undefined
-            ? () => actions.openSession(rootTask.id)
-            : binding !== undefined && actions.openThreadSession !== undefined
-              ? () =>
-                  actions.openThreadSession?.(
-                    binding.threadId,
-                    assistant?.name ?? userName,
-                    room?.title,
-                  )
-              : undefined
+        onSteer={
+          actions.steerTurn !== undefined && rootTask?.status !== "queued"
+            ? () => actions.steerTurn?.(message.roomId, message.seq)
+            : undefined
         }
       />
     );
@@ -1265,7 +1791,13 @@ export function MessageItem(props: MessageItemProps) {
   } else if (message.digest !== undefined) {
     bubble = (
       <div className="mx-digest-wrap">
-        <DigestCard space={space} digest={message.digest} actions={actions} />
+        <DigestCard
+          space={space}
+          roomId={message.roomId}
+          seq={message.seq}
+          digest={message.digest}
+          actions={actions}
+        />
         <Reactions space={space} message={message} userName={userName} actions={actions} />
       </div>
     );
@@ -1286,6 +1818,12 @@ export function MessageItem(props: MessageItemProps) {
             <Markdown text={message.text} context={markdownContext} />
           </CollapsibleMessageBody>
         )}
+        <MessageArtifacts
+          message={message}
+          environmentId={environmentId}
+          threadRef={markdownContext.threadRef}
+          cwd={markdownContext.cwd}
+        />
         {message.state === "failed" && actions.retryTurn !== undefined && (
           <div style={{ marginTop: 8 }}>
             <button
@@ -1303,10 +1841,12 @@ export function MessageItem(props: MessageItemProps) {
   } else {
     bubble = (
       <div className="mx-bubble" data-own={own || undefined}>
-        {message.pictures !== undefined && (
-          <Pictures pictures={message.pictures} environmentId={environmentId} />
-        )}
-        {message.files !== undefined && <Files files={message.files} />}
+        <MessageArtifacts
+          message={message}
+          environmentId={environmentId}
+          threadRef={markdownContext.threadRef}
+          cwd={markdownContext.cwd}
+        />
         {message.text !== "" && (
           <CollapsibleMessageBody onExpand={props.onExpandBody}>
             {assistant === undefined ? (
@@ -1320,7 +1860,6 @@ export function MessageItem(props: MessageItemProps) {
       </div>
     );
   }
-
   const replies = props.inThread ? [] : threadReplies(space, message.seq, message.roomId);
   const pendingTask =
     task !== undefined &&
@@ -1339,12 +1878,27 @@ export function MessageItem(props: MessageItemProps) {
   return (
     <div
       className="mx-msg"
+      tabIndex={-1}
       data-chat-msg={message.seq}
       data-own={own || undefined}
       data-ai={assistant !== undefined || undefined}
       data-grouped={grouped || undefined}
       data-joined={props.joined || undefined}
       data-live={(working && !own) || undefined}
+      onPointerUp={(event) => {
+        if (event.pointerType !== "touch") return;
+        const target = event.target as HTMLElement | null;
+        if (target?.closest("button, a, input, textarea, [role='button'], [role='menuitem']")) {
+          return;
+        }
+        const selection = window.getSelection();
+        if (selection && !selection.isCollapsed) return;
+        if (document.activeElement === event.currentTarget) {
+          event.currentTarget.blur();
+        } else {
+          event.currentTarget.focus({ preventScroll: true });
+        }
+      }}
     >
       <div className="mx-gutter">
         {grouped ? (
@@ -1401,24 +1955,12 @@ export function MessageItem(props: MessageItemProps) {
         {!grouped && (
           <div className="mx-meta">
             <span className="mx-name">{speakerName(space, message.by, userName)}</span>
-            {assistant !== undefined && <span className="mx-tag">助手</span>}
-            {assistant !== undefined && !queued && <span>为你</span>}
             {working && !own && message.kind !== "dispatch" ? (
               <span className="mx-replying-now">
                 {message.waiting === true ? "等你回答" : "正在回复"}
               </span>
             ) : (
               <span className="mx-time">{hhmm(message.at)}</span>
-            )}
-            {props.inThread && !queued && !own && props.rootTask?.sessionTitle !== undefined && (
-              <button
-                type="button"
-                className="mx-open-session-pill"
-                onClick={() => actions.openSession(props.rootTask?.id ?? "")}
-              >
-                <FileTextIcon />
-                打开会话
-              </button>
             )}
           </div>
         )}
@@ -1433,12 +1975,19 @@ export function MessageItem(props: MessageItemProps) {
                 userName={userName}
                 inThread={props.inThread === true}
                 hasThread={showThread || message.kind === "report"}
+                queued={queued}
+                rootTask={props.rootTask}
                 onOpenThread={openThread}
                 actions={actions}
                 onMentionAssistant={props.onMentionAssistant}
               />
             )}
           </div>
+          {own && message.joinedInto !== undefined && (
+            <div className="mt-1 text-right text-2xs text-muted-foreground">
+              {gt`Steered into session`}
+            </div>
+          )}
           {showChoice && (
             <ChoiceCard
               choice={message.choice as MxChoice}

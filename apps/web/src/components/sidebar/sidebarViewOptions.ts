@@ -1,5 +1,3 @@
-import type { BotAssistant, BotAvatarEyes, BotAvatarShape } from "@t3tools/contracts";
-
 import {
   DEFAULT_SIDEBAR_ROW_LAYOUT,
   findSidebarRowToken,
@@ -8,20 +6,12 @@ import {
   type SidebarRowLayout,
 } from "./sidebarRowLayout";
 
-export type SidebarBotFilter = "all" | "hide-bot" | `assistant:${string}`;
+export type SidebarBotFilter = "all" | "hide-bot";
 
 export const SIDEBAR_BOT_FILTER_STORAGE_KEY = "t3code:sidebar-bot-filter:v1";
 
 export function parseSidebarBotFilter(value: string): SidebarBotFilter {
-  if (value === "all" || value === "hide-bot") return value;
-  if (value.startsWith("assistant:") && value.length > "assistant:".length) {
-    return value as `assistant:${string}`;
-  }
-  return "all";
-}
-
-export function sidebarBotFilterAssistantId(filter: SidebarBotFilter): string | null {
-  return filter.startsWith("assistant:") ? filter.slice("assistant:".length) : null;
+  return value === "hide-bot" ? "hide-bot" : "all";
 }
 
 export interface SidebarBotThread {
@@ -45,54 +35,7 @@ export function filterSidebarBotThreads<T extends SidebarBotThread>(
   filter: SidebarBotFilter,
 ): readonly T[] {
   if (filter === "all") return threads;
-  const assistantId = sidebarBotFilterAssistantId(filter);
-  return threads.filter((thread) => resolveThreadBotAssistantId(thread) === assistantId);
-}
-
-export interface SidebarBotAssistantOption {
-  readonly id: string;
-  readonly name: string;
-  readonly avatarInk?: string | undefined;
-  readonly avatarShape?: BotAvatarShape | undefined;
-  readonly avatarEyes?: BotAvatarEyes | undefined;
-  readonly avatarEmoji?: string | undefined;
-  readonly avatarImage?: string | undefined;
-}
-
-/** Lists every assistant the space has, then ones known only from a thread or the active filter, by id. */
-export function collectSidebarBotAssistants(
-  snapshotAssistants: ReadonlyArray<BotAssistant> | null,
-  threads: ReadonlyArray<SidebarBotThread>,
-  activeFilter: SidebarBotFilter,
-): SidebarBotAssistantOption[] {
-  const options: SidebarBotAssistantOption[] = [];
-  const seen = new Set<string>();
-
-  for (const assistant of snapshotAssistants ?? []) {
-    if (seen.has(assistant.id)) continue;
-    seen.add(assistant.id);
-    options.push({
-      id: assistant.id,
-      name: assistant.name,
-      avatarInk: assistant.avatarInk,
-      avatarShape: assistant.avatarShape,
-      avatarEyes: assistant.avatarEyes,
-      avatarEmoji: assistant.avatarEmoji,
-      avatarImage: assistant.avatarImage,
-    });
-  }
-
-  const knownIds = [
-    ...threads.map(resolveThreadBotAssistantId),
-    sidebarBotFilterAssistantId(activeFilter),
-  ];
-  for (const assistantId of knownIds) {
-    if (assistantId === null || seen.has(assistantId)) continue;
-    seen.add(assistantId);
-    options.push({ id: assistantId, name: assistantId });
-  }
-
-  return options;
+  return threads.filter((thread) => resolveThreadBotAssistantId(thread) === null);
 }
 
 // The title is every row's anchor and spacers only hold room, so neither is

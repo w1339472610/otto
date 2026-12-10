@@ -1,15 +1,19 @@
 import type { BotChannelAvatar } from "@t3tools/contracts";
 import {
+  CheckIcon,
   ChevronLeftIcon,
   MinusIcon,
   PencilIcon,
   PlusIcon,
   RotateCcwIcon,
   SaveIcon,
+  Trash2Icon,
   UploadIcon,
   XIcon,
 } from "lucide-react";
 import { useState } from "react";
+
+import { DeleteChannelDialog } from "./DeleteChannelDialog";
 
 import {
   AssistantFace,
@@ -45,6 +49,8 @@ const CHANNEL_PRESET_EMOJIS = [
 export interface ChannelUpdatePatch {
   readonly name?: string;
   readonly avatar?: BotChannelAvatar | null;
+  readonly autoReplyAssistantId?: string | null;
+  readonly autoFollowUp?: boolean;
 }
 
 function ChannelProfileEditor(props: {
@@ -415,15 +421,46 @@ export function ChannelSettingsDrawer(props: {
   readonly room: MxRoom;
   readonly onUpdateMembers: (roomId: string, memberIds: ReadonlyArray<string>) => void;
   readonly onUpdateChannel?: (roomId: string, patch: ChannelUpdatePatch) => void;
+  readonly onDeleteChannel?: (roomId: string) => void;
   readonly onClose: () => void;
 }) {
   const { space, room } = props;
   const [editingRoomId, setEditingRoomId] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const editingProfile = editingRoomId === room.id;
+  const canDelete =
+    room.kind === "channel" && !isLobbyRoom(room) && props.onDeleteChannel !== undefined;
 
   const memberIdSet = new Set(room.members.filter((id) => id !== ME));
   const inChannel = space.assistants.filter((assistant) => memberIdSet.has(assistant.id));
   const notInChannel = space.assistants.filter((assistant) => !memberIdSet.has(assistant.id));
+  const autoReplyAssistant =
+    room.autoReplyAssistantId !== undefined
+      ? inChannel.find((assistant) => assistant.id === room.autoReplyAssistantId)
+      : undefined;
+  const autoReplyEnabled = autoReplyAssistant !== undefined;
+  const autoFollowUpEnabled = room.autoFollowUp !== false;
+
+  const toggleAutoFollowUp = () => {
+    if (props.onUpdateChannel === undefined) return;
+    props.onUpdateChannel(room.id, { autoFollowUp: !autoFollowUpEnabled });
+  };
+
+  const toggleAutoReply = () => {
+    if (props.onUpdateChannel === undefined) return;
+    if (autoReplyEnabled) {
+      props.onUpdateChannel(room.id, { autoReplyAssistantId: null });
+      return;
+    }
+    const candidate = inChannel.find((assistant) => assistant.canDispatch) ?? inChannel[0];
+    if (candidate === undefined) return;
+    props.onUpdateChannel(room.id, { autoReplyAssistantId: candidate.id });
+  };
+
+  const selectAutoReplyAssistant = (assistantId: string) => {
+    if (props.onUpdateChannel === undefined || assistantId === autoReplyAssistant?.id) return;
+    props.onUpdateChannel(room.id, { autoReplyAssistantId: assistantId });
+  };
 
   const addAssistant = (assistantId: string) => {
     const next = [...inChannel.map((assistant) => assistant.id), assistantId];
@@ -444,7 +481,17 @@ export function ChannelSettingsDrawer(props: {
             <span>频道设置</span>
           </button>
         ) : (
-          <span style={{ fontSize: 14, fontWeight: 600 }}>频道设置</span>
+          <div className="mx-botset-title-wrap">
+            <button
+              type="button"
+              className="mx-icon-btn mx-mobile-only-btn mx-mobile-back-btn"
+              aria-label="返回"
+              onClick={props.onClose}
+            >
+              <ChevronLeftIcon />
+            </button>
+            <span style={{ fontSize: 14, fontWeight: 600 }}>频道设置</span>
+          </div>
         )}
         <div className="mx-botset-circles">
           <button
@@ -495,6 +542,99 @@ export function ChannelSettingsDrawer(props: {
 
           <div className="mx-chset-section">
             <div className="mx-chset-section-head">
+              <span>主动应答</span>
+            </div>
+            <div className="mx-chset-auto-card">
+              <div className="mx-botset-pro-row">
+                <div className="mx-botset-pro-info">
+                  <div className="mx-botset-pro-title">无需 @ 自动应答</div>
+                  <div className="mx-botset-pro-desc">
+                    {inChannel.length === 0
+                      ? "请先在下方加入至少一位助手"
+                      : autoReplyAssistant !== undefined
+                        ? `未指定对象时，由 ${autoReplyAssistant.name} 自动回复`
+                        : "默认关闭，开启后可指定一位助手主动应答"}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="开启主动应答"
+                  aria-checked={autoReplyEnabled}
+                  className="mx-botset-switch"
+                  data-on={autoReplyEnabled}
+                  disabled={inChannel.length === 0 || props.onUpdateChannel === undefined}
+                  onClick={toggleAutoReply}
+                />
+              </div>
+              {autoReplyEnabled && (
+                <div className="mx-chset-auto-picker">
+                  <div className="mx-chset-auto-label">指定应答助手</div>
+                  <div
+                    className="mx-chset-auto-list"
+                    role="radiogroup"
+                    aria-label="选择主动应答的助手"
+                  >
+                    {inChannel.map((assistant) => {
+                      const selected = assistant.id === autoReplyAssistant.id;
+                      return (
+                        <button
+                          key={assistant.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          className="mx-botset-target mx-chset-auto-option"
+                          data-on={selected}
+                          onClick={() => selectAutoReplyAssistant(assistant.id)}
+                        >
+                          <AssistantFace assistant={assistant} size={22} />
+                          <span className="mx-chset-auto-option-name">{assistant.name}</span>
+                          {selected && (
+                            <CheckIcon
+                              className="mx-chset-auto-option-check size-3.5"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="mx-chset-auto-hint">仍可通过 @ 或回复指定其他助手</div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="mx-chset-section">
+            <div className="mx-chset-section-head">
+              <span>协作接力</span>
+            </div>
+            <div className="mx-chset-auto-card">
+              <div className="mx-botset-pro-row">
+                <div className="mx-botset-pro-info">
+                  <div className="mx-botset-pro-title">任务完成后自动推进</div>
+                  <div className="mx-botset-pro-desc">
+                    {autoFollowUpEnabled
+                      ? "子任务完成后自动唤醒主管继续下一阶段，支持群内 @ 接力"
+                      : "已关闭：子任务完成后仅汇报结果给用户，不自动唤醒主管或接力"}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="开启任务完成后自动推进"
+                  aria-checked={autoFollowUpEnabled}
+                  className="mx-botset-switch"
+                  data-on={autoFollowUpEnabled}
+                  disabled={props.onUpdateChannel === undefined}
+                  onClick={toggleAutoFollowUp}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="mx-chset-section">
+            <div className="mx-chset-section-head">
               <span>频道中的助手</span>
               <span className="mx-chset-count">{inChannel.length}</span>
             </div>
@@ -508,6 +648,9 @@ export function ChannelSettingsDrawer(props: {
                     <div className="mx-chset-row-main">
                       <div className="mx-chset-row-name">
                         <span>{assistant.name}</span>
+                        {assistant.id === autoReplyAssistant?.id && (
+                          <span className="mx-chset-badge mx-chset-badge-auto">主动应答</span>
+                        )}
                         {assistant.canDispatch && <span className="mx-chset-badge">默认</span>}
                       </div>
                       {assistant.tagline !== "" && (
@@ -563,8 +706,27 @@ export function ChannelSettingsDrawer(props: {
               </div>
             )}
           </div>
+
+          {canDelete && (
+            <div className="mx-chset-section">
+              <button
+                type="button"
+                className="mx-chset-danger-btn"
+                onClick={() => setConfirmDelete(true)}
+              >
+                <Trash2Icon className="size-3.5" />
+                <span>删除频道</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
+      <DeleteChannelDialog
+        open={confirmDelete}
+        channelName={room.title}
+        onClose={() => setConfirmDelete(false)}
+        onConfirm={() => props.onDeleteChannel?.(room.id)}
+      />
     </aside>
   );
 }

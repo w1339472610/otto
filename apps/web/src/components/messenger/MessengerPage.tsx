@@ -24,7 +24,9 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { SidebarInset, useSidebar } from "../ui/sidebar";
 import { AssistantsDrawer } from "./AssistantsDrawer";
 import { ChannelMediaDrawer } from "./ChannelMediaDrawer";
+import { ChannelSearchDrawer } from "./ChannelSearchDrawer";
 import { ChannelSettingsDrawer } from "./ChannelSettingsDrawer";
+import { ChannelSummaryDrawer } from "./ChannelSummaryDrawer";
 import { MOCK_SESSIONS } from "./messengerMock";
 import { MessengerConversation } from "./MessengerConversation";
 import { SessionDrawer } from "./SessionDrawer";
@@ -69,6 +71,8 @@ export interface MessengerSearch {
   readonly tasks?: "1";
   readonly settings?: "1";
   readonly media?: "1";
+  readonly summary?: "1";
+  readonly search?: "1";
   /** Opens the blank assistant form inside the settings drawer. */
   readonly create?: "assistant";
   readonly mock?: "1";
@@ -83,6 +87,8 @@ export function parseMessengerSearch(raw: Record<string, unknown>): MessengerSea
     ...(raw.tasks === "1" || raw.tasks === 1 ? { tasks: "1" } : {}),
     ...(raw.settings === "1" || raw.settings === 1 ? { settings: "1" } : {}),
     ...(raw.media === "1" || raw.media === 1 ? { media: "1" } : {}),
+    ...(raw.summary === "1" || raw.summary === 1 ? { summary: "1" } : {}),
+    ...(raw.search === "1" || raw.search === 1 ? { search: "1" } : {}),
     ...(raw.create === "assistant" ? { create: "assistant" } : {}),
     // The router reads a bare number as a number, so `mock=1` arrives as `1`.
     ...(raw.mock === "1" || raw.mock === 1 ? { mock: "1" } : {}),
@@ -168,9 +174,22 @@ export function MessengerPage(props: {
   const narrowDrawerLayout = useMediaQuery("(max-width: 1100px)");
   const [deskWidth, setDeskWidth] = useState<number | null>(null);
   const [settingsAssistantId, setSettingsAssistantId] = useState<string | null>(null);
+  const [prevSearchNavKey, setPrevSearchNavKey] = useState(
+    () => `${search.channel ?? ""}\0${search.thread ?? ""}`,
+  );
+  const searchNavKey = `${search.channel ?? ""}\0${search.thread ?? ""}`;
+  if (searchNavKey !== prevSearchNavKey) {
+    setPrevSearchNavKey(searchNavKey);
+    setSessionTarget(null);
+    setDrawerExpanded(false);
+    setSettingsAssistantId(null);
+  }
   const [toast, setToast] = useState<{ text: string; at: number } | null>(null);
   const timers = useRef<number[]>([]);
   const focusMessageRef = useRef<(seq: number) => void>(() => {});
+  const pendingRoomJumpRef = useRef<{ readonly roomId: string; readonly seq: number } | null>(null);
+  const mainRestoreDraftRef = useRef<(text: string) => boolean>(() => false);
+  const threadRestoreDraftRef = useRef<(text: string) => boolean>(() => false);
   const deskRef = useRef<HTMLDivElement>(null);
   const attachDesk = useStableCallback((node: HTMLDivElement | null) => {
     if (node === null) return;
@@ -246,6 +265,14 @@ export function MessengerPage(props: {
     if (activeRoomId !== undefined) setLastRoomId(activeRoomId);
   }, [activeRoomId]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- completes a cross-room search jump after navigating to the target room
+  useEffect(() => {
+    const pending = pendingRoomJumpRef.current;
+    if (pending === null || pending.roomId !== activeRoomId) return;
+    pendingRoomJumpRef.current = null;
+    focusMessageRef.current(pending.seq);
+  }, [activeRoomId]);
+
   const lastSeqInRoom = space !== null && room !== undefined ? roomLatestSeq(space, room.id) : 0;
 
   const lastReadRef = useRef<string>("");
@@ -287,7 +314,11 @@ export function MessengerPage(props: {
           ? "settings"
           : search.media === "1"
             ? "media"
-            : "none";
+            : search.summary === "1"
+              ? "summary"
+              : search.search === "1"
+                ? "search"
+                : "none";
   const sessionEntry =
     sessionTarget?.kind === "task" && space !== null
       ? spaceTasks(space).find(({ task }) => task.id === sessionTarget.taskId)
@@ -522,6 +553,53 @@ export function MessengerPage(props: {
         if (err !== null) flash(err);
       });
     },
+    actDigestItem(roomId, seq, itemId, action, snoozedUntil) {
+      if (isMock) {
+        updateMockSpace((current) => ({
+          ...current,
+          messages: current.messages.map((message) => {
+            if (message.roomId !== roomId || message.seq !== seq || message.digest === undefined) {
+              return message;
+            }
+            return {
+              ...message,
+              digest: {
+                ...message.digest,
+                items: message.digest.items.map((item) => {
+                  if (item.id !== itemId) return item;
+                  const { snoozedUntil: _old, ...rest } = item;
+                  if (action === "done") return { ...rest, status: "done" as const };
+                  if (action === "snooze") {
+                    return {
+                      ...rest,
+                      status: "snoozed" as const,
+                      ...(snoozedUntil === undefined ? {} : { snoozedUntil }),
+                    };
+                  }
+                  if (action === "reopen_auto") {
+                    return { ...rest, tier: "needs_you" as const, status: "open" as const };
+                  }
+                  return { ...rest, status: "open" as const };
+                }),
+              },
+            };
+          }),
+        }));
+        return;
+      }
+      void botSpace
+        .command({
+          type: "actDigestItem",
+          channelId: roomId,
+          seq,
+          itemId,
+          action,
+          ...(snoozedUntil === undefined ? {} : { snoozedUntil }),
+        })
+        .then((err) => {
+          if (err !== null) flash(err);
+        });
+    },
     renameTask(taskId, title) {
       const trimmed = title.trim();
       if (!trimmed) return;
@@ -549,7 +627,7 @@ export function MessengerPage(props: {
         else flash("已重命名");
       });
     },
-    async send(roomId, text, thread, attachments) {
+    async send(roomId, text, thread, attachments, delivery) {
       const targetReplySeq =
         reply !== null && reply.room === roomId && reply.seq !== null ? reply.seq : undefined;
       setReply({ room: roomId, seq: null });
@@ -563,6 +641,7 @@ export function MessengerPage(props: {
           ...(targetReplySeq !== undefined ? { replyTo: targetReplySeq } : {}),
           ...(thread !== undefined ? { thread } : {}),
           ...(carried.length === 0 ? {} : { attachments: carried.map((item) => item.attachment) }),
+          ...(delivery === undefined ? {} : { delivery }),
           clientRef,
         });
         if (failure !== null) flash(failure);
@@ -602,7 +681,12 @@ export function MessengerPage(props: {
         topicRoot?.task?.doerId ??
         mentions[0] ??
         space.assistants.find((assistant) => assistant.id === topicRoot?.by)?.id ??
-        (currentRoom?.kind === "dm" ? currentRoom.assistantId : undefined);
+        (currentRoom?.kind === "dm"
+          ? currentRoom.assistantId
+          : currentRoom?.autoReplyAssistantId !== undefined &&
+              currentRoom.members.includes(currentRoom.autoReplyAssistantId)
+            ? currentRoom.autoReplyAssistantId
+            : undefined);
       if (asked !== undefined && text !== "") answerLater(roomId, seq, thread, asked);
       return null;
     },
@@ -668,6 +752,24 @@ export function MessengerPage(props: {
       }
     },
     recallMessage(roomId, seq) {
+      const recalled = space.messages.find(
+        (message) => message.roomId === roomId && message.seq === seq,
+      );
+      const restoreRecalled = () => {
+        if (recalled === undefined || recalled.by !== ME) return;
+        if (recalled.text.trim() !== "") {
+          if (recalled.thread !== undefined) {
+            if (panel === "thread" && root?.seq === recalled.thread) {
+              threadRestoreDraftRef.current(recalled.text);
+            }
+          } else if (room?.id === roomId) {
+            mainRestoreDraftRef.current(recalled.text);
+          }
+        }
+        if (recalled.thread === undefined && recalled.replyTo !== undefined) {
+          setReply({ room: roomId, seq: recalled.replyTo });
+        }
+      };
       if (isMock) {
         updateMockSpace((current) =>
           patchMessage(current, seq, (message) => ({
@@ -680,12 +782,17 @@ export function MessengerPage(props: {
             ...(message.thread === undefined ? {} : { thread: message.thread }),
           })),
         );
+        restoreRecalled();
         flash("已撤回");
         return;
       }
       void botSpace.command({ type: "recallMessage", channelId: roomId, seq }).then((err) => {
-        if (err !== null) flash(err);
-        else flash("已撤回");
+        if (err !== null) {
+          flash(err);
+          return;
+        }
+        restoreRecalled();
+        flash("已撤回");
       });
     },
     deleteMessage(roomId, seq) {
@@ -728,9 +835,16 @@ export function MessengerPage(props: {
       if (isMock) {
         updateMockSpace((current) => ({
           ...current,
-          rooms: current.rooms.map((candidate) =>
-            candidate.id === roomId ? { ...candidate, members: [ME, ...memberIds] } : candidate,
-          ),
+          rooms: current.rooms.map((candidate) => {
+            if (candidate.id !== roomId) return candidate;
+            const { autoReplyAssistantId: prevAutoReply, ...withoutAutoReply } = candidate;
+            const keepAutoReply = prevAutoReply !== undefined && memberIds.includes(prevAutoReply);
+            return {
+              ...withoutAutoReply,
+              members: [ME, ...memberIds],
+              ...(keepAutoReply ? { autoReplyAssistantId: prevAutoReply } : {}),
+            };
+          }),
         }));
         flash("已更新频道助手");
         return;
@@ -747,26 +861,58 @@ export function MessengerPage(props: {
         });
     },
     updateChannel(roomId, patch) {
+      const successText =
+        patch.autoFollowUp !== undefined &&
+        patch.name === undefined &&
+        patch.avatar === undefined &&
+        patch.autoReplyAssistantId === undefined
+          ? patch.autoFollowUp
+            ? "已开启任务自动推进"
+            : "已关闭任务自动推进"
+          : patch.autoReplyAssistantId !== undefined &&
+              patch.name === undefined &&
+              patch.avatar === undefined
+            ? patch.autoReplyAssistantId === null
+              ? "已关闭主动应答"
+              : "已更新主动应答助手"
+            : "已更新频道设置";
       if (isMock) {
         updateMockSpace((current) => ({
           ...current,
           rooms: current.rooms.map((candidate) => {
             if (candidate.id !== roomId) return candidate;
-            const { avatar: prevAvatar, ...withoutAvatar } = candidate;
+            const {
+              avatar: prevAvatar,
+              autoReplyAssistantId: prevAutoReply,
+              autoFollowUp: prevAutoFollowUp,
+              ...withoutOptional
+            } = candidate;
             const resolvedAvatar =
               patch.avatar === undefined
                 ? prevAvatar
                 : patch.avatar === null
                   ? undefined
                   : patch.avatar;
+            const resolvedAutoReply =
+              patch.autoReplyAssistantId === undefined
+                ? prevAutoReply
+                : patch.autoReplyAssistantId === null
+                  ? undefined
+                  : patch.autoReplyAssistantId;
+            const resolvedAutoFollowUp =
+              patch.autoFollowUp === undefined ? prevAutoFollowUp : patch.autoFollowUp;
             return {
-              ...withoutAvatar,
+              ...withoutOptional,
               ...(patch.name !== undefined ? { title: patch.name } : {}),
               ...(resolvedAvatar !== undefined ? { avatar: resolvedAvatar } : {}),
+              ...(resolvedAutoReply !== undefined
+                ? { autoReplyAssistantId: resolvedAutoReply }
+                : {}),
+              ...(resolvedAutoFollowUp === false ? { autoFollowUp: false } : {}),
             };
           }),
         }));
-        flash("已更新频道设置");
+        flash(successText);
         return;
       }
       void botSpace
@@ -775,17 +921,92 @@ export function MessengerPage(props: {
           channelId: roomId,
           ...(patch.name !== undefined ? { name: patch.name } : {}),
           ...(patch.avatar !== undefined ? { avatar: patch.avatar } : {}),
+          ...(patch.autoReplyAssistantId !== undefined
+            ? { autoReplyAssistantId: patch.autoReplyAssistantId }
+            : {}),
+          ...(patch.autoFollowUp !== undefined ? { autoFollowUp: patch.autoFollowUp } : {}),
         })
         .then((err) => {
           if (err !== null) flash(err);
-          else flash("已更新频道设置");
+          else flash(successText);
         });
+    },
+    deleteChannel(roomId) {
+      const targetTitle = space?.rooms.find((candidate) => candidate.id === roomId)?.title;
+      if (isMock) {
+        updateMockSpace((current) => ({
+          ...current,
+          rooms: current.rooms.filter((candidate) => candidate.id !== roomId),
+          messages: current.messages.filter((message) => message.roomId !== roomId),
+        }));
+        flash(targetTitle ? `已删除「${targetTitle}」` : "已删除频道");
+        if (activeRoomId === roomId) go({ channel: "general" });
+        return;
+      }
+      void botSpace.command({ type: "deleteChannel", channelId: roomId }).then((err) => {
+        if (err !== null) {
+          flash(err);
+          return;
+        }
+        flash(targetTitle ? `已删除「${targetTitle}」` : "已删除频道");
+        if (activeRoomId === roomId) go({ channel: "general" });
+      });
+    },
+    async saveChannelSummary(roomId, text) {
+      if (isMock) {
+        updateMockSpace((current) => ({
+          ...current,
+          rooms: current.rooms.map((candidate) => {
+            if (candidate.id !== roomId) return candidate;
+            const trimmed = text.trim();
+            if (trimmed === "") {
+              const { summary: _removed, ...rest } = candidate;
+              return rest;
+            }
+            const latestSeq = current.messages
+              .filter((m) => m.roomId === roomId && m.thread === undefined)
+              .reduce((max, m) => Math.max(max, m.seq), candidate.summary?.lastSummarizedSeq ?? 0);
+            return {
+              ...candidate,
+              summary: {
+                text: trimmed,
+                lastSummarizedSeq: latestSeq,
+                updatedAt: Date.now(),
+                updatedBy: "manual",
+              },
+            };
+          }),
+        }));
+        return;
+      }
+      const err = await botSpace.command({ type: "saveChannelSummary", channelId: roomId, text });
+      if (err !== null) flash(err);
+    },
+    async summarizeChannel(roomId, postToChannel) {
+      if (isMock) {
+        flash("演示模式下请直接编辑频道总结");
+        return;
+      }
+      const err = await botSpace.command({
+        type: "summarizeChannel",
+        channelId: roomId,
+        ...(postToChannel === undefined ? {} : { postToChannel }),
+      });
+      if (err !== null) flash(err);
+      else flash(postToChannel ? "正在总结并发送到频道…" : "已开始更新频道总结…");
     },
     stopTurn(roomId, seq) {
       if (isMock) return;
       void botSpace.command({ type: "stopTurn", channelId: roomId, seq }).then((err) => {
         if (err !== null) flash(err);
         else flash("已请求停止这一轮");
+      });
+    },
+    steerTurn(roomId, seq) {
+      if (isMock) return;
+      void botSpace.command({ type: "steerTurn", channelId: roomId, seq }).then((err) => {
+        if (err !== null) flash(err);
+        else flash("已插进当前会话");
       });
     },
     retryTurn(roomId, seq) {
@@ -800,8 +1021,10 @@ export function MessengerPage(props: {
   if (room === undefined) return null;
 
   const hasDrawer = showingSession || panel !== "none";
-  const resizableDrawer = !showingSession && hasDrawer && deskWidth !== null;
-  const expandedDrawer = !showingSession && hasDrawer && (drawerExpanded || topicFillsConversation);
+  const resizableDrawer = !sidebarIsMobile && !showingSession && hasDrawer && deskWidth !== null;
+  const expandedDrawer =
+    hasDrawer &&
+    (sidebarIsMobile || (!showingSession && (drawerExpanded || topicFillsConversation)));
 
   return (
     <FlashContext.Provider value={flash}>
@@ -812,6 +1035,7 @@ export function MessengerPage(props: {
         <div
           className="mx-root"
           data-sidebar-collapsed={sidebar.state === "collapsed" ? "true" : undefined}
+          data-mobile-layout={sidebarIsMobile ? "true" : undefined}
         >
           <div className="mx-desk">
             <div
@@ -834,6 +1058,8 @@ export function MessengerPage(props: {
                 tasksOpen={panel === "tasks"}
                 settingsOpen={panel === "settings"}
                 mediaOpen={panel === "media"}
+                summaryOpen={panel === "summary"}
+                searchOpen={panel === "search"}
                 hasDrawer={hasDrawer}
                 rightPanelOpen={globalRightPanelOpen}
                 showRightPanelToggle={!inlineRightPanelOpen && globalPanelRef !== null}
@@ -848,8 +1074,19 @@ export function MessengerPage(props: {
                 onToggleMedia={() =>
                   panel === "media" ? actions.closePanel() : go({ channel: room.id, media: "1" })
                 }
+                onToggleSummary={() =>
+                  panel === "summary"
+                    ? actions.closePanel()
+                    : go({ channel: room.id, summary: "1" })
+                }
+                onToggleSearch={() =>
+                  panel === "search" ? actions.closePanel() : go({ channel: room.id, search: "1" })
+                }
                 onFocusMessageRef={(focus) => {
                   focusMessageRef.current = focus;
+                }}
+                onRestoreDraftRef={(restore) => {
+                  mainRestoreDraftRef.current = restore;
                 }}
                 onToggleRightPanel={() => {
                   if (globalPanelRef) {
@@ -894,13 +1131,17 @@ export function MessengerPage(props: {
                     space={space}
                     room={room}
                     environmentId={environmentId}
+                    providers={providers}
                     sessions={mentionSessions}
                     root={root}
                     now={now}
                     userName="你"
                     actions={actions}
                     expanded={expandedDrawer}
-                    {...(topicFillsConversation
+                    onRestoreDraftRef={(restore) => {
+                      threadRestoreDraftRef.current = restore;
+                    }}
+                    {...(topicFillsConversation || sidebarIsMobile
                       ? {}
                       : { onToggleExpand: () => setDrawerExpanded((value) => !value) })}
                     demo={isMock}
@@ -914,6 +1155,7 @@ export function MessengerPage(props: {
                   userName="你"
                   roomId={room.id}
                   openRecord={undefined}
+                  providers={providers}
                   actions={actions}
                 />
               )}
@@ -933,6 +1175,42 @@ export function MessengerPage(props: {
                   onClose={actions.closePanel}
                 />
               )}
+              {!showingSession && panel === "summary" && room.kind === "channel" && (
+                <ChannelSummaryDrawer
+                  space={space}
+                  room={room}
+                  now={now}
+                  summarizing={space.summarizingChannelIds?.includes(room.id) === true}
+                  onSummarize={(roomId, postToChannel) =>
+                    actions.summarizeChannel?.(roomId, postToChannel)
+                  }
+                  onSave={(roomId, text) => actions.saveChannelSummary?.(roomId, text)}
+                  onClose={actions.closePanel}
+                />
+              )}
+              {!showingSession && panel === "search" && (
+                <ChannelSearchDrawer
+                  space={space}
+                  room={room}
+                  now={now}
+                  userName="你"
+                  botSpace={botSpace}
+                  demo={isMock}
+                  onJumpToMessage={(targetRoomId, seq, thread) => {
+                    if (thread !== undefined) {
+                      actions.openThread(targetRoomId, thread);
+                      return;
+                    }
+                    if (targetRoomId === room.id) {
+                      focusMessageRef.current(seq);
+                    } else {
+                      pendingRoomJumpRef.current = { roomId: targetRoomId, seq };
+                      go({ channel: targetRoomId, search: "1" });
+                    }
+                  }}
+                  onClose={actions.closePanel}
+                />
+              )}
               {!showingSession &&
                 panel === "settings" &&
                 (room.kind === "channel" &&
@@ -945,6 +1223,7 @@ export function MessengerPage(props: {
                       actions.updateChannelMembers?.(roomId, memberIds)
                     }
                     onUpdateChannel={(roomId, patch) => actions.updateChannel?.(roomId, patch)}
+                    onDeleteChannel={(roomId) => actions.deleteChannel?.(roomId)}
                     onClose={actions.closePanel}
                   />
                 ) : (

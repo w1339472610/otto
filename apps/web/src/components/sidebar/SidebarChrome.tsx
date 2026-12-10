@@ -17,6 +17,7 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import {
+  getLastSpaceHref,
   getMessengerUiState,
   isSessionPath,
   setLastSessionPath,
@@ -169,6 +170,7 @@ function HistoryNavigationButton({
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const navigate = useNavigate();
   const router = useRouter();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
   const routeIsBotMode = useIsBotMode();
   const [optimisticMode, setOptimisticMode] = useState<"bot" | "sessions" | null>(null);
   const routeMode = routeIsBotMode ? "bot" : "sessions";
@@ -190,6 +192,9 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   };
 
   const handleSelectMode = (target: "bot" | "sessions") => {
+    if (isMobile) {
+      setOpenMobile(false);
+    }
     if (target === routeMode) {
       setOptimisticMode(null);
       return;
@@ -199,27 +204,30 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
     if (target === "sessions") {
       if (!routeIsBotMode) return;
       triggerModeSlide("to-sessions");
-      if (isSessionPath(ui.lastSessionPath)) {
+      if (isSessionPath(ui.lastSessionPath) && ui.lastSessionPath !== "/") {
         trackNavigation(router.navigate({ href: ui.lastSessionPath }), target);
       } else {
-        trackNavigation(navigate({ to: "/" }), target);
+        trackNavigation(navigate({ to: "/", search: { mode: "sessions" } }), target);
       }
       return;
     }
     if (routeIsBotMode) return;
+    const lastSpaceHref = getLastSpaceHref();
     setLastSessionPath(router.state.location.href);
     triggerModeSlide("to-bot");
     trackNavigation(
-      navigate({
-        to: "/space",
-        search: ui.lastRoomId ? { channel: ui.lastRoomId } : {},
-      }),
+      lastSpaceHref !== null
+        ? router.navigate({ href: lastSpaceHref })
+        : navigate({
+            to: "/space",
+            search: ui.lastRoomId ? { channel: ui.lastRoomId } : {},
+          }),
       target,
     );
   };
 
   return (
-    <div className="relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag] md:flex">
+    <div className="relative z-10 ml-1 flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag] md:ml-[var(--workspace-titlebar-content-left)]">
       <WorkspaceModeRoller
         isBotMode={isBotMode}
         onBackdrop={onBackdrop}

@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ME, roomLatestSeq, spaceTasks, type MxSpace, type MxTask } from "./messengerModel";
+import {
+  ME,
+  pipelineStepsForTopic,
+  projectRoomMainFlow,
+  resolveTaskModelDisplay,
+  roomLatestSeq,
+  spaceTasks,
+  type MxSpace,
+  type MxTask,
+} from "./messengerModel";
+import type { ServerProvider } from "@t3tools/contracts";
 
 describe("spaceTasks", () => {
   it("roots a task at its dispatch card, not at the report echoed to the main flow", () => {
@@ -81,5 +91,67 @@ describe("roomLatestSeq", () => {
 
     expect(roomLatestSeq(space, "c-1")).toBe(12);
     expect(roomLatestSeq(space, "c-empty")).toBe(0);
+  });
+});
+
+describe("resolveTaskModelDisplay", () => {
+  it("resolves provider displayName and model shortName/name, falling back to raw ids", () => {
+    const providers = [
+      {
+        instanceId: "claudeAgent",
+        displayName: "Claude",
+        models: [
+          {
+            slug: "claude-opus-4-6",
+            name: "Claude Opus 4.6",
+            shortName: "Opus 4.6",
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+      },
+    ] as unknown as ReadonlyArray<ServerProvider>;
+
+    expect(
+      resolveTaskModelDisplay({ instanceId: "claudeAgent", model: "claude-opus-4-6" }, providers),
+    ).toMatchObject({
+      providerLabel: "Claude",
+      modelLabel: "Claude Opus 4.6",
+      shortModelLabel: "Opus 4.6",
+      fullLabel: "Claude / Claude Opus 4.6",
+      rawLabel: "claudeAgent/claude-opus-4-6",
+    });
+
+    expect(
+      resolveTaskModelDisplay({ instanceId: "custom", model: "foo" }, providers),
+    ).toMatchObject({
+      provider: undefined,
+      providerLabel: "custom",
+      modelLabel: "foo",
+      shortModelLabel: "foo",
+      fullLabel: "custom / foo",
+      rawLabel: "custom/foo",
+    });
+  });
+});
+
+describe("projectRoomMainFlow", () => {
+  it("returns an empty projection when the room has no task pipeline", () => {
+    const space: MxSpace = {
+      assistants: [],
+      rooms: [
+        { id: "c-1", kind: "channel", title: "大厅", members: [ME, "lead"], lastAt: 0, unread: 0 },
+      ],
+      messages: [{ seq: 1, roomId: "c-1", by: ME, at: 0, text: "普通消息", kind: "text" }],
+      now: 0,
+    };
+    const room = space.rooms[0]!;
+
+    expect(projectRoomMainFlow(space, room)).toEqual({
+      messages: space.messages,
+      flowsByAnchorSeq: new Map(),
+      foldedToAnchorSeq: new Map(),
+    });
+    expect(pipelineStepsForTopic(space, room, 1)).toEqual([]);
   });
 });

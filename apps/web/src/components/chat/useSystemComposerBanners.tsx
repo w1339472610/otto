@@ -138,7 +138,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     }
     // The disconnect can outlast the user's stay on this thread; leave wherever they went since.
     if (router.latestLocation.pathname !== pathname) return;
-    void navigate({ to: "/", replace: true });
+    void navigate({ to: "/", search: { mode: "sessions" }, replace: true });
   };
   const handleDisconnectActiveEnvironmentStable = useStableCallback(
     handleDisconnectActiveEnvironment,

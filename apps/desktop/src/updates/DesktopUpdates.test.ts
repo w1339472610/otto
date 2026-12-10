@@ -292,6 +292,38 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  it.effect("automatically downloads an update found by background polling", () => {
+    let downloadCalls = 0;
+    const harness = makeHarness({
+      checkForUpdates: Effect.sync(() => {
+        harness.emit("update-available", {
+          version: "1.2.4",
+          releaseNotes: "## What's changed\n- feat: background auto-download",
+        });
+      }),
+      downloadUpdate: Effect.sync(() => {
+        downloadCalls += 1;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+      }),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+
+        yield* TestClock.adjust("15 seconds");
+        yield* flushCallbacks;
+        assert.equal(harness.checkCount(), 1);
+        assert.equal(downloadCalls, 1);
+
+        const state = yield* updates.getState;
+        assert.equal(state.status, "downloaded");
+        assert.equal(state.downloadedVersion, "1.2.4");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it.effect("keeps an offered update and retries once when a poll fails", () => {
     let online = true;
     const harness = makeHarness({

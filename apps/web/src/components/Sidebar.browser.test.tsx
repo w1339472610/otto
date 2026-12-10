@@ -65,7 +65,6 @@ import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
-import { useBotSpace } from "./messenger/useBotSpace";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
@@ -86,7 +85,6 @@ vi.mock("../state/session", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
 vi.mock("../localApi", { spy: true });
 vi.mock("../state/terminalSessions", { spy: true });
-vi.mock("./messenger/useBotSpace", { spy: true });
 vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
@@ -855,6 +853,10 @@ describe("sidebar view options menu", () => {
   it("hides assistant threads and a row item, each without losing the way back", async () => {
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     stack.defer(() => window.localStorage.removeItem(SIDEBAR_BOT_FILTER_STORAGE_KEY));
@@ -884,40 +886,6 @@ describe("sidebar view options menu", () => {
       routeDraftId: null,
       routeThreadRef: null,
     });
-    vi.mocked(useBotSpace).mockReturnValue({
-      snapshot: {
-        seq: 1,
-        assistants: [
-          {
-            id: "mira",
-            name: "Mira Bot",
-            tagline: "",
-            job: "",
-            canDispatch: true,
-            workspaceRoot: "",
-            modelSelection: null,
-            runtimeMode: "full-access",
-          },
-          {
-            id: "scout",
-            name: "Scout Bot",
-            tagline: "",
-            job: "",
-            canDispatch: false,
-            workspaceRoot: "",
-            modelSelection: null,
-            runtimeMode: "full-access",
-          },
-        ],
-        channels: [],
-        messages: [],
-        tasks: [],
-        inbox: [],
-        bindings: [],
-      },
-      error: null,
-      command: vi.fn().mockResolvedValue(null),
-    });
     await using screen = await render(
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
@@ -943,11 +911,14 @@ describe("sidebar view options menu", () => {
     expect(description.element().scrollWidth).toBeLessThanOrEqual(
       description.element().clientWidth + 1,
     );
-    for (const item of page.getByRole("menuitemradio").elements()) {
-      const column = item.querySelector('[data-slot="menu-radio-item-indicator"]')?.parentElement;
-      expect(column).not.toBeNull();
-      expect(column!.offsetWidth).toBe(14);
+    const radioItems = page.getByRole("menuitemradio").elements();
+    expect(radioItems).toHaveLength(2);
+    for (const item of radioItems) {
+      const column = item.firstElementChild?.firstElementChild?.lastElementChild;
+      expect(column).toBeInstanceOf(HTMLElement);
+      expect((column as HTMLElement).offsetWidth).toBe(14);
     }
+    await expect.element(page.getByText("Assistants", { exact: true })).not.toBeInTheDocument();
     await userEvent.click(page.getByRole("menuitemradio", { name: /^Hide assistant threads/ }));
     await expect.element(screen.getByText("Fix the flaky test")).not.toBeInTheDocument();
     await expect.element(screen.getByText("Thread 0").first()).toBeVisible();
@@ -968,20 +939,64 @@ describe("sidebar view options menu", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
 
-    // An assistant's own filter keeps its threads alone.
+    // Selecting All threads restores the assistant thread and clears the active filter indicator.
     await userEvent.click(trigger());
-    await userEvent.click(page.getByRole("menuitemradio", { name: "Mira Bot" }));
-    await expect.element(screen.getByText("Thread 0")).not.toBeInTheDocument();
-    await expect.element(screen.getByText("Fix the flaky test").first()).toBeVisible();
-
-    // A filter that matches nothing says so, and its button shows every thread again.
-    await userEvent.click(trigger());
-    await userEvent.click(page.getByRole("menuitemradio", { name: "Scout Bot" }));
-    await expect.element(screen.getByText("No threads match the current filter")).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Show all threads" }));
+    await userEvent.click(page.getByRole("menuitemradio", { name: "All threads" }));
     await expect.element(screen.getByText("Thread 0").first()).toBeVisible();
     await expect.element(screen.getByText("Fix the flaky test").first()).toBeVisible();
     await expect.element(trigger()).toHaveAccessibleName("Filter & display");
+  });
+
+  it("toggles compact sidebar rows from the view options menu", async () => {
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, compactSidebarEnabled: false });
+    const activeProject = project("active");
+    const activeThread = threadShell(activeProject.id, 0);
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([activeThread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const row = (title: string) =>
+      screen
+        .getByText(title, { exact: true })
+        .first()
+        .element()
+        .closest<HTMLElement>("[data-sidebar-row]")!;
+    const trigger = () => screen.getByRole("button", { name: /^Filter & display/ });
+
+    expect(row("Thread 0").getAttribute("data-testid")).toBe("sidebar-row-card");
+
+    await userEvent.click(trigger());
+    const compactToggle = page.getByRole("menuitemcheckbox", { name: "Compact sidebar" });
+    await expect.element(compactToggle).toHaveAttribute("aria-checked", "false");
+    await userEvent.click(compactToggle);
+    await expect.element(compactToggle).toHaveAttribute("aria-checked", "true");
+    expect(getClientSettings().compactSidebarEnabled).toBe(true);
+    expect(row("Thread 0").getAttribute("data-testid")).toBe("sidebar-row-slim");
+    const slimIconWrapper = row("Thread 0").firstElementChild;
+    expect(slimIconWrapper).not.toBeNull();
+    expect(getComputedStyle(slimIconWrapper!).filter).toBe("none");
+    expect(getComputedStyle(slimIconWrapper!).opacity).toBe("1");
+
+    await userEvent.click(compactToggle);
+    await expect.element(compactToggle).toHaveAttribute("aria-checked", "false");
+    expect(getClientSettings().compactSidebarEnabled).toBe(false);
+    expect(row("Thread 0").getAttribute("data-testid")).toBe("sidebar-row-card");
   });
 });
 

@@ -1,7 +1,7 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { createFileRoute, redirect, useNavigate, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -24,11 +24,26 @@ import { useEnvironments } from "../state/environments";
 
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
+  const { mode } = Route.useSearch();
   const { environments, isReady } = useEnvironments();
+  const navigate = useNavigate();
+
+  const shouldRedirectToSpace =
+    mode !== "sessions" &&
+    authGateState.status === "hosted-static" &&
+    isReady &&
+    environments.length > 0;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- redirects hosted-static index to the default Bot view once environments are ready
+  useEffect(() => {
+    if (!shouldRedirectToSpace) return;
+    void navigate({ to: "/space", replace: true });
+  }, [navigate, shouldRedirectToSpace]);
 
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
     if (environments.length === 0) return <HostedEmptyState />;
+    if (shouldRedirectToSpace) return null;
   }
 
   return <IndexDraftLanding />;
@@ -122,5 +137,12 @@ function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
 }
 
 export const Route = createFileRoute("/_chat/")({
+  validateSearch: (search: Record<string, unknown>): { mode?: "sessions" } =>
+    search.mode === "sessions" ? { mode: "sessions" } : {},
+  beforeLoad: ({ context, search }) => {
+    if (search.mode === "sessions") return;
+    if (context.authGateState.status === "hosted-static") return;
+    throw redirect({ to: "/space", replace: true });
+  },
   component: ChatIndexRouteView,
 });

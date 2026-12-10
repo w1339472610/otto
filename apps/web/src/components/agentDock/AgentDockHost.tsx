@@ -14,6 +14,8 @@ import {
   clampAgentDockQuickChatScale,
   clampAgentDockVerticalRatio,
   detectNewCompletedNotices,
+  encodeAgentDockPinKey,
+  pinnedAssistantsForEnvironment,
 } from "./agentDockModel";
 
 export function AgentDockHost() {
@@ -85,6 +87,24 @@ export function AgentDockHost() {
     completedNotices,
     theme: resolvedTheme,
   });
+  const lastPushedInputsRef = useRef<{
+    readonly environmentId: string | null;
+    readonly enabled: boolean;
+    readonly placement: typeof settings.agentDockPlacement;
+    readonly displayId: string;
+    readonly edge: typeof settings.agentDockEdge;
+    readonly scale: number;
+    readonly quickChatScale: number;
+    readonly verticalRatio: number;
+    readonly autoHide: boolean;
+    readonly showEdgeStrip: boolean;
+    readonly showCompletedWork: boolean;
+    readonly showAgentsWithNewMessages: boolean;
+    readonly pinnedByEnv: typeof settings.agentDockPinnedAssistantsByEnvironment;
+    readonly snapshot: BotSnapshot | null;
+    readonly completedNotices: readonly AgentDockCompletedNotice[];
+    readonly theme: typeof resolvedTheme;
+  } | null>(null);
 
   const handleAction = useEffectEvent((action: AgentDockAction) => {
     switch (action.type) {
@@ -98,6 +118,10 @@ export function AgentDockHost() {
         }
         return;
       }
+      case "openChannel": {
+        void navigate({ to: "/space", search: { channel: action.channelId } });
+        return;
+      }
       case "openCompletedWork": {
         void navigate({ to: "/space", search: { channel: action.channelId } });
         return;
@@ -106,6 +130,7 @@ export function AgentDockHost() {
         const sendToChannel = async () => {
           let targetChannelId = action.channelId;
           if (!targetChannelId) {
+            if (!action.assistantId) return;
             await command({ type: "openDm", assistantId: action.assistantId });
             targetChannelId = `dm-${action.assistantId}`;
           }
@@ -146,24 +171,52 @@ export function AgentDockHost() {
       }
       case "pinAssistant": {
         if (!environmentId) return;
-        const current = settings.agentDockPinnedAssistantsByEnvironment[environmentId] ?? [];
-        if (current.includes(action.assistantId)) return;
+        const pinKey = encodeAgentDockPinKey("assistant", action.assistantId);
+        const current = pinnedAssistantsForEnvironment(settings, environmentId);
+        if (current.includes(pinKey)) return;
         updateClientSettings({
           agentDockPinnedAssistantsByEnvironment: {
             ...settings.agentDockPinnedAssistantsByEnvironment,
-            [environmentId]: [...current, action.assistantId],
+            [environmentId]: [...current, pinKey],
           },
         });
         return;
       }
       case "unpinAssistant": {
         if (!environmentId) return;
-        const current = settings.agentDockPinnedAssistantsByEnvironment[environmentId] ?? [];
-        if (!current.includes(action.assistantId)) return;
+        const pinKey = encodeAgentDockPinKey("assistant", action.assistantId);
+        const current = pinnedAssistantsForEnvironment(settings, environmentId);
+        if (!current.includes(pinKey)) return;
         updateClientSettings({
           agentDockPinnedAssistantsByEnvironment: {
             ...settings.agentDockPinnedAssistantsByEnvironment,
-            [environmentId]: current.filter((id) => id !== action.assistantId),
+            [environmentId]: current.filter((id) => id !== pinKey),
+          },
+        });
+        return;
+      }
+      case "pinChannel": {
+        if (!environmentId) return;
+        const pinKey = encodeAgentDockPinKey("channel", action.channelId);
+        const current = pinnedAssistantsForEnvironment(settings, environmentId);
+        if (current.includes(pinKey)) return;
+        updateClientSettings({
+          agentDockPinnedAssistantsByEnvironment: {
+            ...settings.agentDockPinnedAssistantsByEnvironment,
+            [environmentId]: [...current, pinKey],
+          },
+        });
+        return;
+      }
+      case "unpinChannel": {
+        if (!environmentId) return;
+        const pinKey = encodeAgentDockPinKey("channel", action.channelId);
+        const current = pinnedAssistantsForEnvironment(settings, environmentId);
+        if (!current.includes(pinKey)) return;
+        updateClientSettings({
+          agentDockPinnedAssistantsByEnvironment: {
+            ...settings.agentDockPinnedAssistantsByEnvironment,
+            [environmentId]: current.filter((id) => id !== pinKey),
           },
         });
         return;
@@ -203,8 +256,66 @@ export function AgentDockHost() {
   useEffect(() => {
     const bridge = window.desktopBridge?.agentDock;
     if (!isElectron || !bridge) return;
+    const prev = lastPushedInputsRef.current;
+    if (
+      prev !== null &&
+      prev.environmentId === environmentId &&
+      prev.enabled === settings.agentDockEnabled &&
+      prev.placement === settings.agentDockPlacement &&
+      prev.displayId === settings.agentDockDisplayId &&
+      prev.edge === settings.agentDockEdge &&
+      prev.scale === settings.agentDockScale &&
+      prev.quickChatScale === settings.agentDockQuickChatScale &&
+      prev.verticalRatio === settings.agentDockVerticalRatio &&
+      prev.autoHide === settings.agentDockAutoHide &&
+      prev.showEdgeStrip === settings.agentDockShowEdgeStrip &&
+      prev.showCompletedWork === settings.agentDockShowCompletedWork &&
+      prev.showAgentsWithNewMessages === settings.agentDockShowAgentsWithNewMessages &&
+      prev.pinnedByEnv === settings.agentDockPinnedAssistantsByEnvironment &&
+      prev.snapshot === snapshot &&
+      prev.completedNotices === completedNotices &&
+      prev.theme === resolvedTheme
+    ) {
+      return;
+    }
+    lastPushedInputsRef.current = {
+      environmentId,
+      enabled: settings.agentDockEnabled,
+      placement: settings.agentDockPlacement,
+      displayId: settings.agentDockDisplayId,
+      edge: settings.agentDockEdge,
+      scale: settings.agentDockScale,
+      quickChatScale: settings.agentDockQuickChatScale,
+      verticalRatio: settings.agentDockVerticalRatio,
+      autoHide: settings.agentDockAutoHide,
+      showEdgeStrip: settings.agentDockShowEdgeStrip,
+      showCompletedWork: settings.agentDockShowCompletedWork,
+      showAgentsWithNewMessages: settings.agentDockShowAgentsWithNewMessages,
+      pinnedByEnv: settings.agentDockPinnedAssistantsByEnvironment,
+      snapshot,
+      completedNotices,
+      theme: resolvedTheme,
+    };
     void bridge.pushProjection(projection);
-  }, [projection]);
+  }, [
+    projection,
+    environmentId,
+    settings.agentDockEnabled,
+    settings.agentDockPlacement,
+    settings.agentDockDisplayId,
+    settings.agentDockEdge,
+    settings.agentDockScale,
+    settings.agentDockQuickChatScale,
+    settings.agentDockVerticalRatio,
+    settings.agentDockAutoHide,
+    settings.agentDockShowEdgeStrip,
+    settings.agentDockShowCompletedWork,
+    settings.agentDockShowAgentsWithNewMessages,
+    settings.agentDockPinnedAssistantsByEnvironment,
+    snapshot,
+    completedNotices,
+    resolvedTheme,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribes to Agent Dock actions forwarded over Electron IPC from the overlay window.
   useEffect(() => {

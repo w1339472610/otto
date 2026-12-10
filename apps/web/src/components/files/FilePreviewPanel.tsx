@@ -1,5 +1,13 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { DownloadIcon, CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
+import {
+  DownloadIcon,
+  CopyIcon,
+  CheckIcon,
+  Code2Icon,
+  EyeIcon,
+  PencilIcon,
+  Table2Icon,
+} from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -107,6 +115,12 @@ import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
+import { FileMarkdownEditor } from "./FileMarkdownEditor";
+import {
+  findTextLineRangeInMarkdown,
+  MarkdownSelectionAskAi,
+  type MarkdownSelectionTarget,
+} from "./MarkdownSelectionAskAi";
 import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import {
@@ -1209,19 +1223,22 @@ function EditableFileSurface({
   );
 }
 
+const MARKDOWN_LIVE_EDITOR_MAX_CHARS = 150_000;
+
 function RenderedMarkdownSurface({
   environmentId,
   cwd,
   relativePath,
+  composerDraftTarget,
   contents,
   threadRef,
   workspaceMutationId,
   readOnly,
+  liveEdit,
   onPendingChange,
 }: Omit<
   EditableFileSurfaceProps,
   | "resolvedTheme"
-  | "composerDraftTarget"
   | "revealLine"
   | "revealRequestId"
   | "wordWrap"
@@ -1230,10 +1247,19 @@ function RenderedMarkdownSurface({
 > & {
   threadRef: ScopedThreadRef;
   readOnly: boolean;
+  liveEdit: boolean;
   workspaceMutationId: string | null;
 }) {
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
+  const previewContainerRef = useRef<HTMLDivElement | null>(null);
+  const [selectionTarget, setSelectionTarget] = useState<MarkdownSelectionTarget | null>(null);
+  const [askPromptOpen, setAskPromptOpen] = useState(false);
+
+  const handleMarkdownChange = (nextContents: string) => {
+    setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
+    changeFileSaveSession(saveTarget, nextContents);
+  };
   const onTaskListChange = readOnly
     ? undefined
     : ({ markerOffset, checked }: { readonly markerOffset: number; readonly checked: boolean }) => {
@@ -1241,19 +1267,106 @@ function RenderedMarkdownSurface({
           getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? contents;
         const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
         if (nextContents === currentContents) return;
-        setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
-        changeFileSaveSession(saveTarget, nextContents);
+        handleMarkdownChange(nextContents);
       };
 
+  const syncPreviewSelection = () => {
+    if (askPromptOpen) return;
+    const container = previewContainerRef.current;
+    const selection = window.getSelection();
+    if (!container || !selection || selection.isCollapsed || selection.rangeCount === 0) {
+      setSelectionTarget(null);
+      return;
+    }
+    const range = selection.getRangeAt(0);
+    if (!container.contains(range.commonAncestorContainer)) {
+      setSelectionTarget(null);
+      return;
+    }
+    const selectedText = selection.toString().trim();
+    if (!selectedText) {
+      setSelectionTarget(null);
+      return;
+    }
+    const rect = range.getBoundingClientRect();
+    const containerRect = container.getBoundingClientRect();
+    const currentContents =
+      getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? contents;
+    const { startLine, endLine, matched } = findTextLineRangeInMarkdown(
+      currentContents,
+      selectedText,
+    );
+    const previewText = selectedText.length > 120 ? `${selectedText.slice(0, 117)}…` : selectedText;
+    setSelectionTarget({
+      containerWidth: containerRect.width,
+      top: Math.max(8, rect.top - containerRect.top - 42),
+      left: Math.max(
+        16,
+        Math.min(
+          rect.left + rect.width / 2 - containerRect.left,
+          Math.max(16, containerRect.width - 220),
+        ),
+      ),
+      startLine,
+      endLine,
+      previewText,
+      ...(matched ? {} : { fallbackDiff: selectedText }),
+    });
+  };
+
+  if (liveEdit && !readOnly && contents.length <= MARKDOWN_LIVE_EDITOR_MAX_CHARS) {
+    return (
+      <div className="min-h-0 flex-1 overflow-auto">
+        <FileMarkdownEditor
+          relativePath={relativePath}
+          composerDraftTarget={composerDraftTarget}
+          contents={contents}
+          onChange={handleMarkdownChange}
+        />
+      </div>
+    );
+  }
+
   return (
-    <ChunkedMarkdown
-      {...splitMarkdown(contents)}
-      cwd={cwd}
-      relativePath={relativePath}
-      threadRef={threadRef}
-      workspaceMutationId={workspaceMutationId}
-      onTaskListChange={onTaskListChange}
-    />
+    <div
+      ref={previewContainerRef}
+      className="relative flex min-h-0 flex-1 flex-col"
+      onMouseUp={syncPreviewSelection}
+      onKeyUp={syncPreviewSelection}
+      onMouseDown={(event) => {
+        if (
+          askPromptOpen &&
+          event.target instanceof Element &&
+          !event.target.closest("[data-markdown-ask-ai]")
+        ) {
+          setAskPromptOpen(false);
+        }
+      }}
+    >
+      <ChunkedMarkdown
+        {...splitMarkdown(contents)}
+        cwd={cwd}
+        relativePath={relativePath}
+        threadRef={threadRef}
+        workspaceMutationId={workspaceMutationId}
+        onTaskListChange={onTaskListChange}
+      />
+      <MarkdownSelectionAskAi
+        relativePath={relativePath}
+        composerDraftTarget={composerDraftTarget}
+        getContents={() =>
+          getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? contents
+        }
+        target={selectionTarget}
+        containerWidth={selectionTarget?.containerWidth ?? 480}
+        askPromptOpen={askPromptOpen}
+        onOpenAskPrompt={() => setAskPromptOpen(true)}
+        onCloseAskPrompt={() => {
+          setAskPromptOpen(false);
+          setSelectionTarget(null);
+        }}
+      />
+    </div>
   );
 }
 
@@ -1401,6 +1514,7 @@ function FilePreviewPanelContent({
     false,
     Schema.Boolean,
   );
+  const [liveEditMarkdown, setLiveEditMarkdown] = useState(false);
   const [renderBrowserFilePreferred, setRenderBrowserFilePreferred] = useLocalStorage(
     RENDER_BROWSER_FILE_STORAGE_KEY,
     true,
@@ -1461,6 +1575,15 @@ function FilePreviewPanelContent({
     !(tableDelimiter && renderTable) &&
     !renderBrowserFile &&
     !isDocument;
+  const canLiveEditMarkdown =
+    isMarkdown &&
+    renderMarkdown &&
+    file.data !== null &&
+    !file.data.truncated &&
+    file.data.readOnly !== true &&
+    !isHostFile &&
+    canWriteFiles &&
+    file.data.contents.length <= MARKDOWN_LIVE_EDITOR_MAX_CHARS;
   const mayOpenEditor =
     previewPath !== null &&
     !isHostFile &&
@@ -1735,6 +1858,17 @@ function FilePreviewPanelContent({
               <WrapTextIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
+          {canLiveEditMarkdown ? (
+            <FileSurfaceAction
+              label={
+                liveEditMarkdown ? gt`Finish live markdown editing` : gt`Edit rendered markdown`
+              }
+              pressed={liveEditMarkdown}
+              onPress={() => setLiveEditMarkdown((current) => !current)}
+            >
+              <PencilIcon className="size-3.5" />
+            </FileSurfaceAction>
+          ) : null}
           {canToggleRendered && renderedMode ? (
             <FileSurfaceAction
               label={renderedToggleLabel(renderedMode, rendered, m)}
@@ -1982,6 +2116,7 @@ function FilePreviewPanelContent({
                 environmentId={environmentId}
                 cwd={cwd}
                 relativePath={relativePath}
+                composerDraftTarget={composerDraftTarget}
                 threadRef={threadRef}
                 contents={file.data.contents}
                 // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
@@ -1989,6 +2124,7 @@ function FilePreviewPanelContent({
                 readOnly={
                   file.data.truncated || file.data.readOnly === true || isHostFile || !canWriteFiles
                 }
+                liveEdit={liveEditMarkdown}
                 onPendingChange={onPendingChange}
               />
             ) : tableDelimiter && renderTable ? (

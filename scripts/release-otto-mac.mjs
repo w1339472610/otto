@@ -304,11 +304,16 @@ async function main() {
       opts.outputDir,
       ...(opts.signed ? ["--signed"] : []),
     ];
+    const repoBinDir = NodePath.join(repoRoot, "node_modules", ".bin");
+    const envPath = [repoBinDir, "/opt/homebrew/bin", process.env.PATH || ""]
+      .filter(Boolean)
+      .join(NodePath.delimiter);
     const build = NodeChildProcess.spawnSync(process.execPath, buildArgs, {
       cwd: repoRoot,
       stdio: "inherit",
       env: {
         ...process.env,
+        PATH: envPath,
         T3CODE_DESKTOP_UPDATE_REPOSITORY: opts.repo,
       },
     });

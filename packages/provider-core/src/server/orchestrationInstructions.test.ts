@@ -112,5 +112,41 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+
+    const botState = {
+      ...state,
+      toolExposure: "deferred-proxy" as const,
+      botInstructions: "Use notes_add for Otto memory.",
+    };
+    const withBot = t3AcpPromptWithInstructions({ prompt: "Remember pnpm.", state: botState });
+    assert.include(withBot, "Use notes_add for Otto memory.");
+    assert.include(withBot, "notes_add");
+    assert.equal(
+      t3AcpPromptWithInstructions({ prompt: "Again.", state: botState, previousState: botState }),
+      "Again.",
+    );
+
+    const botPromptNoMcp = t3OrchestrationPrompt({
+      prompt: "Remember pnpm.",
+      hasT3Mcp: false,
+      hasDeviceTools: false,
+      orchestrationDelivered: false,
+      deviceInstructionsDelivered: false,
+      botInstructions: "Use notes_add for Otto memory.",
+      botInstructionsDelivered: false,
+    });
+    assert.include(botPromptNoMcp, "Use notes_add for Otto memory.");
+    assert.equal(
+      t3OrchestrationPrompt({
+        prompt: "Next.",
+        hasT3Mcp: false,
+        hasDeviceTools: false,
+        orchestrationDelivered: false,
+        deviceInstructionsDelivered: false,
+        botInstructions: "Use notes_add for Otto memory.",
+        botInstructionsDelivered: true,
+      }),
+      "Next.",
+    );
   });
 });

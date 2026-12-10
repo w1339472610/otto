@@ -41,7 +41,7 @@ export function SessionDrawer(props: {
   return (
     <aside className="mx-drawer" data-kind="session" data-side-chat-pane aria-label="会话">
       <div className="mx-drawer-head mx-session-head">
-        {props.canBack && (
+        {props.canBack ? (
           <button
             type="button"
             className="mx-icon-btn"
@@ -49,6 +49,15 @@ export function SessionDrawer(props: {
             data-tip="返回话题"
             data-tip-pos="below"
             onClick={props.onBack}
+          >
+            <ChevronLeftIcon />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="mx-icon-btn mx-mobile-only-btn mx-mobile-back-btn"
+            aria-label="返回"
+            onClick={props.onClose}
           >
             <ChevronLeftIcon />
           </button>

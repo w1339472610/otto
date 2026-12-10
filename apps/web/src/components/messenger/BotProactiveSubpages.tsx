@@ -33,6 +33,7 @@ const DEFAULT_PROACTIVE_CONFIG: BotProactiveConfig = {
   quietStart: "22:00",
   quietEnd: "09:00",
   syncFeishu: true,
+  autoTidyMemory: true,
   backgroundModel: null,
   dailyRunLimit: 20,
 };
@@ -48,6 +49,13 @@ export function proactiveSummary(config: BotProactiveConfig | undefined): string
 }
 
 function formatRoutineSchedule(routine: BotRoutine): string {
+  if (routine.scheduleKind === "once") {
+    const when =
+      routine.runAt !== undefined ? routine.runAt.slice(0, 16).replace("T", " ") : "指定时间";
+    return routine.waitForTaskId !== undefined
+      ? `一次性等待 ${when}（任务 ${routine.waitForTaskId}）`
+      : `一次性 ${when}`;
+  }
   if (routine.scheduleKind === "interval") {
     const mins = routine.intervalMinutes ?? 60;
     return mins >= 60 && mins % 60 === 0 ? `每 ${mins / 60} 小时` : `每 ${mins} 分钟`;
@@ -88,6 +96,7 @@ export function ProactiveSubpage(props: {
       ? undefined
       : usable.find((candidate) => candidate.instanceId === bgSelection.instanceId);
   const used = cfg.todayRuns ?? 0;
+  const autoTidyEnabled = cfg.autoTidyMemory !== false;
 
   return (
     <div className="mx-pro-page">
@@ -402,6 +411,26 @@ export function ProactiveSubpage(props: {
                 </select>
               </div>
             </div>
+
+            <div className="mx-pro-item">
+              <div className="mx-botset-pro-row">
+                <div className="mx-botset-pro-info">
+                  <div className="mx-botset-pro-title">自动整理助手记忆</div>
+                  <div className="mx-botset-pro-desc">
+                    后台定期合并重复或过长的跨会话笔记，无积压时不耗模型额度
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="自动整理助手记忆"
+                  aria-checked={autoTidyEnabled}
+                  className="mx-botset-switch"
+                  data-on={autoTidyEnabled}
+                  onClick={() => void update({ autoTidyMemory: !autoTidyEnabled })}
+                />
+              </div>
+            </div>
           </div>
         </section>
       </div>
@@ -552,6 +581,11 @@ export function RoutineEditorSubpage(props: {
   const [time, setTime] = useState(base?.time ?? "09:30");
   const [weekday, setWeekday] = useState(base?.weekday ?? 1);
   const [intervalMinutes, setIntervalMinutes] = useState(base?.intervalMinutes ?? 60);
+  const [runAt, setRunAt] = useState(() => {
+    if (base?.runAt !== undefined) return base.runAt.slice(0, 16);
+    const soon = new Date(Date.now() + 60 * 60 * 1000);
+    return new Date(soon.getTime() - soon.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  });
   const [quiet, setQuiet] = useState(base?.quiet ?? true);
   const [delivery, setDelivery] = useState<BotRoutineDelivery>(base?.delivery ?? "dm");
   const [deliveryChannelId, setDeliveryChannelId] = useState(
@@ -576,9 +610,17 @@ export function RoutineEditorSubpage(props: {
       name: name.trim(),
       prompt: prompt.trim(),
       scheduleKind,
-      ...(scheduleKind === "interval"
-        ? { intervalMinutes: Math.max(15, intervalMinutes) }
-        : { time }),
+      ...(scheduleKind === "once"
+        ? {
+            runAt: Number.isFinite(Date.parse(runAt))
+              ? new Date(Date.parse(runAt)).toISOString()
+              : nowIso,
+            deleteAfterRun: base?.deleteAfterRun ?? true,
+            ...(base?.waitForTaskId !== undefined ? { waitForTaskId: base.waitForTaskId } : {}),
+          }
+        : scheduleKind === "interval"
+          ? { intervalMinutes: Math.max(15, intervalMinutes) }
+          : { time }),
       ...(scheduleKind === "weekly" ? { weekday } : {}),
       quiet,
       delivery,
@@ -628,10 +670,20 @@ export function RoutineEditorSubpage(props: {
               <option value="daily">每天</option>
               <option value="weekly">每周</option>
               <option value="interval">按间隔</option>
+              <option value="once">一次性提醒 / 等待</option>
             </select>
           </label>
 
-          {scheduleKind === "interval" ? (
+          {scheduleKind === "once" ? (
+            <label className="mx-field">
+              <span>触发时间</span>
+              <input
+                type="datetime-local"
+                value={runAt}
+                onChange={(event) => setRunAt(event.target.value)}
+              />
+            </label>
+          ) : scheduleKind === "interval" ? (
             <label className="mx-field">
               <span>间隔时间</span>
               <select

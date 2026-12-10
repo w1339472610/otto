@@ -2,9 +2,17 @@ import type {
   BotAvatarEyes,
   BotAvatarShape,
   BotChannelAvatar,
+  BotDigestItemAction,
+  BotDigestItemStatus,
+  BotDigestItemTier,
+  BotMessageDeliveryMode,
+  BotModelSelection,
+  BotTaskMode,
   ChatAttachment,
   ChatImageAttachment,
+  ServerProvider,
 } from "@t3tools/contracts";
+import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { isImageAttachment } from "~/types";
 
 /**
@@ -48,15 +56,34 @@ export interface MxRoom {
   assistantId?: string;
   /** Everyone in a channel: assistant ids and `me`. */
   members: string[];
+  /** Assistant configured to reply automatically without `@` in this channel. */
+  autoReplyAssistantId?: string | undefined;
+  /** Whether completed tasks automatically wake the supervisor and `@mentions` hand off (defaults to true). */
+  autoFollowUp?: boolean | undefined;
   avatar?: BotChannelAvatar | undefined;
+  summary?:
+    | {
+        readonly text: string;
+        readonly lastSummarizedSeq: number;
+        readonly updatedAt: number;
+        readonly updatedBy?: string;
+      }
+    | undefined;
   lastAt: number;
   unread: number;
 }
 
-export type MxTaskStatus = "queued" | "running" | "waiting" | "done" | "failed";
+export type MxTaskStatus =
+  | "queued"
+  | "waiting_dependency"
+  | "running"
+  | "waiting"
+  | "done"
+  | "failed";
 
 export const TASK_WORDS: Record<MxTaskStatus, string> = {
   queued: "排队中",
+  waiting_dependency: "等待前置",
   running: "进行中",
   waiting: "等你回答",
   done: "已完成",
@@ -70,6 +97,16 @@ export interface MxTask {
   doerId: string;
   roomId: string;
   status: MxTaskStatus;
+  mode?: BotTaskMode;
+  dependsOn?: ReadonlyArray<string>;
+  parentTaskId?: string;
+  blockedReason?: string;
+  /** Root request seq that triggered this task. */
+  requestSeq?: number;
+  /** Depth in an automated supervisor follow-up chain. */
+  followUpDepth?: number;
+  /** Whether settling this task wakes `requesterId` (defaults to true for `collaborate`). */
+  wakeRequester?: boolean;
   /** What the requester told the doer, in the asker's name. */
   brief: string;
   /** Where the doer is, while it works. */
@@ -84,6 +121,10 @@ export interface MxTask {
   recordSeq?: number;
   /** The underlying T3 thread id for opening the native thread view. */
   threadId?: string | null;
+  /** Optional task-specific working directory overriding the assistant's default workspace. */
+  workspaceRoot?: string;
+  /** Optional task-specific model override; omitted when using the assistant or project default. */
+  modelSelection?: BotModelSelection;
 }
 
 /** A Otto session someone can `@` in a message, for an assistant to read it. */
@@ -133,14 +174,21 @@ export interface MxChoice {
 }
 
 export interface MxDigestItem {
+  id?: string;
   title: string;
   meta?: string;
   detail?: string;
+  reason?: string;
+  tier?: BotDigestItemTier;
+  approval?: boolean;
+  status?: BotDigestItemStatus;
+  snoozedUntil?: string;
   tone?: "warn" | "error" | "info";
   assistantId?: string;
   channelId?: string;
   seq?: number;
   taskId?: string;
+  inboxId?: string;
 }
 
 export interface MxDigest {
@@ -180,6 +228,8 @@ export interface MxMessage {
   /** An assistant's turn: `working` holds a place under the question until the answer lands. */
   state?: "working" | "done" | "failed";
   queued?: boolean;
+  /** Set when a user message was steered directly into an active turn's card seq. */
+  joinedInto?: number;
   startedAt?: number;
   /** Progress notes an assistant sent along the way. */
   notes?: string[];
@@ -195,6 +245,7 @@ export interface MxMessage {
   pictures?: MxPicture[];
   files?: MxFile[];
   fileRefs?: MxFileRef[];
+  htmlRenders?: ReadonlyArray<HtmlRenderReference>;
   choice?: MxChoice;
   digest?: MxDigest;
   /** True when a newer main-flow `task-report` for the same task replaced this report. */
@@ -212,12 +263,27 @@ export interface MxBinding {
   threadId: string;
 }
 
+export interface MxDoc {
+  readonly channelId: string;
+  readonly name: string;
+  readonly relativePath: string;
+  readonly path: string;
+  readonly sizeBytes: number;
+  readonly updatedAt: number;
+}
+
 export interface MxSpace {
   assistants: MxAssistant[];
   rooms: MxRoom[];
   messages: MxMessage[];
+  /** Number of older main-flow messages still on the server beyond the loaded window, by room id. */
+  olderMessageCounts?: Readonly<Record<string, number>>;
   /** Assistant durable channel threads, so messages can open their backing T3 session. */
   bindings?: MxBinding[];
+  /** Per-channel curated Markdown documents stored under `bot/docs/<channelId>/`. */
+  docs?: ReadonlyArray<MxDoc>;
+  /** Channel ids currently running a background summary update. */
+  summarizingChannelIds?: ReadonlyArray<string>;
   /** Milliseconds after the epoch the page treats as now, fixed when it loads. */
   now: number;
 }
@@ -232,6 +298,13 @@ export interface MxActions {
   toggleReaction(roomId: string, seq: number, word: string): void;
   answer(roomId: string, seq: number, label: string): void;
   archiveTask(taskId: string, archived: boolean): void;
+  actDigestItem?: (
+    roomId: string,
+    seq: number,
+    itemId: string,
+    action: BotDigestItemAction,
+    snoozedUntil?: string,
+  ) => void;
   renameTask?: (taskId: string, title: string) => void;
   /** Posts a message; resolves to why it was not posted, or null once it was. */
   send(
@@ -239,6 +312,7 @@ export interface MxActions {
     text: string,
     thread?: number,
     attachments?: ReadonlyArray<MxOutgoingAttachment>,
+    delivery?: BotMessageDeliveryMode,
   ): Promise<string | null>;
   openSession(taskId: string): void;
   openThreadSession?: (threadId: string, title: string, subtitle?: string) => void;
@@ -253,9 +327,15 @@ export interface MxActions {
     patch: {
       readonly name?: string;
       readonly avatar?: BotChannelAvatar | null;
+      readonly autoReplyAssistantId?: string | null;
+      readonly autoFollowUp?: boolean;
     },
   ) => void;
+  deleteChannel?: (roomId: string) => void;
+  saveChannelSummary?: (roomId: string, text: string) => Promise<void> | void;
+  summarizeChannel?: (roomId: string, postToChannel?: boolean) => Promise<void> | void;
   stopTurn?: (roomId: string, seq: number) => void;
+  steerTurn?: (roomId: string, seq: number) => void;
   retryTurn?: (roomId: string, seq: number) => void;
 }
 
@@ -495,4 +575,390 @@ export function roomPreview(space: MxSpace, room: MxRoom): string {
   return room.kind === "channel"
     ? `${last.by === ME ? "你" : (assistantOf(space, last.by)?.name ?? last.by)}：${text}`
     : text;
+}
+
+export interface TaskModelDisplay {
+  readonly provider: ServerProvider | undefined;
+  readonly providerLabel: string;
+  readonly modelLabel: string;
+  readonly shortModelLabel: string;
+  readonly fullLabel: string;
+  readonly rawLabel: string;
+}
+
+/** Resolve display labels and provider metadata for a per-task model override. */
+export function resolveTaskModelDisplay(
+  modelSelection: BotModelSelection,
+  providers?: ReadonlyArray<ServerProvider>,
+): TaskModelDisplay {
+  const provider = providers?.find(
+    (candidate) => candidate.instanceId === modelSelection.instanceId,
+  );
+  const matched = provider?.models.find((candidate) => candidate.slug === modelSelection.model);
+  const providerLabel = provider?.displayName ?? modelSelection.instanceId;
+  const modelLabel = matched?.name ?? modelSelection.model;
+  const shortModelLabel = matched?.shortName ?? modelLabel;
+  return {
+    provider,
+    providerLabel,
+    modelLabel,
+    shortModelLabel,
+    fullLabel: `${providerLabel} / ${modelLabel}`,
+    rawLabel: `${modelSelection.instanceId}/${modelSelection.model}`,
+  };
+}
+
+function effectiveTaskMode(task: Pick<MxTask, "mode" | "wakeRequester">): BotTaskMode {
+  if (task.mode !== undefined) return task.mode;
+  return task.wakeRequester === false ? "handoff" : "collaborate";
+}
+
+const DEFAULT_DISPATCH_SAY_RE =
+  /^这件(?:协作|移交|交)给.+，(?:进度在任务话题里|等待前置任务完成后自动开始)。$/u;
+
+function isDefaultDispatchSay(text: string, taskTitle?: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed === "") return true;
+  if (taskTitle !== undefined && trimmed === taskTitle.trim()) return true;
+  return DEFAULT_DISPATCH_SAY_RE.test(trimmed);
+}
+
+/** Extracts a concise single-line summary for a settled or blocked task step. */
+export interface MxTaskEntry {
+  readonly task: MxTask;
+  readonly recordSeq: number;
+}
+
+export interface MxPipelineStep {
+  readonly task: MxTask;
+  readonly recordSeq: number;
+  readonly dispatchMessage: MxMessage;
+  readonly reportMessage?: MxMessage | undefined;
+  readonly childTasks: ReadonlyArray<MxTaskEntry>;
+}
+
+export type MxPipelineLeadStatus = "idle" | "waiting_step" | "deciding" | "waiting_user";
+
+export type MxTaskFlow =
+  | {
+      readonly kind: "collaborate";
+      readonly anchorSeq: number;
+      readonly requesterId: string;
+      readonly introText: string;
+      readonly steps: ReadonlyArray<MxPipelineStep>;
+      readonly leadStatus: MxPipelineLeadStatus;
+      readonly hasFinalAnswer: boolean;
+      readonly workingWakeSeq?: number | undefined;
+    }
+  | {
+      readonly kind: "handoff";
+      readonly anchorSeq: number;
+      readonly requesterId: string;
+      readonly introText: string;
+      readonly task: MxTask;
+      readonly recordSeq: number;
+      readonly reportMessage?: MxMessage | undefined;
+      readonly childTasks: ReadonlyArray<MxTaskEntry>;
+    };
+
+export interface MxProjectedMainFlow {
+  readonly messages: MxMessage[];
+  readonly flowsByAnchorSeq: ReadonlyMap<number, MxTaskFlow>;
+  readonly foldedToAnchorSeq: ReadonlyMap<number, number>;
+}
+
+/** Direct nested child tasks (`parentTaskId === parentId`) in chronological order. */
+/** Projects child tasks, pipelines, folded reports, and handoff updates into a room's main timeline. */
+export function projectRoomMainFlow(
+  space: MxSpace,
+  room: MxRoom,
+  rawMain?: ReadonlyArray<MxMessage>,
+): MxProjectedMainFlow {
+  const main = rawMain ?? roomMessages(space, room.id);
+  const messageBySeq = new Map<number, MxMessage>();
+  for (const msg of main) {
+    messageBySeq.set(msg.seq, msg);
+  }
+
+  const dispatchByTaskId = new Map<string, MxMessage>();
+  const latestReportByTaskId = new Map<string, MxMessage>();
+  const allReportSeqsByTaskId = new Map<string, number[]>();
+
+  for (const msg of main) {
+    if (msg.kind === "dispatch" && msg.task !== undefined) {
+      dispatchByTaskId.set(msg.task.id, msg);
+    } else if (msg.kind === "report" && msg.task !== undefined) {
+      const prev = latestReportByTaskId.get(msg.task.id);
+      if (prev === undefined || msg.seq > prev.seq) {
+        latestReportByTaskId.set(msg.task.id, msg);
+      }
+      const list = allReportSeqsByTaskId.get(msg.task.id);
+      if (list === undefined) allReportSeqsByTaskId.set(msg.task.id, [msg.seq]);
+      else list.push(msg.seq);
+    }
+  }
+
+  const childTasksByParent = new Map<string, MxTaskEntry[]>();
+  for (const [taskId, dispatchMsg] of dispatchByTaskId) {
+    const task = dispatchMsg.task!;
+    if (task.parentTaskId !== undefined && dispatchByTaskId.has(task.parentTaskId)) {
+      const list = childTasksByParent.get(task.parentTaskId);
+      const entry: MxTaskEntry = { task, recordSeq: dispatchMsg.seq };
+      if (list === undefined) childTasksByParent.set(task.parentTaskId, [entry]);
+      else list.push(entry);
+      void taskId;
+    }
+  }
+  for (const list of childTasksByParent.values()) {
+    list.sort((a, b) => a.recordSeq - b.recordSeq);
+  }
+
+  const traceRootRequestSeq = (startSeq: number | undefined): number | undefined => {
+    let curr = startSeq;
+    const visited = new Set<number>();
+    while (curr !== undefined && !visited.has(curr)) {
+      visited.add(curr);
+      const msg = messageBySeq.get(curr);
+      if (msg === undefined || msg.by === ME) return curr;
+      if (
+        msg.task !== undefined &&
+        msg.task.requestSeq !== undefined &&
+        msg.task.requestSeq !== curr
+      ) {
+        curr = msg.task.requestSeq;
+        continue;
+      }
+      if (msg.replyTo !== undefined && msg.replyTo !== curr) {
+        curr = msg.replyTo;
+        continue;
+      }
+      return curr;
+    }
+    return curr;
+  };
+
+  // Top-level tasks in this room (nested tasks whose parent is in this room are folded into parent).
+  const topLevelDispatches: MxMessage[] = [];
+  for (const msg of main) {
+    if (msg.kind !== "dispatch" || msg.task === undefined) continue;
+    if (msg.task.parentTaskId !== undefined && dispatchByTaskId.has(msg.task.parentTaskId)) {
+      continue;
+    }
+    topLevelDispatches.push(msg);
+  }
+
+  const foldedSeqs = new Set<number>();
+  const foldedToAnchorSeq = new Map<number, number>();
+  const flowsByAnchorSeq = new Map<number, MxTaskFlow>();
+
+  // Group top-level `collaborate` tasks by `(requesterId, rootRequestKey)`, unifying `dependsOn` links.
+  const collabKeyByTaskId = new Map<string, string>();
+  const collabGroups = new Map<string, MxMessage[]>();
+
+  for (const dispatchMsg of topLevelDispatches) {
+    const task = dispatchMsg.task!;
+    const mode = effectiveTaskMode(task);
+    if (mode === "handoff") {
+      const reportMsg = latestReportByTaskId.get(task.id);
+      const reportSeqs = allReportSeqsByTaskId.get(task.id) ?? [];
+      for (const rSeq of reportSeqs) {
+        foldedSeqs.add(rSeq);
+        foldedToAnchorSeq.set(rSeq, dispatchMsg.seq);
+      }
+      const children = childTasksByParent.get(task.id) ?? [];
+      for (const child of children) {
+        foldedSeqs.add(child.recordSeq);
+        foldedToAnchorSeq.set(child.recordSeq, dispatchMsg.seq);
+        for (const rSeq of allReportSeqsByTaskId.get(child.task.id) ?? []) {
+          foldedSeqs.add(rSeq);
+          foldedToAnchorSeq.set(rSeq, dispatchMsg.seq);
+        }
+      }
+      flowsByAnchorSeq.set(dispatchMsg.seq, {
+        kind: "handoff",
+        anchorSeq: dispatchMsg.seq,
+        requesterId: task.requesterId,
+        introText: isDefaultDispatchSay(dispatchMsg.text, task.title) ? "" : dispatchMsg.text,
+        task,
+        recordSeq: dispatchMsg.seq,
+        reportMessage: reportMsg,
+        childTasks: children,
+      });
+      continue;
+    }
+
+    // Collaborate mode: determine group key.
+    let key: string | undefined;
+    if (task.dependsOn !== undefined) {
+      for (const depId of task.dependsOn) {
+        const depKey = collabKeyByTaskId.get(depId);
+        const depMsg = dispatchByTaskId.get(depId);
+        if (depKey !== undefined && depMsg?.task?.requesterId === task.requesterId) {
+          key = depKey;
+          break;
+        }
+      }
+    }
+    if (key === undefined) {
+      const rawReq = task.requestSeq ?? dispatchMsg.replyTo;
+      const rootSeq = traceRootRequestSeq(rawReq);
+      key =
+        rootSeq !== undefined
+          ? `${task.requesterId}:req:${rootSeq}`
+          : `${task.requesterId}:dispatch:${dispatchMsg.seq}`;
+    }
+    collabKeyByTaskId.set(task.id, key);
+    const group = collabGroups.get(key);
+    if (group === undefined) collabGroups.set(key, [dispatchMsg]);
+    else group.push(dispatchMsg);
+  }
+
+  const strippedQuoteAdjustments = new Map<number, ReadonlyArray<number>>();
+
+  for (const groupDispatches of collabGroups.values()) {
+    groupDispatches.sort((a, b) => a.seq - b.seq);
+    const anchorMsg = groupDispatches[0];
+    if (anchorMsg === undefined || anchorMsg.task === undefined) continue;
+    const anchorSeq = anchorMsg.seq;
+    const requesterId = anchorMsg.task.requesterId;
+    const groupReportSeqs = new Set<number>();
+
+    const steps: MxPipelineStep[] = groupDispatches.map((dMsg, index) => {
+      const stepTask = dMsg.task!;
+      if (index > 0) {
+        foldedSeqs.add(dMsg.seq);
+        foldedToAnchorSeq.set(dMsg.seq, anchorSeq);
+      }
+      for (const rSeq of allReportSeqsByTaskId.get(stepTask.id) ?? []) {
+        groupReportSeqs.add(rSeq);
+        foldedSeqs.add(rSeq);
+        foldedToAnchorSeq.set(rSeq, anchorSeq);
+      }
+      // Recursively fold nested child tasks and their reports under this pipeline anchor.
+      const directChildren = childTasksByParent.get(stepTask.id) ?? [];
+      const queue = [...directChildren];
+      while (queue.length > 0) {
+        const child = queue.shift()!;
+        foldedSeqs.add(child.recordSeq);
+        foldedToAnchorSeq.set(child.recordSeq, anchorSeq);
+        for (const rSeq of allReportSeqsByTaskId.get(child.task.id) ?? []) {
+          foldedSeqs.add(rSeq);
+          foldedToAnchorSeq.set(rSeq, anchorSeq);
+        }
+        const grandChildren = childTasksByParent.get(child.task.id);
+        if (grandChildren !== undefined) queue.push(...grandChildren);
+      }
+      return {
+        task: stepTask,
+        recordSeq: dMsg.seq,
+        dispatchMessage: dMsg,
+        reportMessage: latestReportByTaskId.get(stepTask.id),
+        childTasks: directChildren,
+      };
+    });
+
+    let hasFinalAnswer = false;
+    let workingWakeSeq: number | undefined;
+    let hasUnansweredChoice = false;
+
+    if (groupReportSeqs.size > 0) {
+      for (const msg of main) {
+        if (msg.seq <= anchorSeq || msg.by !== requesterId) continue;
+        if (msg.kind === "dispatch" || msg.kind === "report" || msg.kind === "task-mirror") {
+          continue;
+        }
+        const targets =
+          msg.replyToSeqs !== undefined && msg.replyToSeqs.length > 0
+            ? msg.replyToSeqs
+            : msg.replyTo !== undefined
+              ? [msg.replyTo]
+              : [];
+        if (!targets.some((seq) => groupReportSeqs.has(seq))) continue;
+
+        const remainingTargets = targets.filter((seq) => !groupReportSeqs.has(seq));
+        strippedQuoteAdjustments.set(msg.seq, remainingTargets);
+
+        if (msg.choice !== undefined) {
+          if (msg.choice.answer === undefined) {
+            hasUnansweredChoice = true;
+          }
+        } else if (msg.state === "working") {
+          foldedSeqs.add(msg.seq);
+          foldedToAnchorSeq.set(msg.seq, anchorSeq);
+          workingWakeSeq = msg.seq;
+        } else {
+          hasFinalAnswer = true;
+        }
+      }
+    }
+
+    const anyWaitingUser =
+      hasUnansweredChoice || steps.some((step) => step.task.status === "waiting");
+    const anyActiveStep = steps.some(
+      (step) =>
+        step.task.status === "running" ||
+        step.task.status === "queued" ||
+        step.task.status === "waiting_dependency",
+    );
+    const autoFollowUpEnabled = room.autoFollowUp !== false;
+    const anyWakesRequester = steps.some((step) => step.task.wakeRequester !== false);
+
+    let leadStatus: MxPipelineLeadStatus = "idle";
+    if (anyWaitingUser) {
+      leadStatus = "waiting_user";
+    } else if (workingWakeSeq !== undefined) {
+      leadStatus = "deciding";
+    } else if (anyActiveStep && autoFollowUpEnabled && anyWakesRequester) {
+      leadStatus = "waiting_step";
+    }
+
+    flowsByAnchorSeq.set(anchorSeq, {
+      kind: "collaborate",
+      anchorSeq,
+      requesterId,
+      introText: isDefaultDispatchSay(anchorMsg.text, anchorMsg.task.title) ? "" : anchorMsg.text,
+      steps,
+      leadStatus,
+      hasFinalAnswer,
+      ...(workingWakeSeq === undefined ? {} : { workingWakeSeq }),
+    });
+  }
+
+  const projectedMessages: MxMessage[] = [];
+  for (const msg of main) {
+    if (foldedSeqs.has(msg.seq)) continue;
+    const adjustedTargets = strippedQuoteAdjustments.get(msg.seq);
+    if (adjustedTargets === undefined) {
+      projectedMessages.push(msg);
+      continue;
+    }
+    const { replyTo: _oldReplyTo, replyToSeqs: _oldReplyToSeqs, ...rest } = msg;
+    projectedMessages.push({
+      ...rest,
+      ...(adjustedTargets[0] === undefined ? {} : { replyTo: adjustedTargets[0] }),
+      ...(adjustedTargets.length > 1 ? { replyToSeqs: [...adjustedTargets] } : {}),
+    });
+  }
+
+  return {
+    messages: projectedMessages,
+    flowsByAnchorSeq,
+    foldedToAnchorSeq,
+  };
+}
+
+/** Sibling steps of a multi-step collaboration pipeline when `recordSeq` belongs to one. */
+export function pipelineStepsForTopic(
+  space: MxSpace,
+  room: MxRoom,
+  recordSeq: number,
+): ReadonlyArray<MxPipelineStep> {
+  const projected = projectRoomMainFlow(space, room);
+  const direct = projected.flowsByAnchorSeq.get(recordSeq);
+  if (direct?.kind === "collaborate") return direct.steps;
+  const anchorSeq = projected.foldedToAnchorSeq.get(recordSeq);
+  if (anchorSeq === undefined) return [];
+  const flow = projected.flowsByAnchorSeq.get(anchorSeq);
+  if (flow?.kind !== "collaborate") return [];
+  return flow.steps.some((step) => step.recordSeq === recordSeq) ? flow.steps : [];
 }

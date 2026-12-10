@@ -2,14 +2,14 @@
 import {
   EnvironmentId,
   type AgentDockAction,
-  type AgentDockAssistantItem,
+  type AgentDockItem,
   type BotSnapshot,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { ArrowUpRightIcon, XIcon } from "lucide-react";
 import {
   Fragment,
-  useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -17,7 +17,8 @@ import {
 } from "react";
 
 import { adaptBotSnapshot } from "../messenger/adaptBotSnapshot";
-import { AssistantFace, botLook } from "../messenger/Faces";
+import { AssistantFace, botLook, RoomFace } from "../messenger/Faces";
+import { mentionAt } from "../messenger/mentions";
 import { MessageItem, Star } from "../messenger/MessageItem";
 import "../messenger/messenger.css";
 import {
@@ -29,8 +30,10 @@ import {
   roomMessages,
   stepDoing,
   type MxActions,
+  type MxAssistant,
   type MxChoice,
   type MxMessage,
+  type MxRoom,
 } from "../messenger/messengerModel";
 import { clampAgentDockQuickChatScale } from "./agentDockModel";
 
@@ -59,7 +62,7 @@ function foldChoices(main: ReadonlyArray<MxMessage>): {
 }
 
 interface AgentDockQuickChatProps {
-  readonly assistant: AgentDockAssistantItem;
+  readonly item: AgentDockItem;
   readonly now: number;
   readonly quickChatScale: number;
   readonly environmentId: string | null;
@@ -70,7 +73,7 @@ interface AgentDockQuickChatProps {
 }
 
 export function AgentDockQuickChat({
-  assistant,
+  item,
   now,
   quickChatScale,
   environmentId,
@@ -80,11 +83,16 @@ export function AgentDockQuickChat({
   onPreviewScaleChange,
 }: AgentDockQuickChatProps) {
   const gt = useGT();
+  const isChannel = item.kind === "channel";
   const [draftText, setDraftText] = useState("");
+  const [caretPos, setCaretPos] = useState(0);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [dismissedMentionFrom, setDismissedMentionFrom] = useState<number | null>(null);
   const [replyToSeq, setReplyToSeq] = useState<number | null>(null);
   const [dragScale, setDragScale] = useState<number | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const streamRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const resizeStateRef = useRef<{
     pointerId: number;
     startX: number;
@@ -94,28 +102,67 @@ export function AgentDockQuickChat({
   } | null>(null);
 
   const space = snapshot ? adaptBotSnapshot(snapshot, now) : null;
-  const dmRoom =
-    space && assistant.dmChannelId
-      ? (space.rooms.find((room) => room.id === assistant.dmChannelId) ?? null)
+  const targetRoom = isChannel
+    ? space
+      ? (space.rooms.find((room) => room.id === item.id) ?? null)
+      : null
+    : space && item.channelId
+      ? (space.rooms.find((room) => room.id === item.channelId) ?? null)
       : space
-        ? (space.rooms.find((room) => room.kind === "dm" && room.assistantId === assistant.id) ??
-          null)
+        ? (space.rooms.find((room) => room.kind === "dm" && room.assistantId === item.id) ?? null)
         : null;
 
-  const mainMessages = space && dmRoom ? roomMessages(space, dmRoom.id) : [];
-  const folds = foldChoices(mainMessages);
-  const fallbackAssistant = {
-    id: assistant.id,
-    name: assistant.name,
-    tagline: assistant.tagline,
-    canDispatch: false,
-    ...botLook(assistant.id),
+  const fallbackRoom: MxRoom = {
+    id: item.id,
+    kind: "channel",
+    title: item.name,
+    members: [],
+    lastAt: 0,
+    unread: item.unreadCount,
   };
-  const mxAssistant = space
-    ? (assistantOf(space, assistant.id) ?? fallbackAssistant)
-    : fallbackAssistant;
+
+  const mainMessages = space && targetRoom ? roomMessages(space, targetRoom.id) : [];
+  const folds = foldChoices(mainMessages);
+  const fallbackAssistant: MxAssistant = {
+    id: item.id,
+    name: item.name,
+    tagline: item.tagline,
+    canDispatch: false,
+    ...botLook(item.id),
+  };
+  const mxAssistant =
+    !isChannel && space ? (assistantOf(space, item.id) ?? fallbackAssistant) : fallbackAssistant;
+
+  const channelMembers: readonly MxAssistant[] =
+    isChannel && space && targetRoom
+      ? targetRoom.members
+          .filter((id) => id !== ME)
+          .map((id) => assistantOf(space, id))
+          .filter((candidate): candidate is MxAssistant => candidate !== undefined)
+      : [];
+
+  const rawMention = isChannel && channelMembers.length > 0 ? mentionAt(draftText, caretPos) : null;
+  const activeMention =
+    rawMention !== null && rawMention.from !== dismissedMentionFrom ? rawMention : null;
+  const mentionCandidates =
+    activeMention === null
+      ? []
+      : channelMembers.filter((member) => {
+          const needle = activeMention.query.toLowerCase();
+          if (needle === "") return true;
+          return (
+            member.name.toLowerCase().includes(needle) || member.id.toLowerCase().includes(needle)
+          );
+        });
+  const clampedMentionIndex =
+    mentionCandidates.length > 0 ? Math.min(mentionIndex, mentionCandidates.length - 1) : 0;
+
   const liveMessage = mainMessages.find(
-    (message) => message.state === "working" && message.by !== ME && message.kind !== "dispatch",
+    (message) =>
+      message.state === "working" &&
+      message.by !== ME &&
+      message.kind !== "dispatch" &&
+      message.kind !== "task-mirror",
   );
   const liveLast = liveMessage?.trail?.at(-1);
   const liveWord =
@@ -132,14 +179,63 @@ export function AgentDockQuickChat({
       : null;
 
   const messageCount = mainMessages.length;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the quick-chat scroll viewport pinned to the latest message.
-  useEffect(() => {
-    if (messageCount >= 0) {
-      messagesEndRef.current?.scrollIntoView({ block: "end" });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Pins the quick-chat scroll viewport to the latest message before paint so opening does not flash from the top.
+  useLayoutEffect(() => {
+    if (messageCount >= 0 && streamRef.current) {
+      streamRef.current.scrollTop = streamRef.current.scrollHeight;
     }
   }, [messageCount]);
 
   const parsedEnvId = environmentId ? EnvironmentId.make(environmentId) : null;
+
+  const openInMainWindow = () => {
+    if (isChannel) {
+      onAction({ type: "openChannel", channelId: targetRoom?.id ?? item.id });
+    } else {
+      onAction({
+        type: "openAssistant",
+        assistantId: item.id,
+        channelId: targetRoom?.id ?? item.channelId,
+      });
+    }
+    onClose();
+  };
+
+  const applyMentionCandidate = (member: MxAssistant) => {
+    if (activeMention === null) return;
+    const before = draftText.slice(0, activeMention.from);
+    const after = draftText.slice(caretPos);
+    const inserted = `@${member.name} `;
+    const nextText = `${before}${inserted}${after}`;
+    const nextCaret = before.length + inserted.length;
+    setDraftText(nextText);
+    setCaretPos(nextCaret);
+    setMentionIndex(0);
+    window.requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCaret, nextCaret);
+      }
+    });
+  };
+
+  const insertAssistantMention = (assistantId: string): boolean => {
+    const target = space ? assistantOf(space, assistantId) : undefined;
+    if (!target) return false;
+    const prefix = draftText.length > 0 && !/\s$/.test(draftText) ? " " : "";
+    const nextText = `${draftText}${prefix}@${target.name} `;
+    setDraftText(nextText);
+    setCaretPos(nextText.length);
+    window.requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextText.length, nextText.length);
+      }
+    });
+    return true;
+  };
 
   const actions: MxActions = {
     openRoom: (roomId) => {
@@ -151,14 +247,7 @@ export function AgentDockQuickChat({
       onClose();
     },
     closePanel: onClose,
-    openTasks: () => {
-      onAction({
-        type: "openAssistant",
-        assistantId: assistant.id,
-        channelId: dmRoom?.id ?? assistant.dmChannelId,
-      });
-      onClose();
-    },
+    openTasks: openInMainWindow,
     replyTo: (_roomId, seq) => {
       setReplyToSeq(seq);
     },
@@ -172,20 +261,13 @@ export function AgentDockQuickChat({
     send: async (roomId, text) => {
       onAction({
         type: "sendMessage",
-        assistantId: assistant.id,
+        ...(isChannel ? {} : { assistantId: item.id }),
         channelId: roomId,
         text,
       });
       return null;
     },
-    openSession: () => {
-      onAction({
-        type: "openAssistant",
-        assistantId: assistant.id,
-        channelId: dmRoom?.id ?? assistant.dmChannelId,
-      });
-      onClose();
-    },
+    openSession: openInMainWindow,
   };
 
   const handleSend = () => {
@@ -193,12 +275,14 @@ export function AgentDockQuickChat({
     if (!trimmed) return;
     onAction({
       type: "sendMessage",
-      assistantId: assistant.id,
-      channelId: dmRoom?.id ?? assistant.dmChannelId,
+      ...(isChannel ? {} : { assistantId: item.id }),
+      channelId: isChannel ? (targetRoom?.id ?? item.id) : (targetRoom?.id ?? item.channelId),
       text: trimmed,
       ...(replyToSeq !== null ? { replyTo: replyToSeq } : {}),
     });
     setDraftText("");
+    setCaretPos(0);
+    setMentionIndex(0);
     setReplyToSeq(null);
   };
 
@@ -247,39 +331,33 @@ export function AgentDockQuickChat({
       ref={panelRef}
       className="adock-panel adock-chat-panel mx-root"
       role="dialog"
-      aria-label={assistant.name}
+      aria-label={item.name}
       style={{ "--adock-chat-scale": String(effectiveScale) } as CSSProperties}
     >
       <header className="adock-chat-header">
-        <button type="button" className="adock-icon-btn" aria-label={gt`Close`} onClick={onClose}>
-          <XIcon className="size-3.5" />
-        </button>
         <button
           type="button"
           className="adock-chat-main-button"
           aria-label={
-            assistant.tagline
-              ? gt`Open ${assistant.name} in main window: ${assistant.tagline}`
-              : gt`Open ${assistant.name} in main window`
+            item.tagline
+              ? gt`Open ${item.name} in main window: ${item.tagline}`
+              : gt`Open ${item.name} in main window`
           }
-          onClick={() => {
-            onAction({
-              type: "openAssistant",
-              assistantId: assistant.id,
-              channelId: dmRoom?.id ?? assistant.dmChannelId,
-            });
-            onClose();
-          }}
+          onClick={openInMainWindow}
         >
-          <AssistantFace
-            assistant={mxAssistant}
-            size={26}
-            working={assistant.working}
-            ring={assistant.working || assistant.waiting}
-          />
+          {isChannel ? (
+            <RoomFace size={26} room={targetRoom ?? fallbackRoom} assistants={space?.assistants} />
+          ) : (
+            <AssistantFace
+              assistant={mxAssistant}
+              size={26}
+              working={item.working}
+              ring={item.working || item.waiting}
+            />
+          )}
           <div className="adock-chat-heading">
             <div className="adock-chat-title-row">
-              <span className="adock-panel-title">{assistant.name}</span>
+              <span className="adock-panel-title">{item.name}</span>
               <ArrowUpRightIcon className="size-3 shrink-0 text-muted-foreground" />
               {liveWord ? (
                 <span className="adock-live-status">
@@ -290,10 +368,13 @@ export function AgentDockQuickChat({
             </div>
           </div>
         </button>
+        <button type="button" className="adock-icon-btn" aria-label={gt`Close`} onClick={onClose}>
+          <XIcon className="size-3.5" />
+        </button>
       </header>
 
-      <div className="adock-chat-stream">
-        {space && dmRoom && mainMessages.length > 0 ? (
+      <div ref={streamRef} className="adock-chat-stream">
+        {space && targetRoom && mainMessages.length > 0 ? (
           <div className="mx-stream adock-mx-stream adock-compact">
             {mainMessages.map((message, index) => {
               const previous = mainMessages[index - 1];
@@ -324,25 +405,58 @@ export function AgentDockQuickChat({
                     compact
                     avatarSize={22}
                     onOpenThread={(seq) => {
-                      onAction({ type: "openThread", channelId: dmRoom.id, seq });
+                      onAction({ type: "openThread", channelId: targetRoom.id, seq });
                       onClose();
                     }}
+                    onMentionAssistant={isChannel ? insertAssistantMention : undefined}
                   />
                 </Fragment>
               );
             })}
-            <div ref={messagesEndRef} />
           </div>
         ) : (
           <div className="adock-chat-empty-rich">
             <p className="mt-2 text-xs text-muted-foreground">
-              <T>Send a message below to start chatting directly.</T>
+              {isChannel ? (
+                <T>Send a message below to start chatting in this channel.</T>
+              ) : (
+                <T>Send a message below to start chatting directly.</T>
+              )}
             </p>
           </div>
         )}
       </div>
 
       <div className="adock-composer-shell">
+        {mentionCandidates.length > 0 ? (
+          <div
+            className="adock-mention-menu"
+            role="listbox"
+            aria-label={gt`Mention an agent`}
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            {mentionCandidates.map((member, index) => (
+              <button
+                key={member.id}
+                type="button"
+                role="option"
+                aria-selected={index === clampedMentionIndex}
+                className="adock-picker-row"
+                data-active={index === clampedMentionIndex ? "true" : "false"}
+                onMouseMove={() => setMentionIndex(index)}
+                onClick={() => applyMentionCandidate(member)}
+              >
+                <AssistantFace assistant={member} size={20} />
+                <div className="min-w-0 flex-1">
+                  <div className="adock-panel-title">{member.name}</div>
+                  {member.tagline ? (
+                    <div className="adock-panel-subtitle">{member.tagline}</div>
+                  ) : null}
+                </div>
+              </button>
+            ))}
+          </div>
+        ) : null}
         {replyMessage ? (
           <div className="adock-reply-bar">
             <span className="min-w-0 flex-1 truncate">
@@ -360,12 +474,53 @@ export function AgentDockQuickChat({
         ) : null}
         <div className="adock-chat-composer">
           <textarea
+            ref={inputRef}
             className="adock-chat-input"
             rows={1}
-            placeholder={gt`Message ${assistant.name}…`}
+            placeholder={isChannel ? gt`Message #${item.name}…` : gt`Message ${item.name}…`}
             value={draftText}
-            onChange={(event) => setDraftText(event.target.value)}
+            onChange={(event) => {
+              setDraftText(event.target.value);
+              setCaretPos(event.target.selectionStart ?? event.target.value.length);
+              setMentionIndex(0);
+              setDismissedMentionFrom(null);
+            }}
+            onClick={(event) => {
+              setCaretPos(event.currentTarget.selectionStart ?? draftText.length);
+            }}
+            onKeyUp={(event) => {
+              setCaretPos(event.currentTarget.selectionStart ?? draftText.length);
+            }}
             onKeyDown={(event) => {
+              if (mentionCandidates.length > 0 && !event.nativeEvent.isComposing) {
+                if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  setMentionIndex((prev) => (prev + 1) % mentionCandidates.length);
+                  return;
+                }
+                if (event.key === "ArrowUp") {
+                  event.preventDefault();
+                  setMentionIndex(
+                    (prev) => (prev - 1 + mentionCandidates.length) % mentionCandidates.length,
+                  );
+                  return;
+                }
+                if (event.key === "Enter" || event.key === "Tab") {
+                  const chosen = mentionCandidates[clampedMentionIndex];
+                  if (chosen) {
+                    event.preventDefault();
+                    applyMentionCandidate(chosen);
+                    return;
+                  }
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  if (activeMention !== null) {
+                    setDismissedMentionFrom(activeMention.from);
+                  }
+                  return;
+                }
+              }
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 handleSend();

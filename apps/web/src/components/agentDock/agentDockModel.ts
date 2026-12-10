@@ -1,4 +1,5 @@
 import {
+  DEFAULT_AGENT_DOCK_PINNED_ENTRIES,
   DEFAULT_AGENT_DOCK_SCALE,
   DEFAULT_AGENT_DOCK_QUICK_CHAT_SCALE,
   DEFAULT_AGENT_DOCK_VERTICAL_RATIO,
@@ -8,9 +9,11 @@ import {
   MIN_AGENT_DOCK_SCALE,
   MIN_AGENT_DOCK_QUICK_CHAT_SCALE,
   MIN_AGENT_DOCK_VERTICAL_RATIO,
-  type AgentDockAssistantItem,
   type AgentDockCompletedNotice,
   type AgentDockConfig,
+  type AgentDockItem,
+  type AgentDockItemKind,
+  type AgentDockOverlayExtent,
   type AgentDockProjection,
   type AgentDockQuickMessage,
   type BotChannel,
@@ -21,7 +24,59 @@ import {
 
 export const AGENT_DOCK_ROUTE_PATH = "/agent-dock";
 export const AGENT_DOCK_COMPLETED_NOTICE_TTL_MS = 6_000;
+export const AGENT_DOCK_EXTENT_SLACK_PX = 4;
 const MAX_QUICK_MESSAGES = 14;
+const CHANNEL_PIN_PREFIX = "channel:";
+
+export type AgentDockExtentChange = "keep" | "grow" | "shrink";
+
+export function classifyOverlayExtentChange(
+  current: AgentDockOverlayExtent | null | undefined,
+  next: AgentDockOverlayExtent | null,
+  slackPx = AGENT_DOCK_EXTENT_SLACK_PX,
+): AgentDockExtentChange {
+  if (current === undefined) return "grow";
+  if (current === null) return next === null ? "keep" : "shrink";
+  if (next === null) return "grow";
+  if (next.width > current.width || next.height > current.height) return "grow";
+  return current.width - next.width <= slackPx && current.height - next.height <= slackPx
+    ? "keep"
+    : "shrink";
+}
+
+export function mergeGrownOverlayExtent(
+  current: AgentDockOverlayExtent | null | undefined,
+  next: AgentDockOverlayExtent | null,
+): AgentDockOverlayExtent | null {
+  if (!current || !next) return next;
+  return {
+    width: Math.max(current.width, next.width),
+    height: Math.max(current.height, next.height),
+  };
+}
+
+// BotAssistantId restricts assistant ids to [a-zA-Z0-9_-], so a "channel:" prefix never collides.
+export function encodeAgentDockPinKey(kind: AgentDockItemKind, id: string): string {
+  return kind === "channel" ? `${CHANNEL_PIN_PREFIX}${id}` : id;
+}
+
+export function decodeAgentDockPinKey(entry: string): {
+  readonly kind: AgentDockItemKind;
+  readonly id: string;
+} {
+  if (entry.startsWith(CHANNEL_PIN_PREFIX)) {
+    return { kind: "channel", id: entry.slice(CHANNEL_PIN_PREFIX.length) };
+  }
+  return { kind: "assistant", id: entry };
+}
+
+export function agentDockItemKey(item: Pick<AgentDockItem, "kind" | "id">): string {
+  return encodeAgentDockPinKey(item.kind, item.id);
+}
+
+export function isGroupBotChannel(channel: BotChannel): boolean {
+  return (channel.kind ?? "channel") === "channel";
+}
 
 export function clampAgentDockScale(scale: number): number {
   if (!Number.isFinite(scale)) return DEFAULT_AGENT_DOCK_SCALE;
@@ -68,7 +123,8 @@ export function pinnedAssistantsForEnvironment(
   environmentId: string | null,
 ): readonly string[] {
   if (!environmentId) return [];
-  return settings.agentDockPinnedAssistantsByEnvironment[environmentId] ?? [];
+  const configured = settings.agentDockPinnedAssistantsByEnvironment[environmentId];
+  return configured !== undefined ? configured : DEFAULT_AGENT_DOCK_PINNED_ENTRIES;
 }
 
 function findDmChannel(
@@ -114,6 +170,7 @@ export function buildAgentDockProjection(input: {
       settings: config,
       items: [],
       allAssistants: [],
+      allChannels: [],
       hasWaiting: false,
       completedNotices: config.showCompletedWork ? input.completedNotices : [],
       snapshot: null,
@@ -121,13 +178,24 @@ export function buildAgentDockProjection(input: {
     };
   }
 
-  const pinnedIds = pinnedAssistantsForEnvironment(input.settings, input.environmentId);
+  const pinnedEntries = pinnedAssistantsForEnvironment(input.settings, input.environmentId);
 
   const assistantById = new Map(snapshot.assistants.map((assistant) => [assistant.id, assistant]));
   const allAssistants = snapshot.assistants.map((assistant) => ({
     id: assistant.id,
     name: assistant.name,
     tagline: assistant.tagline,
+  }));
+
+  const groupChannels = snapshot.channels.filter(isGroupBotChannel);
+  const channelById = new Map(groupChannels.map((channel) => [channel.id, channel]));
+  const allChannels = groupChannels.map((channel) => ({
+    id: channel.id,
+    name: channel.name,
+    memberCount:
+      channel.memberIds !== undefined
+        ? channel.memberIds.filter((id) => assistantById.has(id)).length
+        : snapshot.assistants.length,
   }));
 
   const messagesByChannel = new Map<string, BotMessage[]>();
@@ -143,16 +211,30 @@ export function buildAgentDockProjection(input: {
 
   const workingAssistantIds = new Set<string>();
   const waitingAssistantIds = new Set<string>();
+  const workingChannelIds = new Set<string>();
+  const waitingChannelIds = new Set<string>();
   for (const task of snapshot.tasks) {
-    if (task.status === "running") workingAssistantIds.add(task.doerId);
-    if (task.status === "waiting") waitingAssistantIds.add(task.doerId);
+    if (task.status === "running") {
+      workingAssistantIds.add(task.doerId);
+      workingChannelIds.add(task.channelId);
+    }
+    if (task.status === "waiting") {
+      waitingAssistantIds.add(task.doerId);
+      waitingChannelIds.add(task.channelId);
+    }
   }
   for (const message of snapshot.messages) {
-    if (isMessageWorking(message)) workingAssistantIds.add(message.by);
-    if (isMessageWaiting(message)) waitingAssistantIds.add(message.by);
+    if (isMessageWorking(message)) {
+      workingAssistantIds.add(message.by);
+      workingChannelIds.add(message.channelId);
+    }
+    if (isMessageWaiting(message)) {
+      waitingAssistantIds.add(message.by);
+      waitingChannelIds.add(message.channelId);
+    }
   }
 
-  const buildItem = (assistantId: string, pinned: boolean): AgentDockAssistantItem | null => {
+  const buildAssistantItem = (assistantId: string, pinned: boolean): AgentDockItem | null => {
     const assistant = assistantById.get(assistantId);
     if (!assistant) return null;
     const dm = findDmChannel(snapshot.channels, assistant.id);
@@ -164,6 +246,7 @@ export function buildAgentDockProjection(input: {
     const recentMessages = channelMessages.slice(-MAX_QUICK_MESSAGES).map(toQuickMessage);
 
     return {
+      kind: "assistant",
       id: assistant.id,
       name: assistant.name,
       tagline: assistant.tagline,
@@ -171,40 +254,81 @@ export function buildAgentDockProjection(input: {
       working: workingAssistantIds.has(assistant.id),
       waiting: waitingAssistantIds.has(assistant.id),
       unreadCount,
-      dmChannelId: dm?.id ?? null,
+      channelId: dm?.id ?? null,
       recentMessages,
     };
   };
 
-  const items: AgentDockAssistantItem[] = [];
-  const includedIds = new Set<string>();
+  const buildChannelItem = (channelId: string, pinned: boolean): AgentDockItem | null => {
+    const channel = channelById.get(channelId);
+    if (!channel) return null;
+    const channelMessages = messagesByChannel.get(channel.id) ?? [];
+    const readSeq = channel.readSeq ?? 0;
+    const unreadCount = channelMessages.filter(
+      (message) => message.by !== "user" && message.seq > readSeq,
+    ).length;
+    const recentMessages = channelMessages.slice(-MAX_QUICK_MESSAGES).map(toQuickMessage);
 
-  for (const pinnedId of pinnedIds) {
-    const item = buildItem(pinnedId, true);
+    return {
+      kind: "channel",
+      id: channel.id,
+      name: channel.name,
+      tagline: "",
+      pinned,
+      working: workingChannelIds.has(channel.id),
+      waiting: waitingChannelIds.has(channel.id),
+      unreadCount,
+      channelId: channel.id,
+      recentMessages,
+    };
+  };
+
+  const items: AgentDockItem[] = [];
+  const includedKeys = new Set<string>();
+
+  for (const rawPin of pinnedEntries) {
+    const { kind, id } = decodeAgentDockPinKey(rawPin);
+    const key = encodeAgentDockPinKey(kind, id);
+    if (includedKeys.has(key)) continue;
+    const item = kind === "channel" ? buildChannelItem(id, true) : buildAssistantItem(id, true);
     if (item) {
       items.push(item);
-      includedIds.add(item.id);
+      includedKeys.add(key);
     }
   }
 
   if (config.showAgentsWithNewMessages) {
     for (const assistant of snapshot.assistants) {
-      if (includedIds.has(assistant.id)) continue;
-      const item = buildItem(assistant.id, false);
+      const key = encodeAgentDockPinKey("assistant", assistant.id);
+      if (includedKeys.has(key)) continue;
+      const item = buildAssistantItem(assistant.id, false);
       if (item && (item.unreadCount > 0 || item.waiting)) {
         items.push(item);
-        includedIds.add(item.id);
+        includedKeys.add(key);
+      }
+    }
+    for (const channel of groupChannels) {
+      const key = encodeAgentDockPinKey("channel", channel.id);
+      if (includedKeys.has(key)) continue;
+      const item = buildChannelItem(channel.id, false);
+      if (item && (item.unreadCount > 0 || item.waiting)) {
+        items.push(item);
+        includedKeys.add(key);
       }
     }
   }
 
-  const hasWaiting = waitingAssistantIds.size > 0 || items.some((item) => item.waiting);
+  const hasWaiting =
+    waitingAssistantIds.size > 0 ||
+    waitingChannelIds.size > 0 ||
+    items.some((item) => item.waiting);
 
   return {
     environmentId: input.environmentId,
     settings: config,
     items,
     allAssistants,
+    allChannels,
     hasWaiting,
     completedNotices: config.showCompletedWork ? input.completedNotices : [],
     snapshot,

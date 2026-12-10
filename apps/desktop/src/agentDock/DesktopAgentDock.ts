@@ -1,4 +1,9 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Uses node:util isDeepStrictEqual to deduplicate desktop IPC projections cleanly.
+import * as NodeUtil from "node:util";
+
 import {
+  AGENT_DOCK_FOLLOW_MAIN_DISPLAY_ID,
+  AGENT_DOCK_OVERLAY_WIDTH,
   DEFAULT_CLIENT_SETTINGS,
   type AgentDockAction,
   type AgentDockConfig,
@@ -9,7 +14,9 @@ import {
   type DesktopDisplayInfo,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -24,11 +31,74 @@ import {
   AGENT_DOCK_PROJECTION_CHANNEL,
 } from "../ipc/channels.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
+import { applyMacAgentDockPanelBehavior } from "./MacPanelBehavior.ts";
 import {
   computeAgentDockOverlayBounds,
   resolveAgentDockDisplay,
   type OverlayDisplayCandidate,
 } from "./overlayGeometry.ts";
+
+const INITIAL_REVEAL_FALLBACK_MS = 500;
+const AGENT_DOCK_CANVAS_MIN_HEIGHT = 640;
+const AGENT_DOCK_CHAT_BASE_HEIGHT = 560;
+const AGENT_DOCK_CANVAS_VERTICAL_PAD = 48;
+
+// Keep a fixed canvas so opening/closing quick chat never calls setBounds on a
+// right-edge transparent macOS panel (which flashes the old frame at the new x/y).
+function computeCanvasExtent(
+  config: AgentDockConfig,
+  reportedExtent: AgentDockOverlayExtent | null,
+): AgentDockOverlayExtent {
+  const baseHeight = Math.max(
+    AGENT_DOCK_CANVAS_MIN_HEIGHT,
+    Math.ceil(AGENT_DOCK_CHAT_BASE_HEIGHT * config.quickChatScale) + AGENT_DOCK_CANVAS_VERTICAL_PAD,
+  );
+  return {
+    width: AGENT_DOCK_OVERLAY_WIDTH,
+    height: Math.max(baseHeight, reportedExtent?.height ?? 0),
+  };
+}
+
+interface OverlayRuntimeState {
+  readyToShow: boolean;
+  extentSynced: boolean;
+  ignoreMouseEvents: boolean;
+  forwardingMouse: boolean;
+  focusable: boolean;
+  fallbackRevealFiber: Fiber.Fiber<void> | null;
+}
+
+function createInitialOverlayState(): OverlayRuntimeState {
+  return {
+    readyToShow: false,
+    extentSynced: false,
+    ignoreMouseEvents: true,
+    forwardingMouse: false,
+    focusable: false,
+    fallbackRevealFiber: null,
+  };
+}
+
+function sameExtent(a: AgentDockOverlayExtent | null, b: AgentDockOverlayExtent | null): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  return a.width === b.width && a.height === b.height;
+}
+
+function overlayGeometryConfigChanged(
+  previous: AgentDockConfig | null,
+  next: AgentDockConfig,
+): boolean {
+  if (previous === null) return true;
+  return (
+    previous.enabled !== next.enabled ||
+    previous.placement !== next.placement ||
+    previous.displayId !== next.displayId ||
+    previous.edge !== next.edge ||
+    previous.verticalRatio !== next.verticalRatio ||
+    previous.quickChatScale !== next.quickChatScale
+  );
+}
 
 function configFromClientSettings(settings: ClientSettings): AgentDockConfig {
   return {
@@ -117,6 +187,38 @@ const make = Effect.gen(function* () {
   const dragRatioRef = yield* Ref.make<number | null>(null);
   const screenListenersInstalledRef = yield* Ref.make(false);
 
+  let overlayState = createInitialOverlayState();
+
+  const clearFallbackReveal = Effect.fnUntraced(function* () {
+    const fiber = overlayState.fallbackRevealFiber;
+    overlayState.fallbackRevealFiber = null;
+    if (fiber !== null) {
+      yield* Fiber.interrupt(fiber);
+    }
+  });
+
+  const applyMousePolicy = (
+    overlay: Electron.BrowserWindow,
+    ignoreMouseEvents: boolean,
+    forward: boolean,
+  ) => {
+    if (
+      overlayState.ignoreMouseEvents === ignoreMouseEvents &&
+      overlayState.forwardingMouse === forward
+    ) {
+      return;
+    }
+    overlayState.ignoreMouseEvents = ignoreMouseEvents;
+    overlayState.forwardingMouse = forward;
+    overlay.setIgnoreMouseEvents(ignoreMouseEvents, { forward });
+  };
+
+  const applyFocusable = (overlay: Electron.BrowserWindow, focusable: boolean) => {
+    if (overlayState.focusable === focusable) return;
+    overlayState.focusable = focusable;
+    overlay.setFocusable(focusable);
+  };
+
   const getMainWindowDisplayId = Effect.fn("desktop.agentDock.getMainWindowDisplayId")(
     function* () {
       const main = yield* electronWindow.main;
@@ -127,9 +229,23 @@ const make = Effect.gen(function* () {
   );
 
   const destroyOverlay = Effect.fn("desktop.agentDock.destroyOverlay")(function* () {
+    yield* clearFallbackReveal();
+    overlayState = createInitialOverlayState();
     const existing = yield* Ref.getAndSet(overlayRef, null);
     if (existing && !existing.isDestroyed()) {
       existing.destroy();
+    }
+  });
+
+  const hideOverlay = Effect.fn("desktop.agentDock.hideOverlay")(function* () {
+    yield* clearFallbackReveal();
+    overlayState.extentSynced = false;
+    const existing = yield* Ref.get(overlayRef);
+    if (!existing || existing.isDestroyed()) return;
+    applyFocusable(existing, false);
+    applyMousePolicy(existing, true, false);
+    if (existing.isVisible()) {
+      existing.hide();
     }
   });
 
@@ -151,7 +267,7 @@ const make = Effect.gen(function* () {
       workArea: target.workArea,
       edge: config.edge,
       verticalRatio: dragRatio ?? config.verticalRatio,
-      extent,
+      extent: computeCanvasExtent(config, extent),
     });
     const current = overlay.getBounds();
     if (
@@ -164,6 +280,23 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const revealOverlayIfReady = Effect.fn("desktop.agentDock.revealOverlayIfReady")(function* (
+    force = false,
+  ) {
+    const overlay = yield* Ref.get(overlayRef);
+    if (!overlay || overlay.isDestroyed()) return;
+    const config = yield* Ref.get(configRef);
+    if (!config.enabled || config.placement !== "overlay") return;
+    if (!overlayState.readyToShow) return;
+    if (!force && !overlayState.extentSynced) return;
+    yield* clearFallbackReveal();
+    yield* repositionOverlay();
+    applyMousePolicy(overlay, overlayState.ignoreMouseEvents, true);
+    if (!overlay.isVisible()) {
+      overlay.showInactive();
+    }
+  });
+
   const sendProjectionToOverlay = Effect.fn("desktop.agentDock.sendProjectionToOverlay")(function* (
     projection: AgentDockProjection,
   ) {
@@ -172,12 +305,30 @@ const make = Effect.gen(function* () {
     overlay.webContents.send(AGENT_DOCK_PROJECTION_CHANNEL, projection);
   });
 
+  const scheduleFallbackReveal = Effect.fnUntraced(function* (overlay: Electron.BrowserWindow) {
+    if (overlayState.extentSynced || overlayState.fallbackRevealFiber !== null) return;
+    overlayState.fallbackRevealFiber = yield* Effect.forkDetach(
+      Effect.sleep(Duration.millis(INITIAL_REVEAL_FALLBACK_MS)).pipe(
+        Effect.andThen(
+          Effect.gen(function* () {
+            overlayState.fallbackRevealFiber = null;
+            const latest = yield* Ref.get(overlayRef);
+            const projection = yield* Ref.get(projectionRef);
+            if (latest !== overlay || overlay.isDestroyed() || projection === null) return;
+            yield* revealOverlayIfReady(true);
+          }),
+        ),
+      ),
+    );
+  });
+
   const ensureOverlay = Effect.fn("desktop.agentDock.ensureOverlay")(function* () {
     const existing = yield* Ref.get(overlayRef);
     if (existing && !existing.isDestroyed()) {
       yield* repositionOverlay();
-      if (!existing.isVisible()) {
-        existing.showInactive();
+      yield* revealOverlayIfReady();
+      if (overlayState.readyToShow && !existing.isVisible()) {
+        yield* scheduleFallbackReveal(existing);
       }
       return;
     }
@@ -192,12 +343,15 @@ const make = Effect.gen(function* () {
     });
     if (!target) return;
 
+    yield* clearFallbackReveal();
+    overlayState = createInitialOverlayState();
     yield* Ref.set(extentRef, null);
     yield* Ref.set(dragRatioRef, null);
     const bounds = computeAgentDockOverlayBounds({
       workArea: target.workArea,
       edge: config.edge,
       verticalRatio: config.verticalRatio,
+      extent: computeCanvasExtent(config, null),
     });
 
     const isMac = environment.platform === "darwin";
@@ -209,6 +363,7 @@ const make = Effect.gen(function* () {
           width: bounds.width,
           height: bounds.height,
           show: false,
+          focusable: false,
           frame: false,
           transparent: true,
           backgroundColor: "#00000000",
@@ -241,10 +396,18 @@ const make = Effect.gen(function* () {
 
     if (!overlay) return;
 
-    overlay.setIgnoreMouseEvents(true, { forward: true });
+    overlay.setIgnoreMouseEvents(true, { forward: false });
+    overlay.setFocusable(false);
     if (isMac) {
-      overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      overlay.excludedFromShownWindowsMenu = true;
+      overlay.setWindowButtonVisibility(false);
+      overlay.setVisibleOnAllWorkspaces(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true,
+      });
       overlay.setAlwaysOnTop(true, "floating");
+      overlay.setHiddenInMissionControl(true);
+      void applyMacAgentDockPanelBehavior(overlay);
     } else if (environment.platform === "win32") {
       overlay.setAlwaysOnTop(true, "pop-up-menu");
     } else {
@@ -254,12 +417,31 @@ const make = Effect.gen(function* () {
     yield* Ref.set(overlayRef, overlay);
 
     overlay.on("closed", () => {
-      void runPromise(Ref.update(overlayRef, (current) => (current === overlay ? null : current)));
+      void runPromise(
+        Effect.gen(function* () {
+          const current = yield* Ref.get(overlayRef);
+          if (current !== overlay) return;
+          yield* clearFallbackReveal();
+          overlayState = createInitialOverlayState();
+          yield* Ref.set(overlayRef, null);
+        }),
+      );
+    });
+
+    overlay.once("ready-to-show", () => {
+      void runPromise(
+        Effect.gen(function* () {
+          const current = yield* Ref.get(overlayRef);
+          if (current !== overlay || overlay.isDestroyed()) return;
+          overlayState.readyToShow = true;
+          yield* revealOverlayIfReady();
+          yield* scheduleFallbackReveal(overlay);
+        }),
+      );
     });
 
     overlay.webContents.on("did-finish-load", () => {
       if (overlay.isDestroyed()) return;
-      overlay.showInactive();
       void runPromise(
         Effect.gen(function* () {
           const projection = yield* Ref.get(projectionRef);
@@ -281,7 +463,7 @@ const make = Effect.gen(function* () {
     if (config.enabled && config.placement === "overlay") {
       yield* ensureOverlay();
     } else {
-      yield* destroyOverlay();
+      yield* hideOverlay();
     }
   });
 
@@ -298,6 +480,22 @@ const make = Effect.gen(function* () {
     );
   };
 
+  const handleMainWindowMoved = () => {
+    void runPromise(
+      Effect.gen(function* () {
+        const config = yield* Ref.get(configRef);
+        if (
+          !config.enabled ||
+          config.placement !== "overlay" ||
+          config.displayId !== AGENT_DOCK_FOLLOW_MAIN_DISPLAY_ID
+        ) {
+          return;
+        }
+        yield* repositionOverlay();
+      }),
+    );
+  };
+
   const installScreenListeners = Effect.fn("desktop.agentDock.installScreenListeners")(
     function* () {
       const alreadyInstalled = yield* Ref.getAndSet(screenListenersInstalledRef, true);
@@ -308,12 +506,7 @@ const make = Effect.gen(function* () {
 
       const main = yield* electronWindow.main;
       if (Option.isSome(main) && !main.value.isDestroyed()) {
-        main.value.on("moved", () => {
-          void runPromise(repositionOverlay());
-        });
-        main.value.on("move", () => {
-          void runPromise(repositionOverlay());
-        });
+        main.value.on("moved", handleMainWindowMoved);
       }
     },
   );
@@ -339,8 +532,12 @@ const make = Effect.gen(function* () {
   });
 
   const configure = Effect.fn("desktop.agentDock.configure")(function* (settings: ClientSettings) {
-    yield* Ref.set(configRef, configFromClientSettings(settings));
-    yield* syncOverlayVisibility();
+    const previous = yield* Ref.get(configRef);
+    const next = configFromClientSettings(settings);
+    yield* Ref.set(configRef, next);
+    if (overlayGeometryConfigChanged(previous, next)) {
+      yield* syncOverlayVisibility();
+    }
   });
 
   const listDisplays = Effect.sync(() => toPublicDisplays(listDisplayCandidates()));
@@ -348,9 +545,20 @@ const make = Effect.gen(function* () {
   const pushProjection = Effect.fn("desktop.agentDock.pushProjection")(function* (
     projection: AgentDockProjection,
   ) {
+    const previous = yield* Ref.get(projectionRef);
+    if (NodeUtil.isDeepStrictEqual(previous, projection)) return;
+    const previousConfig = yield* Ref.get(configRef);
     yield* Ref.set(projectionRef, projection);
     yield* Ref.set(configRef, projection.settings);
-    yield* syncOverlayVisibility();
+    const existing = yield* Ref.get(overlayRef);
+    const needsSync =
+      overlayGeometryConfigChanged(previousConfig, projection.settings) ||
+      (projection.settings.enabled &&
+        projection.settings.placement === "overlay" &&
+        (!existing || existing.isDestroyed() || !existing.isVisible()));
+    if (needsSync) {
+      yield* syncOverlayVisibility();
+    }
     yield* sendProjectionToOverlay(projection);
   });
 
@@ -371,6 +579,8 @@ const make = Effect.gen(function* () {
     if (Option.isSome(main) && !main.value.isDestroyed()) {
       if (
         action.type === "openAssistant" ||
+        action.type === "openChannel" ||
+        action.type === "openThread" ||
         action.type === "openCompletedWork" ||
         action.type === "openSettings"
       ) {
@@ -385,24 +595,55 @@ const make = Effect.gen(function* () {
   ) {
     const overlay = yield* Ref.get(overlayRef);
     if (!overlay || overlay.isDestroyed()) return;
-    overlay.setIgnoreMouseEvents(policy.ignoreMouseEvents, { forward: true });
+    const config = yield* Ref.get(configRef);
+    if (!config.enabled || config.placement !== "overlay") return;
+
+    applyMousePolicy(overlay, policy.ignoreMouseEvents, true);
+
+    const nextFocusable =
+      policy.keyboardInteractive !== undefined
+        ? policy.keyboardInteractive
+        : policy.focusWindow === true
+          ? true
+          : overlayState.focusable;
+    applyFocusable(overlay, nextFocusable);
+
     if (policy.focusWindow && !policy.ignoreMouseEvents) {
-      overlay.focus();
+      applyFocusable(overlay, true);
+      if (!overlay.isFocused()) {
+        overlay.focus();
+      }
     }
+
+    const isDragging = policy.verticalRatio !== undefined;
     let shouldReposition = false;
-    if (policy.extent !== undefined) {
-      yield* Ref.set(extentRef, policy.extent);
-      shouldReposition = true;
+
+    if (policy.extent !== undefined && !isDragging) {
+      const currentExtent = yield* Ref.get(extentRef);
+      if (!sameExtent(currentExtent, policy.extent)) {
+        yield* Ref.set(extentRef, policy.extent);
+        shouldReposition = true;
+      }
     }
+
+    const currentDragRatio = yield* Ref.get(dragRatioRef);
     if (policy.verticalRatio !== undefined) {
-      yield* Ref.set(dragRatioRef, policy.verticalRatio);
-      shouldReposition = true;
-    } else if ((yield* Ref.get(dragRatioRef)) !== null) {
+      if (currentDragRatio !== policy.verticalRatio) {
+        yield* Ref.set(dragRatioRef, policy.verticalRatio);
+        shouldReposition = true;
+      }
+    } else if (currentDragRatio !== null) {
       yield* Ref.set(dragRatioRef, null);
       shouldReposition = true;
     }
+
     if (shouldReposition) {
       yield* repositionOverlay();
+    }
+
+    if (policy.extent !== undefined && !overlayState.extentSynced) {
+      overlayState.extentSynced = true;
+      yield* revealOverlayIfReady();
     }
   });
 

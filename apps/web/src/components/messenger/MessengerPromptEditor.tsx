@@ -597,7 +597,7 @@ export function MessengerPromptEditor({
   readonly onTextChange: (text: string, mention: ActiveEditorMention | null) => void;
   readonly onMentionChange: (mention: ActiveEditorMention | null) => void;
   readonly onKeyDown: (event: KeyboardEvent, mention: ActiveEditorMention | null) => boolean;
-  readonly onSend: () => void;
+  readonly onSend: (steer?: boolean) => void;
   readonly onPasteFiles: (files: ReadonlyArray<File>) => void;
   readonly onDropFiles: (files: ReadonlyArray<File>) => void;
   readonly onFocus: () => void;
@@ -635,7 +635,15 @@ export function MessengerPromptEditor({
       return {
         Enter: ({ editor: shortcutEditor }) => {
           if (shortcutEditor.view.composing) return false;
+          if (typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches) {
+            return false;
+          }
           callbacksRef.current.onSend();
+          return true;
+        },
+        "Mod-Enter": ({ editor: shortcutEditor }) => {
+          if (shortcutEditor.view.composing) return false;
+          callbacksRef.current.onSend(true);
           return true;
         },
       };

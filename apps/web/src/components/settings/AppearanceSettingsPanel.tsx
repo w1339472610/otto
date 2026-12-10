@@ -343,6 +343,31 @@ export function AppearanceSettingsPanel() {
           }
         />
         <ThreadDetailsItemsRow />
+        <SettingsRow
+          {...searchableSetting("compact-sidebar")}
+          description={gt`Show sidebar threads as compact single-line rows, matching settled threads.`}
+          resetAction={
+            settings.compactSidebarEnabled !== DEFAULT_UNIFIED_SETTINGS.compactSidebarEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset compact sidebar to default`}
+                onClick={() =>
+                  updateSettings({
+                    compactSidebarEnabled: DEFAULT_UNIFIED_SETTINGS.compactSidebarEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.compactSidebarEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ compactSidebarEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Compact sidebar`}
+            />
+          }
+        />
         <SidebarRowLayoutRow />
         <SettingsRow
           {...searchableSetting("effort-display")}

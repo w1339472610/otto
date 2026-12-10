@@ -43,6 +43,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
+import * as McpToolExposure from "./McpToolExposure.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
@@ -2772,4 +2773,92 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("McpToolExposure matches memory and Chinese note queries to notes_* tools", () =>
+  Effect.gen(function* () {
+    const exposure = McpToolExposure.make(
+      () => [
+        {
+          name: "notes_read",
+          description: "Check whether Otto memory is enabled and read all stored notes.",
+          inputSchema: { type: "object" },
+        },
+        {
+          name: "notes_add",
+          description: "Append a lasting line to your cross-session notes.",
+          inputSchema: { type: "object" },
+        },
+        {
+          name: "notes_fix",
+          description: "Update or remove an outdated line in your cross-session notes.",
+          inputSchema: { type: "object" },
+        },
+        {
+          name: "notes_consolidate",
+          description: "Atomically replace sections of your Otto cross-session notes.",
+          inputSchema: { type: "object" },
+        },
+        {
+          name: "rules_add",
+          description: "Remember a standing rule.",
+          inputSchema: { type: "object" },
+        },
+      ],
+      () => Effect.void,
+    );
+    const memoryMatches = yield* exposure.search("sess-bot", "memory", {
+      mode: "deferred-proxy",
+    });
+    expect(memoryMatches.map((tool) => tool.name)).toEqual([
+      "notes_read",
+      "notes_add",
+      "notes_fix",
+      "notes_consolidate",
+    ]);
+    const zhMatches = yield* exposure.search("sess-bot", "整理记忆", {
+      mode: "deferred-proxy",
+    });
+    expect(zhMatches.map((tool) => tool.name)).toEqual([
+      "notes_read",
+      "notes_fix",
+      "notes_consolidate",
+      "notes_add",
+    ]);
+  }),
+);
+
+it.effect("McpToolExposure matches Chinese channel and dispatch queries to chat tools", () =>
+  Effect.gen(function* () {
+    const exposure = McpToolExposure.make(
+      () => [
+        {
+          name: "chat_channels",
+          description: "List every public channel in this space.",
+          inputSchema: { type: "object" },
+        },
+        {
+          name: "chat_post",
+          description: "Post a message directly to a specified public channel.",
+          inputSchema: { type: "object" },
+        },
+        {
+          name: "chat_start_task",
+          description: "Hand work to another assistant in a separate topic and session.",
+          inputSchema: { type: "object" },
+        },
+      ],
+      () => Effect.void,
+    );
+    const channelMatches = yield* exposure.search("sess-bot", "发消息到频道", {
+      mode: "deferred-proxy",
+    });
+    expect(channelMatches.map((tool) => tool.name)).toContain("chat_channels");
+    expect(channelMatches.map((tool) => tool.name)).toContain("chat_post");
+
+    const dispatchMatches = yield* exposure.search("sess-bot", "在频道派活", {
+      mode: "deferred-proxy",
+    });
+    expect(dispatchMatches.map((tool) => tool.name)).toContain("chat_start_task");
+  }),
 );

@@ -3,8 +3,10 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  buildBriefingDigestCard,
   buildStallDigestCard,
   buildRoutinePrompt,
+  collectBriefingCandidates,
   DEFAULT_BOT_PROACTIVE_CONFIG,
   detectStalledItems,
   formatBriefingMessage,
@@ -16,6 +18,7 @@ import {
   isQuietNoUpdateAnswer,
   isRecoverableInterruption,
   isRoutineDue,
+  parseBriefingTriageResult,
   ROUTINE_NO_UPDATE_MARKER,
   routineFromInput,
   summarizeChoiceTitle,
@@ -386,5 +389,178 @@ describe("routine save input", () => {
     expect(
       formatRoutineSchedule({ ...base, scheduleKind: "weekly", time: "09:30", weekday: 3 }),
     ).toBe("每周三 09:30");
+    expect(
+      formatRoutineSchedule({
+        ...base,
+        scheduleKind: "once",
+        runAt: "2026-12-10T18:30:00.000Z",
+        waitForTaskId: "t-12345678",
+      }),
+    ).toBe("一次性等待 2026-12-10 18:30（监听任务 t-12345678）");
+  });
+
+  it("supports once one-shot wait schedules with runAt, waitForTaskId, and single firing", () => {
+    expect(
+      routineFromInput({ name: "提醒", prompt: "检查超时", scheduleKind: "once" }, options()).ok,
+    ).toBe(false);
+
+    const built = routineFromInput(
+      {
+        name: "等开发超时",
+        prompt: "开发任务超过截止时间仍未完成，请催促",
+        scheduleKind: "once",
+        runAt: "2026-12-10T10:00:00.000Z",
+        waitForTaskId: "t-dev1",
+      },
+      options(),
+    );
+    expect(built.ok).toBe(true);
+    if (!built.ok) return;
+    expect(built.routine.scheduleKind).toBe("once");
+    expect(built.routine.runAt).toBe("2026-12-10T10:00:00.000Z");
+    expect(built.routine.waitForTaskId).toBe("t-dev1");
+    expect(built.routine.deleteAfterRun).toBe(true);
+    expect(built.routine.quiet).toBe(false);
+
+    const before = DateTime.makeUnsafe(Date.parse("2026-12-10T09:59:00.000Z"));
+    const atRun = DateTime.makeUnsafe(Date.parse("2026-12-10T10:00:00.000Z"));
+    expect(isRoutineDue(built.routine, before)).toBe(false);
+    expect(isRoutineDue(built.routine, atRun)).toBe(true);
+    expect(
+      isRoutineDue(
+        { ...built.routine, lastRunAt: "2026-12-10T10:00:01.000Z", lastStatus: "delivered" },
+        atRun,
+      ),
+    ).toBe(false);
+  });
+
+  it("deduplicates briefing signals, respects snoozedUntil, and applies agent triage with auto-close guard", () => {
+    const nowMs = Date.parse("2026-12-10T09:00:00+08:00");
+    const doneTask: BotTask = {
+      id: "t-hello",
+      title: "创建简单的 Hello 网页",
+      brief: "做一个 Hello 网页",
+      requesterId: "chief",
+      doerId: "coder",
+      channelId: "general",
+      requestSeq: 1,
+      recordSeq: 2,
+      threadId: "bot:task:hello",
+      projectId: "proj-1",
+      status: "done",
+      result: "已创建简单网页 index.html，按要求显示 Hello, you!",
+      createdAt: "2026-12-09T20:00:00+08:00",
+    };
+    const snoozedTask: BotTask = {
+      id: "t-snoozed",
+      title: "稍后再看的任务",
+      brief: "等待明天处理",
+      requesterId: "chief",
+      doerId: "coder",
+      channelId: "general",
+      requestSeq: 3,
+      recordSeq: 4,
+      threadId: "bot:task:snoozed",
+      projectId: "proj-1",
+      status: "waiting",
+      snoozedUntil: "2026-12-11T09:00:00+08:00",
+      createdAt: "2026-12-09T20:00:00+08:00",
+    };
+    const pendingInbox = [
+      {
+        id: "in-1",
+        taskId: "t-hello",
+        title: "创建简单的 Hello 网页",
+        excerpt: "你好！你的 Hello 网页已经做好了，可以打开 index.html 查看。",
+        channelId: "general",
+        state: "pending" as const,
+        createdAt: "2026-12-09T20:55:00+08:00",
+      },
+    ];
+    const stalled = detectStalledItems({
+      tasks: [doneTask, snoozedTask],
+      inbox: pendingInbox,
+      messages: [
+        {
+          seq: 20,
+          channelId: "general",
+          by: "coder",
+          text: "",
+          mentions: ["user"],
+          choice: {
+            title: "/bin/zsh -lc 'rm -rf dist' cwd /tmp",
+            options: [{ label: "允许" }],
+            runtimeRequestId: "req-1",
+            runtimeThreadId: "bot:live",
+            runtimeKind: "approval",
+          },
+          createdAt: "2026-12-10T07:00:00+08:00",
+        },
+      ],
+      assistants: [],
+      nowMs,
+      stallMinutes: 60,
+      activeRuntimeThreadIds: new Set(["bot:live"]),
+    });
+
+    // Snoozed task should be excluded from stall alerts
+    expect(stalled.some((a) => a.taskId === "t-snoozed")).toBe(false);
+
+    const candidates = collectBriefingCandidates({
+      pendingInbox,
+      stalled,
+      failedTasks: [],
+      deferredNotes: [
+        "【停顿提醒】待拍板事项「创建简单的 Hello 网页」已停留 12 小时",
+        "夜间定时备份已完成",
+      ],
+      tasks: [doneTask, snoozedTask],
+      nowMs,
+    });
+
+    // Duplicate inbox + stall + deferred echo for t-hello collapsed into 1 candidate!
+    const helloCandidates = candidates.filter((c) => c.title.includes("Hello"));
+    expect(helloCandidates).toHaveLength(1);
+    expect(helloCandidates[0]?.defaultTier).toBe("auto_closed");
+
+    // Approval cannot be auto-closed even if LLM tries to mark it auto_closed
+    const approvalCandidate = candidates.find((c) => c.defaultApproval);
+    expect(approvalCandidate).toBeDefined();
+    const triage = parseBriefingTriageResult(
+      JSON.stringify([
+        {
+          id: approvalCandidate!.id,
+          tier: "auto_closed",
+          reason: "尝试误关审批",
+        },
+        {
+          id: helloCandidates[0]!.id,
+          tier: "auto_closed",
+          reason: "网页已交付且无待决问题",
+        },
+      ]),
+      candidates,
+    );
+
+    const card = buildBriefingDigestCard({
+      pendingInbox,
+      stalled,
+      failedTasks: [],
+      deferredNotes: ["夜间定时备份已完成"],
+      tasks: [doneTask, snoozedTask],
+      nowMs,
+      triage,
+    });
+    expect(card).not.toBeNull();
+    // Approval stays in needs_you & pinned first
+    expect(card!.items[0]?.tier).toBe("needs_you");
+    expect(card!.items[0]?.approval).toBe(true);
+    // Auto-closed item has status auto_closed
+    const autoItem = card!.items.find((i) => i.taskId === "t-hello");
+    expect(autoItem?.tier).toBe("auto_closed");
+    expect(autoItem?.status).toBe("auto_closed");
+    // Quiet-hours note is low priority
+    const lowItem = card!.items.find((i) => i.title.includes("夜间定时备份"));
+    expect(lowItem?.tier).toBe("low");
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { maskMarkdownFrontmatter } from "./markdownFrontmatter.ts";
+import { maskMarkdownFrontmatter, splitMarkdownFrontmatter } from "./markdownFrontmatter.ts";
 
 describe("maskMarkdownFrontmatter", () => {
   it("blanks leading frontmatter without moving later offsets", () => {
@@ -27,5 +27,25 @@ describe("maskMarkdownFrontmatter", () => {
     expect(maskMarkdownFrontmatter("---\na: 1\n")).toBe("---\na: 1\n");
     expect(maskMarkdownFrontmatter("# A\n---\nb\n---\n")).toBe("# A\n---\nb\n---\n");
     expect(maskMarkdownFrontmatter("---\na: 1\n----\n")).toBe("---\na: 1\n----\n");
+  });
+});
+
+describe("splitMarkdownFrontmatter", () => {
+  it("splits leading frontmatter including its trailing line break", () => {
+    expect(splitMarkdownFrontmatter("---\ntitle: Doc\n---\n# Heading\nBody")).toEqual({
+      frontmatter: "---\ntitle: Doc\n---\n",
+      body: "# Heading\nBody",
+    });
+    expect(splitMarkdownFrontmatter("---\r\na: 1\r\n---\r\nBody")).toEqual({
+      frontmatter: "---\r\na: 1\r\n---\r\n",
+      body: "Body",
+    });
+  });
+
+  it("returns empty frontmatter when none is present", () => {
+    expect(splitMarkdownFrontmatter("# Heading\nBody")).toEqual({
+      frontmatter: "",
+      body: "# Heading\nBody",
+    });
   });
 });

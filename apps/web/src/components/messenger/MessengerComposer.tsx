@@ -140,9 +140,13 @@ export function MessengerComposer(props: {
   readonly onQuoteRef?: (quote: (text: string) => boolean) => void;
   /** Registers the channel composer's assistant-mention callback. */
   readonly onAssistantMentionRef?: (mention: (assistantId: string) => boolean) => void;
+  /** Restores recalled message text into this input for editing. */
+  readonly onRestoreDraftRef?: (restore: (text: string) => boolean) => void;
   readonly topicRecipient?: string;
+  /** True when the target session has an active turn running (allows choosing queue vs steer). */
+  readonly sessionBusy?: boolean;
 }) {
-  const { space, room, actions, onQuoteRef, onAssistantMentionRef } = props;
+  const { space, room, actions, onQuoteRef, onAssistantMentionRef, onRestoreDraftRef } = props;
   const gt = useGT();
   const flash = useFlash();
   const pickerId = useId();
@@ -326,6 +330,20 @@ export function MessengerComposer(props: {
     return editorRef.current?.insertQuote(quote) ?? false;
   });
 
+  const restoreDraftStable = useStableCallback((draftText: string) => {
+    if (draftText.trim() === "") return false;
+    const currentDraft = editorRef.current?.getText() ?? text;
+    const nextText = currentDraft.trim() === "" ? draftText : `${currentDraft}\n\n${draftText}`;
+    clearMention();
+    draftRevision.current += 1;
+    setText(nextText);
+    editorRef.current?.setText(nextText, { start: nextText.length, end: nextText.length });
+    requestAnimationFrame(() => {
+      editorRef.current?.focusAtEnd();
+    });
+    return true;
+  });
+
   const addAssistantMentionStable = useStableCallback((assistantId: string) => {
     if (room.kind !== "channel") return false;
     const assistant = space.assistants.find((candidate) => candidate.id === assistantId);
@@ -437,6 +455,11 @@ export function MessengerComposer(props: {
     onAssistantMentionRef?.(addAssistantMentionStable);
   }, [addAssistantMentionStable, onAssistantMentionRef]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the draft-restore callback so recalled messages can return to the composer
+  useEffect(() => {
+    onRestoreDraftRef?.(restoreDraftStable);
+  }, [onRestoreDraftRef, restoreDraftStable]);
+
   const choose = (index: number, activeMention?: ActiveEditorMention | null) => {
     const item = rows[index];
     const mention = activeMention === undefined ? picker.mention : activeMention;
@@ -449,7 +472,10 @@ export function MessengerComposer(props: {
     setPicker((current) => ({ ...current, scope: next, picked: 0 }));
   };
 
-  const send = async (options?: { readonly afterDictation?: boolean }) => {
+  const send = async (options?: {
+    readonly afterDictation?: boolean;
+    readonly steer?: boolean;
+  }) => {
     if (sending || uploadsPending) return;
     if (speech.blocksSubmission && options?.afterDictation !== true) {
       speech.submitAfterDictation(() => {
@@ -493,7 +519,13 @@ export function MessengerComposer(props: {
     setSending(true);
     const failure =
       (await Promise.resolve(
-        actions.send(room.id, body, props.thread, carried.length > 0 ? carried : undefined),
+        actions.send(
+          room.id,
+          body,
+          props.thread,
+          carried.length > 0 ? carried : undefined,
+          ...(props.sessionBusy === true && options?.steer === true ? ["steer" as const] : []),
+        ),
       ).catch((error: unknown) =>
         error instanceof Error ? error.message : "发送失败，请稍后再试。",
       )) ?? null;
@@ -574,13 +606,21 @@ export function MessengerComposer(props: {
     return false;
   };
 
+  const autoReplyAssistant =
+    room.kind === "channel" &&
+    room.autoReplyAssistantId !== undefined &&
+    room.members.includes(room.autoReplyAssistantId)
+      ? assistantOf(space, room.autoReplyAssistantId)
+      : undefined;
   const placeholder =
     props.thread !== undefined
       ? props.topicRecipient === undefined
         ? gt`Reply in this topic…`
         : gt`Keep going, ${{ assistant: props.topicRecipient }} will receive it…`
       : room.kind === "channel"
-        ? `发消息到 ${room.title}，@ 助手让它接活`
+        ? autoReplyAssistant !== undefined
+          ? `发消息到 ${room.title}，${autoReplyAssistant.name} 会自动应答`
+          : `发消息到 ${room.title}，@ 助手让它接活`
         : `发消息到 ${room.title}`;
   const canSubmit =
     !sending &&
@@ -763,7 +803,7 @@ export function MessengerComposer(props: {
                 onTextChange={handleTextChange}
                 onMentionChange={(next) => syncMention(next, false)}
                 onKeyDown={onKeyDown}
-                onSend={() => void send()}
+                onSend={(steer) => void send(steer ? { steer: true } : undefined)}
                 onPasteFiles={(pasted) => void takeFiles(pasted)}
                 onDropFiles={(dropped) => void takeFiles(dropped)}
                 onFocus={() => {
@@ -846,8 +886,13 @@ export function MessengerComposer(props: {
                       : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
                   )}
                   aria-label="发送"
+                  {...(props.sessionBusy === true
+                    ? { "data-tip": gt`Send (⌘↵ / Ctrl+↵ to steer)`, "data-tip-pos": "below" }
+                    : {})}
                   disabled={!canSubmit}
-                  onClick={() => void send()}
+                  onClick={(event) =>
+                    void send(event.metaKey || event.ctrlKey ? { steer: true } : undefined)
+                  }
                 >
                   {stageBackdropVariant ? (
                     <span className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">

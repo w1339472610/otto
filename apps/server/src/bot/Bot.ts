@@ -3,17 +3,26 @@ import {
   type BotBinding,
   type BotChannel,
   type BotChannelAvatar,
+  type BotChannelDoc,
   type BotChoiceOption,
   type BotCommand,
   type BotDigestCard,
+  type BotEarlierMessagesInput,
+  type BotEarlierMessagesResult,
   BotError,
+  type BotSearchMessagesInput,
+  type BotSearchMessagesResult,
   type BotAssistantId,
   type BotFileRef,
+  type BotHtmlRenderRef,
   type BotInboxItem,
+  type BotMemoryHistoryEntry,
   type BotMessage,
+  type BotModelSelection,
   type BotRoutine,
   type BotSnapshot,
   type BotTask,
+  type BotTaskMode,
   type BotWorkStep,
   type ChatAttachment,
   CommandId,
@@ -32,7 +41,9 @@ import {
   ThreadId,
   type ThreadToolOverrides,
 } from "@t3tools/contracts";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { botRefKey, findBotRefs } from "@t3tools/shared/botMentions";
+import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -79,23 +90,56 @@ import {
   turnAttachments,
   withClaimedAttachments,
 } from "./attachments.ts";
-import { formatNotesForPrompt, makeBotMemory } from "./memory.ts";
 import {
+  evaluateNotesTidyNeed,
+  formatNotesForPrompt,
+  hasNotesOverflow,
+  makeBotMemory,
+  notesContentHash,
+} from "./memory.ts";
+import {
+  BOT_TASK_THREAD_PREFIX,
+  BOT_THREAD_PREFIX,
   brief,
+  buildChannelSummaryPrompt,
+  buildMemoryTidyPrompt,
+  channelContext,
+  evaluateChannelSummaryNeed,
   firstParagraph,
+  formatChannelSummaryDeltaUpdate,
+  formatDispatchTargetsUpdate,
+  formatMemoryDeltaUpdate,
+  isBotTaskThread,
+  isBotThread,
   messageWords,
   messageTurnPrompt,
   persona,
   referenceBlock,
   taskOfReference,
   taskTurnPrompt,
+  unseenRoomMessages,
   type BotReference,
+  type MemoryDeltaSnapshot,
 } from "./prompt.ts";
 import { makeFeishuBridge, type FeishuBridge } from "./feishu/bridge.ts";
 import {
+  detectDependencyCycle,
+  findReplyMentionTargets,
+  formatRequesterWakeText,
+  formatUpstreamResultsBlock,
+  isSilentWakeReply,
+  MAX_FOLLOW_UP_DEPTH,
+  REQUESTER_WAKE_COALESCE_MS,
+  resolveEffectiveTaskMode,
+  type BlockedDownstreamSummary,
+  type SettledTaskSummary,
+} from "./followup.ts";
+import {
   buildBriefingDigestCard,
+  buildBriefingTriagePrompt,
   buildRoutinePrompt,
   buildStallDigestCard,
+  collectBriefingCandidates,
   DEFAULT_BOT_PROACTIVE_CONFIG,
   detectStalledItems,
   formatBriefingMessage,
@@ -106,22 +150,24 @@ import {
   isQuietNoUpdateAnswer,
   isRecoverableInterruption,
   isRoutineDue,
+  isSnoozedAt,
   localDateKey,
   normalizeProactiveConfig,
+  parseBriefingTriageResult,
   routineFromInput,
   ROUTINE_STATUS_WORD,
+  type BriefingTriageDecision,
   type RoutineDraftInput,
 } from "./proactive.ts";
 import { type BotLogEntry, type BotStoredState, makeBotStore } from "./store.ts";
 
 const MAX_SNAPSHOT_MESSAGES_PER_CHANNEL = 300;
+const MAX_EARLIER_MESSAGES_PAGE = 200;
 const MAX_NOTES = 12;
 const LIVE_BROADCAST_MS = 250;
 const MAX_TURN_MS = 2 * 60 * 60 * 1000;
 const GENERAL_CHANNEL_ID = "general";
 /** Threads the bot layer runs have ids of this shape, which is how its tools know their caller. */
-const BOT_THREAD_PREFIX = "bot:";
-const BOT_TASK_THREAD_PREFIX = "bot:task:";
 const TOOL_ITEMS = new Set<OrchestrationV2TurnItem["type"]>([
   "subagent",
   "command_execution",
@@ -139,6 +185,7 @@ const STATUS_WORD: Partial<Record<OrchestrationV2Run["status"], string>> = {
 };
 const TASK_WORD: Record<BotTask["status"], string> = {
   queued: "排队中",
+  waiting_dependency: "等待前置任务",
   running: "在做",
   waiting: "等你回答",
   done: "已完成",
@@ -153,11 +200,16 @@ const RUNTIME_MODE_RANK: Record<BotAssistant["runtimeMode"], number> = {
 };
 const RUNTIME_MODES = Object.keys(RUNTIME_MODE_RANK) as ReadonlyArray<BotAssistant["runtimeMode"]>;
 
-export const isBotThread = (threadId: string): boolean => threadId.startsWith(BOT_THREAD_PREFIX);
-export const isBotTaskThread = (threadId: string): boolean =>
-  threadId.startsWith(BOT_TASK_THREAD_PREFIX);
+export { isBotTaskThread, isBotThread };
 
 type StoredState = BotStoredState;
+
+interface TurnSegment {
+  readonly cardSeq: number;
+  readonly requests: Array<number>;
+  /** OrchestrationV2 user_message id that started this steered segment; undefined for the first segment. */
+  readonly boundaryMessageId?: string;
+}
 
 /** A turn of an assistant's thread that the channel is waiting on. Not kept across restarts. */
 interface Turn {
@@ -166,16 +218,26 @@ interface Turn {
   readonly channelId: string;
   /** The person's messages this turn answers; the answer quotes the first. */
   readonly requests: Array<number>;
-  /** The channel message that holds the working card and then the answer. */
-  readonly cardSeq: number;
+  /** The channel message currently holding the active working card (advances on steer). */
+  cardSeq: number;
+  /** Ordered answer segments for this turn; a new segment is created when steering splits a run. */
+  readonly segments: Array<TurnSegment>;
   /** Set when this turn does a handed-out task. */
   readonly taskId: string | undefined;
   /** Epoch ms when the turn started, used to compute `tookMs` on finish. */
   readonly startedAtMs: number;
   /** Active run id for interruption (`stopTurn`). */
   runId: RunId | undefined;
-  /** A task was handed out during this turn; the record is its answer. */
+  /** A task was handed out in this turn's own channel; the record is its answer. */
   dispatched: boolean;
+  /** Tasks handed out into other channels during this turn; the current chat still needs a reply. */
+  readonly crossChannelDispatches: Array<string>;
+  /** Depth in an automated follow-up chain (0 = user-initiated). */
+  readonly followUpDepth: number;
+  /** True when this turn was triggered by a task-completion wake or mention handoff. */
+  readonly isWakeTurn: boolean;
+  /** Assistants already dispatched via `chat_start_task` in this turn (skipped by `@mention` handoff). */
+  readonly dispatchedAssistantIds: Set<string>;
 }
 
 interface LiveTurnEntry {
@@ -201,8 +263,17 @@ interface TakeInput {
   /** An existing channel message that holds this turn's card; a new one is posted when left out. */
   readonly cardSeq?: number;
   readonly queuedReply?: true;
+  readonly promoteQueuedCard?: true;
   readonly thread?: number;
   readonly taskId?: string;
+  readonly followUpDepth?: number;
+  readonly isWakeTurn?: boolean;
+  /** Persisted delta cursor & static persona fingerprint recorded right after `send` succeeds. */
+  readonly bindingCursor?: {
+    readonly key: string;
+    readonly lastSeenSeq: number;
+    readonly personaFingerprint: string;
+  };
 }
 
 export interface BotStartTaskInput {
@@ -211,6 +282,28 @@ export interface BotStartTaskInput {
   readonly say: string;
   /** Who does it: an assistant's id or name, as the requester wrote it. */
   readonly assistant?: string | undefined;
+  /** Target public channel id or name; defaults to the current channel/DM. */
+  readonly channel?: string | undefined;
+  /** Optional existing local directory where this task's session should start. */
+  readonly workspaceRoot?: string | undefined;
+  /** Optional model override for this task only. */
+  readonly modelSelection?: BotModelSelection | undefined;
+  /** Dispatch mode: `collaborate` (default, wakes requester) or `handoff` (transfers ownership). */
+  readonly mode?: BotTaskMode | undefined;
+  /** Upstream task ids that must complete (`done`) before this task starts. */
+  readonly dependsOn?: ReadonlyArray<string> | undefined;
+  /** Optional target environment id for future multi-machine execution (omitted = local). */
+  readonly environmentId?: string | undefined;
+  /** Optional idempotency key to prevent duplicate dispatches across retries or peer relays. */
+  readonly idempotencyKey?: string | undefined;
+  /** Whether settling this task wakes the requester to continue orchestrating (defaults to true). */
+  readonly followUp?: boolean | undefined;
+}
+
+export interface BotPostToChannelInput {
+  /** Target public channel id or name (DMs are rejected). */
+  readonly channel: string;
+  readonly text: string;
 }
 
 type TurnEffect = Effect.fn.Return<void, BotError>;
@@ -276,13 +369,18 @@ function describe(cause: unknown): string {
 /** Resolves the main-flow message a `task-report` should quote: never quote an internal `task-note` relay. */
 export function resolveMainReportReplyTo(
   messages: ReadonlyArray<BotMessage>,
-  task: Pick<BotTask, "channelId" | "requestSeq" | "answerSeq">,
+  task: Pick<BotTask, "channelId" | "requestSeq" | "answerSeq"> &
+    Partial<Pick<BotTask, "recordSeq" | "originChannelId">>,
 ): number {
-  if (task.answerSeq === undefined) return task.requestSeq;
+  const defaultReplyTo =
+    task.originChannelId !== undefined && task.originChannelId !== task.channelId
+      ? (task.recordSeq ?? task.requestSeq)
+      : task.requestSeq;
+  if (task.answerSeq === undefined) return defaultReplyTo;
   const answer = messages.find(
     (candidate) => candidate.channelId === task.channelId && candidate.seq === task.answerSeq,
   );
-  if (answer === undefined) return task.requestSeq;
+  if (answer === undefined) return defaultReplyTo;
   if (answer.thread === undefined) return answer.seq;
   if (answer.card?.kind === "task-note" && answer.replyTo !== undefined) {
     const relayedFrom = messages.find(
@@ -296,7 +394,7 @@ export function resolveMainReportReplyTo(
       return relayedFrom.seq;
     }
   }
-  return task.requestSeq;
+  return defaultReplyTo;
 }
 
 function nextSeq(state: StoredState, channelId: string): number {
@@ -315,15 +413,23 @@ function withMessages(state: StoredState, added: ReadonlyArray<BotMessage>): Sto
 function recentMessagesPerChannel(
   messages: ReadonlyArray<BotMessage>,
   limit: number,
-): ReadonlyArray<BotMessage> {
+): {
+  readonly messages: ReadonlyArray<BotMessage>;
+  readonly olderMessageCounts: Record<string, number>;
+} {
   const kept: Array<BotMessage> = [];
   const counts = new Map<string, number>();
+  const olderMessageCounts: Record<string, number> = {};
   for (const message of [...messages].toReversed()) {
     const count = (counts.get(message.channelId) ?? 0) + 1;
     counts.set(message.channelId, count);
-    if (count <= limit) kept.push(message);
+    if (count <= limit) {
+      kept.push(message);
+    } else if (message.thread === undefined) {
+      olderMessageCounts[message.channelId] = (olderMessageCounts[message.channelId] ?? 0) + 1;
+    }
   }
-  return kept.reverse();
+  return { messages: kept.reverse(), olderMessageCounts };
 }
 
 function patchMessage(
@@ -392,6 +498,123 @@ function resolveAssistant(assistants: ReadonlyArray<BotAssistant>, word: string 
   );
 }
 
+type PublicChannelResolution =
+  | { readonly ok: true; readonly channel: BotChannel }
+  | { readonly ok: false; readonly error: string };
+
+/** Resolves a public channel by id or name; rejects DMs so cross-channel actions stay in shared channels. */
+function resolvePublicChannel(
+  channels: ReadonlyArray<BotChannel>,
+  raw: string,
+): PublicChannelResolution {
+  const needle = raw.trim().replace(/^#/, "").trim();
+  const publicChannels = channels.filter((channel) => channel.kind !== "dm");
+  const available =
+    publicChannels.map((channel) => `${channel.name}(${channel.id})`).join("、") || "无";
+  if (needle === "") {
+    return { ok: false, error: `频道名是空的。可用频道：${available}` };
+  }
+  const matched =
+    publicChannels.find((channel) => channel.id === needle) ??
+    publicChannels.find((channel) => channel.name === needle) ??
+    publicChannels.find((channel) => channel.name.toLowerCase() === needle.toLowerCase());
+  if (matched !== undefined) return { ok: true, channel: matched };
+  const dmMatch = channels.find(
+    (channel) =>
+      channel.kind === "dm" &&
+      (channel.id === needle || channel.name === needle || channel.assistantId === needle),
+  );
+  if (dmMatch !== undefined) {
+    return {
+      ok: false,
+      error: `不能指定助手私信「${dmMatch.name}」，只能指定公共频道。可用频道：${available}`,
+    };
+  }
+  return { ok: false, error: `没有找到公共频道「${needle}」。可用频道：${available}` };
+}
+
+/** Computes the short header summary line for a digest card from its current items. */
+function summarizeDigestItems(items: BotDigestCard["items"]): string {
+  const openNeeds = items.filter(
+    (item) => (item.tier ?? "needs_you") === "needs_you" && (item.status ?? "open") === "open",
+  ).length;
+  const autoCount = items.filter(
+    (item) => item.tier === "auto_closed" && item.status === "auto_closed",
+  ).length;
+  const lowCount = items.filter(
+    (item) => item.tier === "low" && (item.status ?? "open") === "open",
+  ).length;
+  const parts: Array<string> = [];
+  if (openNeeds > 0) parts.push(`${openNeeds} 项需接手`);
+  if (autoCount > 0) parts.push(`${autoCount} 项已自动收尾`);
+  if (lowCount > 0) parts.push(`${lowCount} 项低优`);
+  return parts.length > 0 ? parts.join(" · ") : "已全部处理";
+}
+
+/** Keeps digest card item statuses in sync when linked tasks are archived or reopened. */
+function syncDigestMessagesForTasks(
+  messages: ReadonlyArray<BotMessage>,
+  taskIds: ReadonlySet<string>,
+  archived: boolean,
+): Array<BotMessage> {
+  if (taskIds.size === 0) return [...messages];
+  return messages.map((candidate) => {
+    if (candidate.digest === undefined) return candidate;
+    let changed = false;
+    const nextItems = candidate.digest.items.map((item) => {
+      if (item.taskId === undefined || !taskIds.has(item.taskId)) return item;
+      const currentStatus = item.status ?? "open";
+      if (archived) {
+        if (currentStatus === "done" || currentStatus === "auto_closed") return item;
+        changed = true;
+        const { snoozedUntil: _oldSnooze, ...rest } = item;
+        return { ...rest, status: "done" as const };
+      }
+      if (currentStatus !== "done" && currentStatus !== "auto_closed") return item;
+      changed = true;
+      const { snoozedUntil: _oldSnooze, ...rest } = item;
+      return {
+        ...rest,
+        ...(item.tier === "auto_closed" ? { tier: "needs_you" as const } : {}),
+        status: "open" as const,
+      };
+    });
+    if (!changed) return candidate;
+    return {
+      ...candidate,
+      digest: {
+        ...candidate.digest,
+        summary: summarizeDigestItems(nextItems),
+        items: nextItems,
+      },
+    };
+  });
+}
+
+function resolveTaskByRef(
+  tasks: ReadonlyArray<BotTask>,
+  rawRef: string,
+  preferArchived?: boolean,
+): BotTask | undefined {
+  const needle = rawRef.trim().replace(/^#/, "");
+  if (needle === "") return undefined;
+  const byId = tasks.find((candidate) => candidate.id === needle || candidate.id === `t-${needle}`);
+  if (byId !== undefined) return byId;
+  const matchesPrefer = (task: BotTask) =>
+    preferArchived === undefined || (task.archived === true) === preferArchived;
+  const exactPreferred = tasks.findLast(
+    (candidate) => candidate.title.trim() === needle && matchesPrefer(candidate),
+  );
+  if (exactPreferred !== undefined) return exactPreferred;
+  const exactAny = tasks.findLast((candidate) => candidate.title.trim() === needle);
+  if (exactAny !== undefined) return exactAny;
+  const partialPreferred = tasks.findLast(
+    (candidate) => candidate.title.includes(needle) && matchesPrefer(candidate),
+  );
+  if (partialPreferred !== undefined) return partialPreferred;
+  return tasks.findLast((candidate) => candidate.title.includes(needle));
+}
+
 /** Where a thread stands in the space: a channel it speaks in, or a task it does. */
 function contextOf(state: StoredState, threadId: string) {
   const binding = Object.values(state.bindings).find(
@@ -441,15 +664,36 @@ export function turnOutcome(items: ReadonlyArray<OrchestrationV2TurnItem>) {
       ...(name !== undefined && name !== "" ? { name } : {}),
     });
   };
+  const seenHtmlRenders = new Set<string>();
+  const htmlRenders: BotHtmlRenderRef[] = [];
+  const seenAttachments = new Set<string>();
+  const attachments: ChatAttachment[] = [];
   for (const item of ordered) {
-    if (item.type !== "file_change" || item.status === "failed") continue;
-    if (item.changes !== undefined && item.changes.length > 0) {
-      for (const change of item.changes) {
-        if (/^del(ete)?/i.test(change.operation)) continue;
-        pushFile(change.path);
+    if (item.type === "file_change" && item.status !== "failed") {
+      if (item.changes !== undefined && item.changes.length > 0) {
+        for (const change of item.changes) {
+          if (/^del(ete)?/i.test(change.operation)) continue;
+          pushFile(change.path);
+        }
+      } else {
+        pushFile(item.fileName);
       }
-    } else {
-      pushFile(item.fileName);
+      continue;
+    }
+    if (item.type === "dynamic_tool" && item.status === "completed") {
+      const render = htmlRenderFromToolItem(item);
+      if (render !== undefined && !seenHtmlRenders.has(render.attachmentId)) {
+        seenHtmlRenders.add(render.attachmentId);
+        htmlRenders.push(render);
+      }
+      continue;
+    }
+    if (item.type === "assistant_message" && item.attachments !== undefined) {
+      for (const attachment of item.attachments) {
+        if (seenAttachments.has(attachment.id)) continue;
+        seenAttachments.add(attachment.id);
+        attachments.push(attachment);
+      }
     }
   }
   return {
@@ -457,7 +701,56 @@ export function turnOutcome(items: ReadonlyArray<OrchestrationV2TurnItem>) {
     text: words(ordered.slice(lastTool + 1)) || closing(words(ordered)),
     error: error?.type === "error" ? error.failure.message : undefined,
     files,
+    htmlRenders,
+    attachments,
   };
+}
+
+export function partitionTurnItemsBySegments(
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+  segments: ReadonlyArray<{ readonly boundaryMessageId?: string }>,
+): Array<Array<OrchestrationV2TurnItem>> {
+  const ordered = items.toSorted((left, right) => left.ordinal - right.ordinal);
+  if (segments.length <= 1) return [ordered];
+  const boundaries: Array<{ readonly segmentIndex: number; readonly ordinal: number }> = [];
+  for (let index = 1; index < segments.length; index += 1) {
+    const boundaryId = segments[index]?.boundaryMessageId;
+    if (boundaryId === undefined) continue;
+    const match = ordered.find(
+      (item) => item.type === "user_message" && String(item.messageId) === boundaryId,
+    );
+    if (match !== undefined) {
+      boundaries.push({ segmentIndex: index, ordinal: match.ordinal });
+    }
+  }
+  const buckets: Array<Array<OrchestrationV2TurnItem>> = segments.map(() => []);
+  if (boundaries.length === 0) {
+    buckets[buckets.length - 1] = ordered;
+    return buckets;
+  }
+  for (const item of ordered) {
+    let target = 0;
+    for (const boundary of boundaries) {
+      if (item.ordinal >= boundary.ordinal) {
+        target = boundary.segmentIndex;
+      }
+    }
+    buckets[target]!.push(item);
+  }
+  return buckets;
+}
+
+function resolveTurnFiles(
+  files: ReadonlyArray<BotFileRef>,
+  workspaceRoot: string | undefined,
+): ReadonlyArray<BotFileRef> {
+  const root = workspaceRoot?.trim();
+  if (root === undefined || root === "") return files;
+  return files.map((file) =>
+    !file.path.startsWith("/") && !/^[a-zA-Z]:[\\/]/.test(file.path)
+      ? { ...file, workspace: root }
+      : file,
+  );
 }
 
 function assistantToolOverrides(assistant: BotAssistant): ThreadToolOverrides | undefined {
@@ -500,8 +793,19 @@ export class Bot extends Context.Service<
     /** Emits the current state, then every change. */
     readonly streamChanges: Stream.Stream<BotSnapshot>;
     readonly command: (input: BotCommand) => Effect.Effect<BotSnapshot, BotError>;
+    readonly earlierMessages: (
+      input: BotEarlierMessagesInput,
+    ) => Effect.Effect<BotEarlierMessagesResult, BotError>;
+    readonly searchMessages: (
+      input: BotSearchMessagesInput,
+    ) => Effect.Effect<BotSearchMessagesResult, BotError>;
     /** What an assistant has in a thread the bot layer runs; `threadId` is the calling thread. */
     readonly reply: (threadId: string, text: string) => Effect.Effect<string, BotError>;
+    readonly reportTask: (
+      threadId: string,
+      text: string,
+      wakeRequester?: boolean,
+    ) => Effect.Effect<string, BotError>;
     readonly postCard: (
       threadId: string,
       title: string,
@@ -523,7 +827,18 @@ export class Bot extends Context.Service<
     ) => Effect.Effect<string, BotError>;
     readonly stopTask: (threadId: string, taskId: string) => Effect.Effect<string, BotError>;
     readonly retryTask: (threadId: string, taskId: string) => Effect.Effect<string, BotError>;
-    readonly tasksText: (threadId: string) => Effect.Effect<string, BotError>;
+    readonly archiveTasksFromThread: (
+      threadId: string,
+      input: {
+        readonly tasks: ReadonlyArray<string>;
+        readonly archived?: boolean | undefined;
+        readonly reason?: string | undefined;
+      },
+    ) => Effect.Effect<string, BotError>;
+    readonly tasksText: (
+      threadId: string,
+      filter?: "open" | "archived" | "all",
+    ) => Effect.Effect<string, BotError>;
     readonly historyText: (
       threadId: string,
       channel: string | undefined,
@@ -531,6 +846,7 @@ export class Bot extends Context.Service<
     ) => Effect.Effect<string, BotError>;
     readonly addRule: (threadId: string, rule: string) => Effect.Effect<string, BotError>;
     readonly removeRule: (threadId: string, index: number) => Effect.Effect<string, BotError>;
+    readonly readNotes: (threadId: string) => Effect.Effect<string, BotError>;
     readonly addNote: (
       threadId: string,
       section: "lessons" | "background",
@@ -541,6 +857,14 @@ export class Bot extends Context.Service<
       section: "lessons" | "background",
       match: string,
       replacement: string | undefined,
+    ) => Effect.Effect<string, BotError>;
+    readonly consolidateNotes: (
+      threadId: string,
+      input: {
+        readonly lessons?: ReadonlyArray<string> | undefined;
+        readonly background?: ReadonlyArray<string> | undefined;
+        readonly done?: ReadonlyArray<string> | undefined;
+      },
     ) => Effect.Effect<string, BotError>;
     readonly assistantsText: (threadId: string) => Effect.Effect<string, BotError>;
     readonly saveAssistantFromThread: (
@@ -554,6 +878,11 @@ export class Bot extends Context.Service<
     readonly createChannelFromThread: (
       threadId: string,
       name: string,
+    ) => Effect.Effect<string, BotError>;
+    readonly channelsText: (threadId: string) => Effect.Effect<string, BotError>;
+    readonly postToChannel: (
+      threadId: string,
+      input: BotPostToChannelInput,
     ) => Effect.Effect<string, BotError>;
     readonly routinesText: (threadId: string) => Effect.Effect<string, BotError>;
     readonly saveRoutineFromThread: (
@@ -594,7 +923,16 @@ const make = Effect.gen(function* () {
   const taskLaunchLock = yield* KeyedLock.make<string>();
   const changes = yield* PubSub.sliding<BotSnapshot>(1);
   const turns = new Map<string, Turn>();
-  type PendingBatchItem = { readonly assistant: BotAssistant; readonly message: BotMessage };
+  type AnswerTurnOptions = {
+    readonly followUpDepth?: number;
+    readonly isWakeTurn?: boolean;
+    readonly wakeText?: string;
+  };
+  type PendingBatchItem = {
+    readonly assistant: BotAssistant;
+    readonly message: BotMessage;
+    readonly options?: AnswerTurnOptions;
+  };
   // Buffers messages arriving while a thread's turn window is open so they drain together in strict serial order.
   const pendingBatch = new Map<string, PendingBatchItem[]>();
   const enqueuePendingBatch = (threadId: string, item: PendingBatchItem): void => {
@@ -602,13 +940,54 @@ const make = Effect.gen(function* () {
     if (queue !== undefined) queue.push(item);
     else pendingBatch.set(threadId, [item]);
   };
-  // Tracks the last persona/rules/notes fingerprint injected per durable thread so follow-up turns stay compact.
-  const injectedPersona = new Map<string, string>();
-  const personaFingerprint = (
+  const stoppedTaskIds = new Set<string>();
+  type PendingRequesterWakeEntry = {
+    readonly taskId: string;
+    readonly outcome: "done" | "failed" | "stopped";
+    readonly reportSeq: number;
+    readonly excerpt: string;
+    readonly isInterimReport?: boolean;
+    readonly blockedDownstream?: ReadonlyArray<BlockedDownstreamSummary>;
+  };
+  type PendingRequesterWake = {
+    readonly channelId: string;
+    readonly requesterId: string;
+    readonly entries: PendingRequesterWakeEntry[];
+    fiber: Fiber.Fiber<void> | undefined;
+  };
+  const pendingRequesterWakes = new Map<string, PendingRequesterWake>();
+  const cancelChannelPendingWakes = (channelId: string): Effect.Effect<void> =>
+    Effect.forEach(
+      [...pendingRequesterWakes.entries()].filter(([, entry]) => entry.channelId === channelId),
+      ([key, entry]) => {
+        pendingRequesterWakes.delete(key);
+        return entry.fiber !== undefined ? Fiber.interrupt(entry.fiber) : Effect.void;
+      },
+      { discard: true },
+    );
+  const removeTaskFromPendingWakes = (taskId: string): void => {
+    for (const [key, entry] of pendingRequesterWakes.entries()) {
+      const remaining = entry.entries.filter((item) => item.taskId !== taskId);
+      if (remaining.length === 0) {
+        pendingRequesterWakes.delete(key);
+      } else if (remaining.length !== entry.entries.length) {
+        entry.entries.splice(0, entry.entries.length, ...remaining);
+      }
+    }
+  };
+  // Tracks per-thread context baselines so follow-up turns send only unseen room delta and changed items.
+  interface SessionContextSnapshot {
+    readonly staticPersonaFingerprint: string;
+    readonly dispatchTargetsKey: string;
+    readonly memory: MemoryDeltaSnapshot;
+    readonly channelSummaryUpdatedAt: string | undefined;
+  }
+  const sessionContextCache = new Map<string, SessionContextSnapshot>();
+  const runningSummaryChannels = new Set<string>();
+  const staticPersonaFingerprint = (
     assistant: BotAssistant,
     channelName: string,
     channelKind: "dm" | "channel",
-    notesBlock: string,
   ): string =>
     [
       assistant.name,
@@ -617,12 +996,33 @@ const make = Effect.gen(function* () {
       ...(assistant.ways ?? []),
       ...(assistant.rules ?? []),
       assistant.needs ?? "",
+      String(assistant.memoryEnabled !== false),
       String(assistant.canDispatch),
       ...(assistant.allowCall ?? []),
       channelKind,
       channelName,
-      notesBlock,
     ].join("\u001f");
+  const dispatchTargetsKey = (
+    assistant: BotAssistant,
+    assistants: ReadonlyArray<BotAssistant>,
+    channels: ReadonlyArray<BotChannel>,
+  ): string => {
+    if (!assistant.canDispatch) return "";
+    const allow = assistant.allowCall;
+    const doers = assistants
+      .filter(
+        (other) =>
+          other.id !== assistant.id &&
+          (allow === undefined || allow.length === 0 || allow.includes(other.id)),
+      )
+      .map((doer) => `${doer.id}:${doer.name}:${doer.tagline}:${doer.workspaceRoot ?? ""}`)
+      .join(",");
+    const publicChannels = channels
+      .filter((candidate) => candidate.kind !== "dm")
+      .map((candidate) => `${candidate.id}:${candidate.name}`)
+      .join(",");
+    return `${doers}\u001f${publicChannels}`;
+  };
   const liveTurns = new Map<string, LiveTurnEntry>();
   const availableTaskSlots = (state: StoredState, doer: BotAssistant): number => {
     const limit = concurrencyLimitOf(doer.maxConcurrency);
@@ -637,12 +1037,21 @@ const make = Effect.gen(function* () {
     return Math.max(0, limit - active);
   };
   const notesCache = new Map<string, string>();
+  const memoryHistoryCache = new Map<string, ReadonlyArray<BotMemoryHistoryEntry>>();
   const liveFlushFiberRef = yield* Ref.make<Fiber.Fiber<void> | undefined>(undefined);
   const lastLiveAtRef = yield* Ref.make(0);
 
   const refreshNoteCache = Effect.fn("Bot.refreshNoteCache")(function* (assistantId: string) {
-    const loaded = yield* memory.read(assistantId);
+    const [loaded, history] = yield* Effect.all([
+      memory.read(assistantId),
+      memory.readHistory(assistantId),
+    ]);
     notesCache.set(assistantId, loaded.raw);
+    if (history.length > 0) {
+      memoryHistoryCache.set(assistantId, history);
+    } else {
+      memoryHistoryCache.delete(assistantId);
+    }
   });
 
   const speakerLabel = (assistants: ReadonlyArray<BotAssistant>, by: string) =>
@@ -724,6 +1133,17 @@ const make = Effect.gen(function* () {
 
   const stateRef = yield* Ref.make(yield* load);
   const seqRef = yield* Ref.make(0);
+  let docsCache: ReadonlyArray<BotChannelDoc> = [];
+  const refreshDocsCache = (channels: ReadonlyArray<BotChannel>) =>
+    store.listChannelDocs(channels).pipe(
+      Effect.tap((docs) =>
+        Effect.sync(() => {
+          docsCache = docs;
+        }),
+      ),
+      Effect.orElseSucceed(() => docsCache),
+    );
+  yield* refreshDocsCache((yield* Ref.get(stateRef)).channels);
 
   const rootOf = (assistant: BotAssistant) =>
     assistant.workspaceRoot.trim() || path.join(config.baseDir, "bot", "workspaces", assistant.id);
@@ -737,6 +1157,8 @@ const make = Effect.gen(function* () {
         liveByTask.set(entry.turn.taskId, entry.progress);
       }
     }
+    const recent = recentMessagesPerChannel(state.messages, MAX_SNAPSHOT_MESSAGES_PER_CHANNEL);
+    const hasOlderMessages = Object.keys(recent.olderMessageCounts).length > 0;
     return {
       seq,
       assistants: state.assistants.map((assistant) => ({
@@ -744,25 +1166,24 @@ const make = Effect.gen(function* () {
         workspaceRoot: rootOf(assistant),
       })),
       channels: [...state.channels],
-      messages: recentMessagesPerChannel(state.messages, MAX_SNAPSHOT_MESSAGES_PER_CHANNEL).map(
-        (message) => {
-          if (message.card?.state !== "working") return message;
-          const progress = liveByCard.get(`${message.channelId}:${message.seq}`);
-          if (progress === undefined) return message;
-          const trail = snapshotTrail(progress);
-          const statusText = describeLiveStatus(progress);
-          const waiting = isWaiting(progress);
-          return {
-            ...message,
-            card: {
-              ...message.card,
-              ...(trail.length > 0 ? { trail } : {}),
-              ...(statusText !== undefined ? { statusText } : {}),
-              ...(waiting ? { waiting: true } : {}),
-            },
-          };
-        },
-      ),
+      messages: recent.messages.map((message) => {
+        if (message.card?.state !== "working") return message;
+        const progress = liveByCard.get(`${message.channelId}:${message.seq}`);
+        if (progress === undefined) return message;
+        const trail = snapshotTrail(progress);
+        const statusText = describeLiveStatus(progress);
+        const waiting = isWaiting(progress);
+        return {
+          ...message,
+          card: {
+            ...message.card,
+            ...(trail.length > 0 ? { trail } : {}),
+            ...(statusText !== undefined ? { statusText } : {}),
+            ...(waiting ? { waiting: true } : {}),
+          },
+        };
+      }),
+      ...(hasOlderMessages ? { olderMessageCounts: recent.olderMessageCounts } : {}),
       tasks: state.tasks.slice(-200).map((task) => {
         if (task.status !== "running") return task;
         const progress = liveByTask.get(task.id);
@@ -780,9 +1201,16 @@ const make = Effect.gen(function* () {
         .slice(0, 200),
       bindings: Object.values(state.bindings),
       notes: Object.fromEntries(notesCache),
+      ...(memoryHistoryCache.size > 0
+        ? { memoryHistory: Object.fromEntries(memoryHistoryCache) }
+        : {}),
+      ...(docsCache.length > 0 ? { docs: [...docsCache] } : {}),
       ...(feishuBridge ? { feishu: feishuBridge.getState() } : {}),
       proactive: normalizeProactiveConfig(state.proactive),
       routines: [...(state.routines ?? [])],
+      ...(runningSummaryChannels.size > 0
+        ? { summarizingChannelIds: [...runningSummaryChannels] }
+        : {}),
     };
   };
 
@@ -792,9 +1220,11 @@ const make = Effect.gen(function* () {
     return PubSub.publish(changes, snap);
   };
 
-  const current = Effect.map(Effect.all([Ref.get(seqRef), Ref.get(stateRef)]), ([seq, state]) =>
-    toSnapshot(state, seq),
-  );
+  const current = Effect.gen(function* () {
+    const [seq, state] = yield* Effect.all([Ref.get(seqRef), Ref.get(stateRef)]);
+    yield* refreshDocsCache(state.channels);
+    return toSnapshot(state, seq);
+  });
 
   /** Publishes in-memory live progress without writing to disk. */
   const broadcastLiveNow = Effect.gen(function* () {
@@ -889,6 +1319,7 @@ const make = Effect.gen(function* () {
         yield* Ref.set(stateRef, next);
         const ts = yield* now();
         yield* persistDelta(prev, next, ts);
+        yield* refreshDocsCache(next.channels);
         const seq = yield* Ref.updateAndGet(seqRef, (count) => count + 1);
         yield* publishSnapshot(next, seq);
         return result;
@@ -923,14 +1354,62 @@ const make = Effect.gen(function* () {
         ] as const,
     );
 
-  const ensureProject = Effect.fn("Bot.ensureProject")(function* (assistant: BotAssistant) {
-    const root = rootOf(assistant);
+  const resolveTaskWorkspaceRoot = Effect.fn("Bot.resolveTaskWorkspaceRoot")(function* (
+    raw: string | undefined,
+  ): Effect.fn.Return<
+    | { readonly ok: true; readonly workspaceRoot: string | undefined }
+    | { readonly ok: false; readonly error: string }
+  > {
+    const trimmed = raw?.trim();
+    if (trimmed === undefined || trimmed === "") return { ok: true, workspaceRoot: undefined };
+    const expanded = expandHomePath(trimmed, yield* HostProcess.HomeDirectory);
+    if (!path.isAbsolute(expanded)) {
+      return {
+        ok: false,
+        error: `工作目录「${trimmed}」不是绝对路径，请传入本地绝对路径（如 /path/to/repo 或 ~/project）。`,
+      };
+    }
+    const normalized = path.resolve(expanded);
+    const stat = yield* fs.stat(normalized).pipe(
+      Effect.match({
+        onFailure: (cause) => ({
+          ok: false as const,
+          notFound: cause.reason._tag === "NotFound",
+        }),
+        onSuccess: (info) => ({ ok: true as const, info }),
+      }),
+    );
+    if (!stat.ok) {
+      return {
+        ok: false,
+        error: stat.notFound
+          ? `工作目录不存在：${normalized}。请确认本地路径存在后再派活。`
+          : `无法访问工作目录：${normalized}。请确认路径可访问后再派活。`,
+      };
+    }
+    if (stat.info.type !== "Directory") {
+      return {
+        ok: false,
+        error: `工作目录不是文件夹：${normalized}。请传入本地目录路径。`,
+      };
+    }
+    return { ok: true, workspaceRoot: normalized };
+  });
+
+  const ensureProject = Effect.fn("Bot.ensureProject")(function* (
+    assistant: BotAssistant,
+    overrideRoot?: string,
+  ) {
+    const customRoot = overrideRoot?.trim() || undefined;
+    const root = customRoot ?? rootOf(assistant);
     return yield* projectLock.withLock(
       root,
       Effect.gen(function* () {
-        yield* fs
-          .makeDirectory(root, { recursive: true })
-          .pipe(Effect.orElseSucceed(() => undefined));
+        if (customRoot === undefined) {
+          yield* fs
+            .makeDirectory(root, { recursive: true })
+            .pipe(Effect.orElseSucceed(() => undefined));
+        }
         const existing = yield* projects
           .getByWorkspaceRoot(root)
           .pipe(Effect.orElseSucceed((): Option.Option<Project> => Option.none()));
@@ -940,15 +1419,18 @@ const make = Effect.gen(function* () {
           .create({
             commandId,
             projectId: ProjectId.make(commandId),
-            title: assistant.name,
+            title: customRoot === undefined ? assistant.name : path.basename(root) || root,
             workspaceRoot: root,
-            createWorkspaceRootIfMissing: true,
+            createWorkspaceRootIfMissing: customRoot === undefined,
           })
           .pipe(
             Effect.mapError(
               (error) =>
                 new BotError({
-                  message: `没能登记「${assistant.name}」的工作区：${error.message}`,
+                  message:
+                    customRoot === undefined
+                      ? `没能登记「${assistant.name}」的工作区：${error.message}`
+                      : `没能登记工作目录「${root}」：${error.message}`,
                 }),
             ),
           );
@@ -984,20 +1466,74 @@ const make = Effect.gen(function* () {
   });
 
   /** What an assistant runs on: its own choice, the project's default, else the first usable provider. */
+  const resolveTaskModelSelection = Effect.fn("Bot.resolveTaskModelSelection")(function* (
+    requested: BotModelSelection | undefined,
+  ): Effect.fn.Return<
+    | { readonly ok: true; readonly modelSelection: BotModelSelection | undefined }
+    | { readonly ok: false; readonly error: string }
+  > {
+    if (requested === undefined) return { ok: true, modelSelection: undefined };
+    const instanceId = requested.instanceId.trim();
+    const model = requested.model.trim();
+    if (instanceId === "" || model === "") {
+      return {
+        ok: false,
+        error:
+          "modelSelection 需要同时提供非空的 instanceId 和 model，可用 orchestrator_capabilities 查询。",
+      };
+    }
+    const providers = yield* providerRegistry.getProviders;
+    const provider = providers.find((candidate) => candidate.instanceId === instanceId);
+    if (provider === undefined || !provider.enabled || !provider.installed) {
+      return {
+        ok: false,
+        error: `指定的模型提供方（${instanceId}）当前不可用，请用 orchestrator_capabilities 查看可用提供方与模型。`,
+      };
+    }
+    if (provider.auth.status === "unauthenticated") {
+      return {
+        ok: false,
+        error: `${provider.displayName ?? provider.instanceId} 还没登录，请先在 Otto 的设置里登录，或改用其他模型。`,
+      };
+    }
+    if (provider.models.length > 0) {
+      const matched =
+        provider.models.find((candidate) => candidate.slug === model) ??
+        provider.models.find((candidate) =>
+          candidate.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),
+        );
+      if (matched === undefined) {
+        return {
+          ok: false,
+          error: `提供方「${provider.instanceId}」下没有找到模型「${model}」，请用 orchestrator_capabilities 确认模型 id 后再派活。`,
+        };
+      }
+      return { ok: true, modelSelection: { instanceId: provider.instanceId, model: matched.slug } };
+    }
+    return { ok: true, modelSelection: { instanceId: provider.instanceId, model } };
+  });
+
   const resolveModel = Effect.fn("Bot.resolveModel")(function* (
     assistant: BotAssistant,
     project: Project,
+    taskModelSelection?: BotModelSelection | undefined,
   ) {
     const providers = yield* providerRegistry.getProviders;
     const usable = (provider: ServerProvider | undefined): provider is ServerProvider =>
       provider !== undefined && provider.enabled && provider.installed;
-    const chosen = assistant.modelSelection;
+    const chosen = taskModelSelection ?? assistant.modelSelection;
     if (chosen !== null) {
       const instanceId = ProviderInstanceId.make(chosen.instanceId);
       const provider = providers.find((candidate) => candidate.instanceId === instanceId);
       if (!usable(provider))
         return yield* fail(
-          `「${assistant.name}」选的模型（${chosen.instanceId}）现在用不了，请在「空间」页给它换一个。`,
+          taskModelSelection !== undefined
+            ? `任务指定的模型（${chosen.instanceId}/${chosen.model}）现在用不了，请换一个或改用助手默认模型。`
+            : `「${assistant.name}」选的模型（${chosen.instanceId}）现在用不了，请在「空间」页给它换一个。`,
+        );
+      if (provider.auth.status === "unauthenticated")
+        return yield* fail(
+          `${provider.displayName ?? provider.instanceId} 还没登录，先在 Otto 的设置里登录。`,
         );
       return {
         provider,
@@ -1027,7 +1563,7 @@ const make = Effect.gen(function* () {
     return { provider, selection: { instanceId: provider.instanceId, model } };
   });
 
-  /** A new thread in the assistant's workspace, for a task or for a channel. */
+  /** A new thread in the assistant's workspace (or a task's override directory), for a task or for a channel. */
   const launch = Effect.fn("Bot.launch")(function* (input: {
     readonly assistant: BotAssistant;
     readonly title: string;
@@ -1035,9 +1571,15 @@ const make = Effect.gen(function* () {
     readonly threadId: string | undefined;
     readonly prompt: string | undefined;
     readonly botOrigin: OrchestrationV2BotOrigin;
+    readonly workspaceRoot?: string | undefined;
+    readonly modelSelection?: BotModelSelection | undefined;
   }) {
-    const project = yield* ensureProject(input.assistant);
-    const { provider, selection } = yield* resolveModel(input.assistant, project);
+    const project = yield* ensureProject(input.assistant, input.workspaceRoot);
+    const { provider, selection } = yield* resolveModel(
+      input.assistant,
+      project,
+      input.modelSelection,
+    );
     const id = yield* uuid;
     const prefix = input.botOrigin.kind === "task" ? BOT_TASK_THREAD_PREFIX : BOT_THREAD_PREFIX;
     const threadId = ThreadId.make(input.threadId ?? `${prefix}${id}`);
@@ -1095,6 +1637,7 @@ const make = Effect.gen(function* () {
           projectId: existing.projectId,
           modelSelection: shell.modelSelection,
         };
+      sessionContextCache.delete(existing.threadId);
       yield* mutate((latest) => {
         const bindings = { ...latest.bindings };
         delete bindings[key];
@@ -1158,12 +1701,13 @@ const make = Effect.gen(function* () {
     queue = false,
   ) {
     const id = yield* uuid;
+    const messageId = MessageId.make(`bot:message:${id}`);
     // The intake claims uploads into copies the thread keeps, and drops the copies if the send is refused.
-    return yield* ThreadMessageIntake.sendToThread({
+    const result = yield* ThreadMessageIntake.sendToThread({
       projectId: ProjectId.make(target.projectId),
       commandId: CommandId.make(`bot:send:${id}`),
       threadId: ThreadId.make(target.threadId),
-      messageId: MessageId.make(`bot:message:${id}`),
+      messageId,
       text,
       attachments,
       mode: queue ? "queue" : "auto",
@@ -1177,6 +1721,350 @@ const make = Effect.gen(function* () {
       Effect.provideService(ThreadManagementService, threads),
       Effect.mapError((error) => new BotError({ message: `消息没能送进会话：${describe(error)}` })),
     );
+    return { ...result, messageId };
+  });
+
+  const flushRequesterWake = Effect.fn("Bot.flushRequesterWake")(function* (
+    wakeKey: string,
+  ): TurnEffect {
+    const bucket = pendingRequesterWakes.get(wakeKey);
+    if (bucket === undefined) return;
+    pendingRequesterWakes.delete(wakeKey);
+    const state = yield* Ref.get(stateRef);
+    const channel = state.channels.find((candidate) => candidate.id === bucket.channelId);
+    if (channel === undefined || channel.autoFollowUp === false) return;
+    const requester = state.assistants.find((candidate) => candidate.id === bucket.requesterId);
+    if (requester === undefined || !requester.canDispatch) return;
+    if (channel.kind === "dm" && channel.assistantId !== requester.id) return;
+    if (!channelAssistants(state, channel).some((candidate) => candidate.id === requester.id)) {
+      return;
+    }
+
+    const settled: SettledTaskSummary[] = [];
+    const reportMessages: BotMessage[] = [];
+    let maxDepth = 0;
+    const stoppedThroughSeq = channel.stoppedThroughSeq ?? 0;
+
+    const blockedDownstream: Array<BlockedDownstreamSummary> = [];
+    for (const entry of bucket.entries) {
+      if (stoppedTaskIds.has(entry.taskId) && entry.outcome !== "stopped") continue;
+      const task = state.tasks.find((candidate) => candidate.id === entry.taskId);
+      if (task === undefined || task.archived === true) continue;
+      // Skip tasks that auto-resumed or were stopped after finish (unless interim report).
+      if (entry.isInterimReport !== true && task.status !== entry.outcome) continue;
+      if (stoppedThroughSeq >= task.requestSeq) continue;
+      const doerName =
+        state.assistants.find((candidate) => candidate.id === task.doerId)?.name ?? task.doerId;
+      settled.push({
+        task,
+        doerName,
+        outcome: entry.outcome,
+        excerpt: entry.excerpt,
+      });
+      if (entry.blockedDownstream !== undefined) {
+        blockedDownstream.push(...entry.blockedDownstream);
+      }
+      maxDepth = Math.max(maxDepth, task.followUpDepth ?? 0);
+      const reportMsg = findMessage(state, bucket.channelId, entry.reportSeq);
+      if (reportMsg !== undefined) reportMessages.push(reportMsg);
+    }
+
+    if (settled.length === 0 || reportMessages.length === 0) return;
+
+    const settledIds = new Set(settled.map((item) => item.task.id));
+    const activeSiblings = state.tasks
+      .filter(
+        (candidate) =>
+          candidate.channelId === bucket.channelId &&
+          candidate.requesterId === requester.id &&
+          candidate.archived !== true &&
+          !settledIds.has(candidate.id) &&
+          (candidate.status === "running" ||
+            candidate.status === "waiting" ||
+            candidate.status === "queued" ||
+            candidate.status === "waiting_dependency"),
+      )
+      .map((task) => ({
+        task,
+        doerName:
+          state.assistants.find((candidate) => candidate.id === task.doerId)?.name ?? task.doerId,
+      }));
+
+    const nextDepth = maxDepth + 1;
+    const wakeText = formatRequesterWakeText({
+      settled,
+      activeSiblings,
+      ...(blockedDownstream.length > 0 ? { blockedDownstream } : {}),
+      nextDepth,
+    });
+
+    yield* answerBatch(reportMessages, requester, undefined, false, {
+      followUpDepth: nextDepth,
+      isWakeTurn: true,
+      wakeText,
+    }).pipe(Effect.ignore);
+  });
+
+  const scheduleRequesterWake = Effect.fn("Bot.scheduleRequesterWake")(function* (
+    task: BotTask,
+    outcome: "done" | "failed" | "stopped",
+    reportSeq: number,
+    excerpt: string,
+    options?: {
+      readonly isInterimReport?: boolean;
+      readonly blockedDownstream?: ReadonlyArray<BlockedDownstreamSummary>;
+      readonly force?: boolean;
+    },
+  ): TurnEffect {
+    const hasBlocked = (options?.blockedDownstream?.length ?? 0) > 0;
+    if (task.archived === true) return;
+    if (options?.force !== true && !hasBlocked) {
+      if (task.wakeRequester === false || resolveEffectiveTaskMode(task) === "handoff") return;
+      if (stoppedTaskIds.has(task.id) && outcome !== "stopped") return;
+    }
+    if ((task.followUpDepth ?? 0) >= MAX_FOLLOW_UP_DEPTH) return;
+    const state = yield* Ref.get(stateRef);
+    const channel = state.channels.find((candidate) => candidate.id === task.channelId);
+    if (channel === undefined || channel.autoFollowUp === false) return;
+    if ((channel.stoppedThroughSeq ?? 0) >= task.requestSeq) return;
+    const requester = state.assistants.find((candidate) => candidate.id === task.requesterId);
+    if (requester === undefined || requester.id === task.doerId) return;
+    if (!requester.canDispatch && task.parentTaskId === undefined) return;
+    if (channel.kind === "dm" && channel.assistantId !== requester.id) return;
+    if (!channelAssistants(state, channel).some((candidate) => candidate.id === requester.id)) {
+      return;
+    }
+
+    const wakeKey = `${task.channelId}\u0000${requester.id}`;
+    const entry: PendingRequesterWakeEntry = {
+      taskId: task.id,
+      outcome,
+      reportSeq,
+      excerpt,
+      ...(options?.isInterimReport === true ? { isInterimReport: true } : {}),
+      ...(options?.blockedDownstream !== undefined && options.blockedDownstream.length > 0
+        ? { blockedDownstream: options.blockedDownstream }
+        : {}),
+    };
+    const existing = pendingRequesterWakes.get(wakeKey);
+    if (existing !== undefined) {
+      const idx = existing.entries.findIndex((item) => item.taskId === task.id);
+      if (idx >= 0) existing.entries[idx] = entry;
+      else existing.entries.push(entry);
+      return;
+    }
+
+    const bucket: PendingRequesterWake = {
+      channelId: task.channelId,
+      requesterId: requester.id,
+      entries: [entry],
+      fiber: undefined,
+    };
+    pendingRequesterWakes.set(wakeKey, bucket);
+    bucket.fiber = yield* Effect.sleep(Duration.millis(REQUESTER_WAKE_COALESCE_MS)).pipe(
+      Effect.andThen(flushRequesterWake(wakeKey)),
+      Effect.ignore,
+      Effect.forkDetach,
+    );
+  });
+
+  /** Removes any one-shot timeout waits watching `taskId` once the task completes early. */
+  const cancelTaskWaits = Effect.fn("Bot.cancelTaskWaits")(function* (taskId: string): TurnEffect {
+    yield* mutate((latest) => {
+      const routines = latest.routines ?? [];
+      const remaining = routines.filter(
+        (routine) => !(routine.scheduleKind === "once" && routine.waitForTaskId === taskId),
+      );
+      if (remaining.length === routines.length) return [undefined, latest] as const;
+      return [undefined, { ...latest, routines: remaining }] as const;
+    });
+  });
+
+  const reconcileDependentTasks = Effect.fn("Bot.reconcileDependentTasks")(function* (
+    settledTask: BotTask,
+    outcome: "done" | "failed" | "stopped",
+  ): Effect.fn.Return<ReadonlyArray<BlockedDownstreamSummary>, BotError> {
+    const endedAt = yield* now();
+    if (outcome === "done") {
+      const unlockedDoerIds = yield* mutate((latest) => {
+        const taskById = new Map(latest.tasks.map((candidate) => [candidate.id, candidate]));
+        const toUnlock = new Map<string, string>();
+        for (const candidate of latest.tasks) {
+          if (
+            candidate.archived === true ||
+            candidate.status !== "waiting_dependency" ||
+            candidate.dependsOn === undefined ||
+            !candidate.dependsOn.includes(settledTask.id)
+          ) {
+            continue;
+          }
+          const allDone = candidate.dependsOn.every(
+            (depId) => taskById.get(depId)?.status === "done",
+          );
+          if (!allDone) continue;
+          const upstreams = candidate.dependsOn
+            .map((depId) => taskById.get(depId))
+            .filter((dep): dep is BotTask => dep !== undefined)
+            .map((dep) => ({
+              task: dep,
+              doerName:
+                latest.assistants.find((assistant) => assistant.id === dep.doerId)?.name ??
+                dep.doerId,
+            }));
+          const block = formatUpstreamResultsBlock(upstreams);
+          const nextBrief =
+            block === "" || candidate.brief.includes(block)
+              ? candidate.brief
+              : `${candidate.brief}\n\n${block}`;
+          toUnlock.set(candidate.id, nextBrief);
+        }
+        if (toUnlock.size === 0) return [[] as Array<string>, latest] as const;
+        let nextState = latest;
+        const doers = new Set<string>();
+        for (const candidate of latest.tasks) {
+          if (!toUnlock.has(candidate.id)) continue;
+          doers.add(candidate.doerId);
+          const liveCard = nextState.messages.find(
+            (message) =>
+              message.channelId === candidate.channelId &&
+              message.thread === candidate.recordSeq &&
+              message.card?.taskId === candidate.id &&
+              message.card.state === "working",
+          );
+          if (liveCard !== undefined && liveCard.card !== undefined) {
+            nextState = patchMessage(nextState, candidate.channelId, liveCard.seq, (message) => ({
+              ...message,
+              card: {
+                ...liveCard.card!,
+                notes: ["前置任务已完成，排队启动中"],
+              },
+            }));
+          }
+        }
+        return [
+          [...doers],
+          {
+            ...nextState,
+            tasks: nextState.tasks.map((candidate) => {
+              const nextBrief = toUnlock.get(candidate.id);
+              return nextBrief === undefined
+                ? candidate
+                : { ...candidate, brief: nextBrief, status: "queued" as const };
+            }),
+          },
+        ] as const;
+      });
+      yield* Effect.forEach(
+        unlockedDoerIds,
+        (doerId) => drainQueuedTasks(doerId).pipe(Effect.ignore),
+        { concurrency: "unbounded", discard: true },
+      );
+      return [];
+    }
+
+    const reason =
+      outcome === "stopped"
+        ? `前置任务「${settledTask.title}」（${settledTask.id}）已停止`
+        : `前置任务「${settledTask.title}」（${settledTask.id}）未完成`;
+    return yield* mutate((latest) => {
+      // Find all transitively blocked `waiting_dependency` tasks.
+      const blockedIds = new Set<string>();
+      const queue = [settledTask.id];
+      while (queue.length > 0) {
+        const failedId = queue.shift()!;
+        for (const candidate of latest.tasks) {
+          if (
+            candidate.archived === true ||
+            candidate.status !== "waiting_dependency" ||
+            blockedIds.has(candidate.id) ||
+            candidate.dependsOn === undefined ||
+            !candidate.dependsOn.includes(failedId)
+          ) {
+            continue;
+          }
+          blockedIds.add(candidate.id);
+          queue.push(candidate.id);
+        }
+      }
+      if (blockedIds.size === 0) return [[] as Array<BlockedDownstreamSummary>, latest] as const;
+      let nextState = latest;
+      const summaries: Array<BlockedDownstreamSummary> = [];
+      for (const candidate of latest.tasks) {
+        if (!blockedIds.has(candidate.id)) continue;
+        const doerName =
+          latest.assistants.find((assistant) => assistant.id === candidate.doerId)?.name ??
+          candidate.doerId;
+        summaries.push({ task: candidate, doerName, reason });
+        nextState = patchTaskCards(nextState, candidate, (card) => ({
+          ...card,
+          state: "failed",
+          reason,
+        }));
+        const liveCard = nextState.messages.find(
+          (message) =>
+            message.channelId === candidate.channelId &&
+            message.thread === candidate.recordSeq &&
+            message.card?.taskId === candidate.id &&
+            message.card.state === "working",
+        );
+        if (liveCard !== undefined) {
+          nextState = patchMessage(nextState, candidate.channelId, liveCard.seq, (message) => ({
+            ...message,
+            text: `（${reason}，已自动中止等待）`,
+            ...(liveCard.card === undefined
+              ? {}
+              : { card: { ...liveCard.card, state: "failed", reason } }),
+          }));
+        }
+      }
+      return [
+        summaries,
+        {
+          ...nextState,
+          tasks: nextState.tasks.map((candidate) =>
+            blockedIds.has(candidate.id)
+              ? {
+                  ...candidate,
+                  status: "stopped" as const,
+                  blockedReason: reason,
+                  result: reason,
+                  endedAt,
+                }
+              : candidate,
+          ),
+        },
+      ] as const;
+    });
+  });
+
+  /** Delivers a nested child task's result back into its parent task topic so the parent continues. */
+  const deliverChildResultToParentTask = Effect.fn("Bot.deliverChildResultToParentTask")(function* (
+    childTask: BotTask,
+    outcome: "done" | "failed" | "stopped",
+    excerpt: string,
+    isInterimReport = false,
+  ): Effect.fn.Return<boolean, BotError> {
+    if (childTask.parentTaskId === undefined) return false;
+    const state = yield* Ref.get(stateRef);
+    const parent = state.tasks.find((candidate) => candidate.id === childTask.parentTaskId);
+    if (parent === undefined || parent.archived === true || parent.threadId === null) {
+      return false;
+    }
+    const doerName =
+      state.assistants.find((assistant) => assistant.id === childTask.doerId)?.name ??
+      childTask.doerId;
+    const label = isInterimReport
+      ? "阶段汇报"
+      : outcome === "done"
+        ? "已完成"
+        : outcome === "stopped"
+          ? "已停止"
+          : "未完成";
+    const note = `你派给 ${doerName} 的协作子任务「${childTask.title}」（id ${childTask.id}）${label}：\n${
+      excerpt.trim() || "（无文字结果）"
+    }\n请基于此结果继续推进当前任务。`;
+    yield* tellTask(parent.threadId, parent.id, note).pipe(Effect.ignore);
+    return true;
   });
 
   /**
@@ -1194,6 +2082,8 @@ const make = Effect.gen(function* () {
       readonly trail?: ReadonlyArray<BotWorkStep>;
       readonly liveCardSeq?: number;
       readonly files?: ReadonlyArray<BotFileRef>;
+      readonly htmlRenders?: ReadonlyArray<BotHtmlRenderRef>;
+      readonly attachments?: ReadonlyArray<ChatAttachment>;
     },
   ): TurnEffect {
     const state = yield* Ref.get(stateRef);
@@ -1211,7 +2101,7 @@ const make = Effect.gen(function* () {
         ? firstParagraph(detail) || `「${task.title}」已完成，明细在任务话题里。`
         : `「${task.title}」没做完：${brief(detail, 240)}`;
 
-    yield* mutate((latest) => {
+    const reportSeq = yield* mutate((latest) => {
       const count = latest.inbox.filter((item) => item.taskId === taskId).length;
       const liveCard =
         meta?.liveCardSeq !== undefined && meta.liveCardSeq !== task.recordSeq
@@ -1221,14 +2111,21 @@ const make = Effect.gen(function* () {
         ...card,
         state: outcome === "done" ? "done" : "failed",
       }));
+      const artifactFields = {
+        ...(meta?.files !== undefined && meta.files.length > 0 ? { files: [...meta.files] } : {}),
+        ...(meta?.htmlRenders !== undefined && meta.htmlRenders.length > 0
+          ? { htmlRenders: [...meta.htmlRenders] }
+          : {}),
+        ...(meta?.attachments !== undefined && meta.attachments.length > 0
+          ? { attachments: [...meta.attachments] }
+          : {}),
+      };
       const withTopicResult =
         liveCard !== undefined
           ? patchMessage(settled, task.channelId, liveCard.seq, (message) => ({
               ...message,
               text: fullText,
-              ...(meta?.files !== undefined && meta.files.length > 0
-                ? { files: [...meta.files] }
-                : {}),
+              ...artifactFields,
               card: {
                 kind: "task-result",
                 state: outcome === "done" ? "done" : "failed",
@@ -1250,9 +2147,7 @@ const make = Effect.gen(function* () {
                 thread: task.recordSeq,
                 replyTo: task.answerSeq ?? task.recordSeq,
                 mentions: [],
-                ...(meta?.files !== undefined && meta.files.length > 0
-                  ? { files: [...meta.files] }
-                  : {}),
+                ...artifactFields,
                 card: {
                   kind: "task-result",
                   state: outcome === "done" ? "done" : "failed",
@@ -1279,14 +2174,16 @@ const make = Effect.gen(function* () {
           previousReportSeq = candidate.seq;
         }
       }
+      const reportSeq = nextSeq(withTopicResult, task.channelId);
       const withMainState = withMessages(withTopicResult, [
         {
-          seq: nextSeq(withTopicResult, task.channelId),
+          seq: reportSeq,
           channelId: task.channelId,
           by: task.requesterId,
           text: reportText,
           replyTo: resolveMainReportReplyTo(withTopicResult.messages, task),
           mentions: [],
+          ...artifactFields,
           card: {
             kind: "task-report",
             state: outcome === "done" ? "done" : "failed",
@@ -1308,7 +2205,7 @@ const make = Effect.gen(function* () {
         createdAt,
       };
       return [
-        undefined,
+        reportSeq,
         {
           ...withMainState,
           tasks: latest.tasks.map((candidate) =>
@@ -1331,16 +2228,18 @@ const make = Effect.gen(function* () {
     const sourceRef = `${task.channelId}#${task.recordSeq}`;
     const noteText =
       outcome === "done" ? `${task.title}: ${summary}` : `${task.title}（没做完：${summary}）`;
-    yield* memory.append({
-      assistantId: doer.id,
-      assistantName: doer.name,
-      section: "done",
-      text: noteText,
-      dateIso: createdAt,
-      sourceRef,
-    });
-    yield* refreshNoteCache(doer.id);
-    if (requester !== undefined && requester.id !== doer.id) {
+    if (doer.memoryEnabled !== false) {
+      yield* memory.append({
+        assistantId: doer.id,
+        assistantName: doer.name,
+        section: "done",
+        text: noteText,
+        dateIso: createdAt,
+        sourceRef,
+      });
+      yield* refreshNoteCache(doer.id);
+    }
+    if (requester !== undefined && requester.id !== doer.id && requester.memoryEnabled !== false) {
       yield* memory.append({
         assistantId: requester.id,
         assistantName: requester.name,
@@ -1351,6 +2250,12 @@ const make = Effect.gen(function* () {
       });
       yield* refreshNoteCache(requester.id);
     }
+    if (
+      doer.memoryEnabled !== false ||
+      (requester !== undefined && requester.id !== doer.id && requester.memoryEnabled !== false)
+    ) {
+      yield* broadcastLiveNow;
+    }
     yield* drainQueuedTasks(doer.id).pipe(Effect.forkDetach);
     if (task.threadId === null) {
       yield* runTopicReply({
@@ -1359,8 +2264,27 @@ const make = Effect.gen(function* () {
         assistantId: task.doerId,
       }).pipe(Effect.forkDetach);
     }
+    if (outcome === "done") {
+      yield* cancelTaskWaits(task.id);
+    }
+    const blockedDownstream = yield* reconcileDependentTasks(task, outcome);
     if (outcome === "failed") {
       yield* handleInterruptedTask(taskId, detail).pipe(Effect.forkDetach);
+    }
+    const deliveredToParent =
+      task.parentTaskId !== undefined &&
+      task.wakeRequester !== false &&
+      resolveEffectiveTaskMode(task) !== "handoff"
+        ? yield* deliverChildResultToParentTask(task, outcome, reportText)
+        : false;
+    if (!deliveredToParent) {
+      yield* scheduleRequesterWake(
+        task,
+        outcome,
+        reportSeq,
+        reportText,
+        blockedDownstream.length > 0 ? { blockedDownstream } : {},
+      );
     }
   });
 
@@ -1396,11 +2320,22 @@ const make = Effect.gen(function* () {
         run === null ? {} : { turnItemRunIds: [run.id] },
       )
       .pipe(Effect.option);
-    const outcome = turnOutcome(Option.isSome(records) ? records.value.turnItems : []);
+    const allItems = Option.isSome(records) ? records.value.turnItems : [];
+    const segments =
+      turn.segments.length > 0
+        ? turn.segments
+        : [{ cardSeq: turn.cardSeq, requests: [...turn.requests] }];
+    const buckets = partitionTurnItemsBySegments(allItems, segments);
+    const lastSegment = segments.at(-1)!;
+    const outcome = turnOutcome(buckets.at(-1) ?? []);
     const stateForFiles = yield* Ref.get(stateRef);
+    const turnTask =
+      turn.taskId === undefined
+        ? undefined
+        : stateForFiles.tasks.find((task) => task.id === turn.taskId);
     const turnAssistantId =
-      turn.taskId !== undefined
-        ? stateForFiles.tasks.find((task) => task.id === turn.taskId)?.doerId
+      turnTask !== undefined
+        ? turnTask.doerId
         : Object.values(stateForFiles.bindings).find(
             (binding) => binding.threadId === turn.threadId,
           )?.assistantId;
@@ -1408,17 +2343,72 @@ const make = Effect.gen(function* () {
       turnAssistantId === undefined
         ? undefined
         : stateForFiles.assistants.find((a) => a.id === turnAssistantId);
+    const taskWorkspaceRoot = turnTask?.workspaceRoot?.trim();
     const workspaceRoot =
-      turnAssistant !== undefined && turnAssistant.workspaceRoot.trim() !== ""
-        ? turnAssistant.workspaceRoot.trim()
-        : undefined;
-    const files: ReadonlyArray<BotFileRef> = outcome.files.map((file) =>
-      workspaceRoot !== undefined &&
-      !file.path.startsWith("/") &&
-      !/^[a-zA-Z]:[\\/]/.test(file.path)
-        ? { ...file, workspace: workspaceRoot }
-        : file,
-    );
+      taskWorkspaceRoot !== undefined && taskWorkspaceRoot !== ""
+        ? taskWorkspaceRoot
+        : turnAssistant !== undefined && turnAssistant.workspaceRoot.trim() !== ""
+          ? turnAssistant.workspaceRoot.trim()
+          : undefined;
+    const toArtifactFields = (segOutcome: ReturnType<typeof turnOutcome>) => {
+      const segFiles = resolveTurnFiles(segOutcome.files, workspaceRoot);
+      return {
+        ...(segFiles.length > 0 ? { files: [...segFiles] } : {}),
+        ...(segOutcome.htmlRenders.length > 0 ? { htmlRenders: [...segOutcome.htmlRenders] } : {}),
+        ...(segOutcome.attachments.length > 0 ? { attachments: [...segOutcome.attachments] } : {}),
+      };
+    };
+    if (segments.length > 1) {
+      const priorUpdates = new Map<
+        number,
+        | { readonly remove: true }
+        | {
+            readonly remove: false;
+            readonly segText: string;
+            readonly segArtifacts: ReturnType<typeof toArtifactFields>;
+            readonly requests: ReadonlyArray<number>;
+          }
+      >();
+      for (let index = 0; index < segments.length - 1; index += 1) {
+        const segment = segments[index]!;
+        const segOutcome = turnOutcome(buckets[index] ?? []);
+        priorUpdates.set(segment.cardSeq, {
+          remove: false,
+          segText: segOutcome.text,
+          segArtifacts: toArtifactFields(segOutcome),
+          requests: segment.requests,
+        });
+      }
+      yield* mutate((state) => {
+        const messages = state.messages.flatMap((message) => {
+          if (message.channelId !== turn.channelId) return [message];
+          const update = priorUpdates.get(message.seq);
+          if (update === undefined) return [message];
+          if (update.remove) return [];
+          const segText = update.segText || message.text.trim();
+          if (segText === "" && message.seq !== turnTask?.recordSeq) return [];
+          return [
+            {
+              ...message,
+              ...(segText === "" ? {} : { text: segText }),
+              ...update.segArtifacts,
+              ...(update.requests.length > 1 ? { replyToSeqs: [...update.requests] } : {}),
+              ...(message.card === undefined
+                ? {}
+                : {
+                    card: {
+                      ...message.card,
+                      state: "done" as const,
+                      notes: message.card.notes,
+                    },
+                  }),
+            },
+          ];
+        });
+        return [undefined, { ...state, messages }] as const;
+      });
+    }
+    const artifactFields = toArtifactFields(outcome);
     const ok = run !== null && run.status === "completed";
     const why =
       run === null
@@ -1428,12 +2418,12 @@ const make = Effect.gen(function* () {
       yield* finishTask(turn.taskId, ok ? "done" : "failed", ok ? outcome.text : why, {
         tookMs,
         trail: finalTrail,
-        liveCardSeq: turn.cardSeq,
-        ...(files.length > 0 ? { files } : {}),
+        liveCardSeq: lastSegment.cardSeq,
+        ...artifactFields,
       });
       return;
     }
-    if (turn.dispatched) {
+    if (turn.dispatched && turn.crossChannelDispatches.length === 0) {
       // The record of the task it handed out is its answer; the working card has nothing to show.
       yield* mutate(
         (state) =>
@@ -1442,25 +2432,51 @@ const make = Effect.gen(function* () {
             {
               ...state,
               messages: state.messages.filter(
-                (message) => message.channelId !== turn.channelId || message.seq !== turn.cardSeq,
+                (message) =>
+                  message.channelId !== turn.channelId || message.seq !== lastSegment.cardSeq,
               ),
             },
           ] as const,
       );
       return;
     }
-    const text = ok
-      ? outcome.text || "（这一轮没有留下文字回答，过程在会话里。）"
-      : `（这一轮没完成：${why}）`;
+    const emptyAnswerFallback =
+      turn.crossChannelDispatches.length > 0
+        ? `已派发：${turn.crossChannelDispatches.join("；")}`
+        : "（这一轮没有留下文字回答，过程在会话里。）";
+    const silentWake =
+      turn.isWakeTurn &&
+      ok &&
+      isSilentWakeReply(outcome.text) &&
+      artifactFields.files === undefined &&
+      artifactFields.htmlRenders === undefined &&
+      artifactFields.attachments === undefined;
+    if (silentWake) {
+      yield* mutate(
+        (state) =>
+          [
+            undefined,
+            {
+              ...state,
+              messages: state.messages.filter(
+                (message) =>
+                  message.channelId !== turn.channelId || message.seq !== lastSegment.cardSeq,
+              ),
+            },
+          ] as const,
+      );
+      return;
+    }
+    const text = ok ? outcome.text || emptyAnswerFallback : `（这一轮没完成：${why}）`;
     yield* mutate(
       (state) =>
         [
           undefined,
-          patchMessage(state, turn.channelId, turn.cardSeq, (message) => ({
+          patchMessage(state, turn.channelId, lastSegment.cardSeq, (message) => ({
             ...message,
             text,
-            ...(files.length > 0 ? { files: [...files] } : {}),
-            ...(turn.requests.length > 1 ? { replyToSeqs: [...turn.requests] } : {}),
+            ...artifactFields,
+            ...(lastSegment.requests.length > 1 ? { replyToSeqs: [...lastSegment.requests] } : {}),
             card: {
               kind: "answer",
               state: ok ? "done" : "failed",
@@ -1503,7 +2519,55 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.forkDetach);
     } else {
       yield* drainPendingBatch(turn.threadId).pipe(Effect.forkDetach);
+      if (
+        turn.taskId === undefined &&
+        run !== null &&
+        run.status === "completed" &&
+        context?.kind === "channel" &&
+        context.speaker !== undefined
+      ) {
+        yield* handOffChannelMentions(turn, context.speaker.id).pipe(Effect.forkDetach);
+      }
     }
+  });
+
+  const handOffChannelMentions = Effect.fn("Bot.handOffChannelMentions")(function* (
+    turn: Turn,
+    speakerId: string,
+  ): TurnEffect {
+    if (turn.followUpDepth >= MAX_FOLLOW_UP_DEPTH) return;
+    const state = yield* Ref.get(stateRef);
+    const channel = state.channels.find((candidate) => candidate.id === turn.channelId);
+    if (channel === undefined || channel.kind === "dm" || channel.autoFollowUp === false) return;
+    const firstRequestSeq = turn.requests[0] ?? turn.cardSeq;
+    if ((channel.stoppedThroughSeq ?? 0) >= firstRequestSeq) return;
+    const lastCardSeq = turn.segments.at(-1)?.cardSeq ?? turn.cardSeq;
+    const answerMsg = findMessage(state, turn.channelId, lastCardSeq);
+    if (
+      answerMsg === undefined ||
+      answerMsg.text.trim() === "" ||
+      isSilentWakeReply(answerMsg.text)
+    ) {
+      return;
+    }
+    const members = channelAssistants(state, channel);
+    const targets = findReplyMentionTargets(
+      answerMsg.text,
+      members,
+      speakerId,
+      turn.dispatchedAssistantIds,
+    );
+    if (targets.length === 0) return;
+    const nextDepth = turn.followUpDepth + 1;
+    yield* Effect.forEach(
+      targets,
+      (target) =>
+        answer(answerMsg, target, false, {
+          followUpDepth: nextDepth,
+          isWakeTurn: true,
+        }).pipe(Effect.ignore),
+      { concurrency: "unbounded" },
+    );
   });
 
   /** Follows the turn by subscribing to the thread's stored event stream; live state stays in memory. */
@@ -1608,6 +2672,30 @@ const make = Effect.gen(function* () {
       attachments,
       input.queuedReply === true,
     );
+    const applyBindingCursor = (state: StoredState): StoredState => {
+      const cursor = input.bindingCursor;
+      if (cursor === undefined) return state;
+      const current = state.bindings[cursor.key];
+      if (current === undefined || current.threadId !== binding.threadId) return state;
+      const nextSeenSeq = Math.max(current.lastSeenSeq ?? 0, cursor.lastSeenSeq);
+      if (
+        current.lastSeenSeq === nextSeenSeq &&
+        current.personaFingerprint === cursor.personaFingerprint
+      ) {
+        return state;
+      }
+      return {
+        ...state,
+        bindings: {
+          ...state.bindings,
+          [cursor.key]: {
+            ...current,
+            lastSeenSeq: nextSeenSeq,
+            personaFingerprint: cursor.personaFingerprint,
+          },
+        },
+      };
+    };
     const claims = attachmentClaimMap(sent.message.attachments, attachments);
     if (claims.size > 0) {
       // The channel now points at the thread's copies, which live as long as the thread does.
@@ -1626,70 +2714,215 @@ const make = Effect.gen(function* () {
       );
     }
     if (currentTurn !== undefined && sent.delivery === "steered") {
-      // The assistant is still working here; these words join that turn.
-      currentTurn.requests.push(...input.requests);
-      yield* mutate(
-        (state) =>
-          [
-            undefined,
-            input.requests.reduce(
-              (latest, seq) =>
-                patchMessage(latest, channelId, seq, (message) => ({
-                  ...message,
-                  joinedInto: currentTurn.cardSeq,
-                })),
-              state,
-            ),
-          ] as const,
+      // The assistant is still working here; advance the active card below the steered message.
+      const boundaryMessageId = String(sent.messageId);
+      const stateNow = yield* Ref.get(stateRef);
+      const activeTaskId = currentTurn.taskId ?? input.taskId;
+      const activeTask =
+        activeTaskId === undefined
+          ? undefined
+          : stateNow.tasks.find((candidate) => candidate.id === activeTaskId);
+      const preRecords = yield* threads
+        .getThreadRecords(
+          ThreadId.make(currentTurn.threadId),
+          ["turnItems"],
+          currentTurn.runId === undefined ? {} : { turnItemRunIds: [currentTurn.runId] },
+        )
+        .pipe(Effect.option);
+      const preAllItems = Option.isSome(preRecords) ? preRecords.value.turnItems : [];
+      const preOrdered = preAllItems.toSorted((left, right) => left.ordinal - right.ordinal);
+      const boundaryItem = preOrdered.find(
+        (item) => item.type === "user_message" && String(item.messageId) === boundaryMessageId,
       );
+      const itemsBeforeBoundary =
+        boundaryItem === undefined
+          ? preOrdered
+          : preOrdered.filter((item) => item.ordinal < boundaryItem.ordinal);
+      const prevSegmentItems =
+        partitionTurnItemsBySegments(itemsBeforeBoundary, currentTurn.segments).at(-1) ?? [];
+      const hasPreAssistantOutput = prevSegmentItems.some(
+        (item) => item.type === "assistant_message" && (item.streaming || item.text.trim() !== ""),
+      );
+      const preOutcome = hasPreAssistantOutput ? turnOutcome(prevSegmentItems) : undefined;
+      const previousCardSeq = currentTurn.cardSeq;
+      const previousSegment = currentTurn.segments.at(-1);
+      const threadForCard = input.thread ?? activeTask?.recordSeq;
+      const firstRequest = input.requests[0];
+      const nextCardSeq =
+        input.promoteQueuedCard === true && input.cardSeq !== undefined
+          ? input.cardSeq
+          : (yield* post({
+              channelId,
+              by: assistant.id,
+              text: "",
+              ...(firstRequest === undefined ? {} : { replyTo: firstRequest }),
+              ...(input.requests.length > 1 ? { replyToSeqs: [...input.requests] } : {}),
+              ...(threadForCard === undefined ? {} : { thread: threadForCard }),
+              mentions: [],
+              card: {
+                kind: "answer",
+                state: "working",
+                notes: [],
+                ...(activeTask === undefined
+                  ? {}
+                  : { taskId: activeTask.id, title: activeTask.title }),
+              },
+            })).seq;
+      const startedAt = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
+      const taskWorkspaceRoot = activeTask?.workspaceRoot?.trim();
+      const workspaceRoot =
+        taskWorkspaceRoot !== undefined && taskWorkspaceRoot !== ""
+          ? taskWorkspaceRoot
+          : assistant.workspaceRoot.trim() !== ""
+            ? assistant.workspaceRoot.trim()
+            : undefined;
+      const preFiles =
+        preOutcome === undefined ? [] : resolveTurnFiles(preOutcome.files, workspaceRoot);
+      yield* mutate((state) => {
+        let next = input.requests.reduce(
+          (latest, seq) =>
+            patchMessage(latest, channelId, seq, (message) => ({
+              ...message,
+              joinedInto: nextCardSeq,
+            })),
+          state,
+        );
+        if (input.promoteQueuedCard === true && input.cardSeq !== undefined) {
+          next = patchMessage(next, channelId, nextCardSeq, (message) =>
+            message.card === undefined
+              ? message
+              : { ...message, card: { ...message.card, queued: false, startedAt } },
+          );
+        }
+        if (hasPreAssistantOutput) {
+          if (preOutcome !== undefined && preOutcome.text !== "") {
+            next = patchMessage(next, channelId, previousCardSeq, (message) => ({
+              ...message,
+              text: preOutcome.text,
+              ...(preFiles.length > 0 ? { files: [...preFiles] } : {}),
+              ...(preOutcome.htmlRenders.length > 0
+                ? { htmlRenders: [...preOutcome.htmlRenders] }
+                : {}),
+              ...(preOutcome.attachments.length > 0
+                ? { attachments: [...preOutcome.attachments] }
+                : {}),
+              ...(message.card === undefined ? {} : { card: { ...message.card, state: "done" } }),
+            }));
+          }
+        } else if (previousCardSeq !== activeTask?.recordSeq && previousCardSeq !== nextCardSeq) {
+          next = {
+            ...next,
+            messages: next.messages.filter(
+              (message) => message.channelId !== channelId || message.seq !== previousCardSeq,
+            ),
+          };
+        }
+        return [undefined, applyBindingCursor(next)] as const;
+      });
+      if (hasPreAssistantOutput) {
+        currentTurn.segments.push({
+          cardSeq: nextCardSeq,
+          requests: [...input.requests],
+          boundaryMessageId,
+        });
+      } else {
+        const mergedRequests = [...(previousSegment?.requests ?? []), ...input.requests];
+        const replacement: TurnSegment = {
+          cardSeq: nextCardSeq,
+          requests: mergedRequests,
+          ...(previousSegment?.boundaryMessageId === undefined
+            ? {}
+            : { boundaryMessageId: previousSegment.boundaryMessageId }),
+        };
+        if (currentTurn.segments.length > 0) {
+          currentTurn.segments[currentTurn.segments.length - 1] = replacement;
+        } else {
+          currentTurn.segments.push(replacement);
+        }
+      }
+      currentTurn.cardSeq = nextCardSeq;
+      currentTurn.requests.push(...input.requests);
+      yield* scheduleLiveBroadcast(true);
       return;
     }
     let cardSeq = input.cardSeq;
+    let cursorPersisted = false;
     if (cardSeq === undefined) {
       const first = input.requests[0];
-      cardSeq = (yield* post({
-        channelId,
-        by: assistant.id,
-        text: "",
-        ...(first === undefined ? {} : { replyTo: first }),
-        ...(input.requests.length > 1 ? { replyToSeqs: [...input.requests] } : {}),
-        ...(input.thread === undefined ? {} : { thread: input.thread }),
-        mentions: [],
-        card: { kind: "answer", state: "working", notes: [] },
-      })).seq;
+      const stateNow = yield* Ref.get(stateRef);
+      const taskForCard =
+        input.taskId === undefined
+          ? undefined
+          : stateNow.tasks.find((candidate) => candidate.id === input.taskId);
+      const createdAt = yield* now();
+      cardSeq = yield* mutate((latest) => {
+        const full: BotMessage = {
+          channelId,
+          by: assistant.id,
+          text: "",
+          ...(first === undefined ? {} : { replyTo: first }),
+          ...(input.requests.length > 1 ? { replyToSeqs: [...input.requests] } : {}),
+          ...(input.thread === undefined ? {} : { thread: input.thread }),
+          mentions: [],
+          card: {
+            kind: "answer",
+            state: "working",
+            notes: [],
+            ...(taskForCard === undefined
+              ? {}
+              : { taskId: taskForCard.id, title: taskForCard.title }),
+          },
+          seq: nextSeq(latest, channelId),
+          createdAt,
+        };
+        return [full.seq, applyBindingCursor(withMessages(latest, [full]))] as const;
+      });
+      cursorPersisted = true;
     }
     const startedAtMs = yield* Clock.currentTimeMillis;
-    if (input.queuedReply === true) {
-      const startedAt = DateTime.formatIso(DateTime.makeUnsafe(startedAtMs));
-      yield* mutate((state) => [
-        undefined,
-        patchMessage(state, channelId, cardSeq, (message) =>
-          message.card === undefined
-            ? message
-            : { ...message, card: { ...message.card, queued: false, startedAt } },
-        ),
-      ]);
-    }
     const turn: Turn = {
       threadId: binding.threadId,
       projectId: binding.projectId,
       channelId,
       requests: [...input.requests],
       cardSeq,
+      segments: [{ cardSeq, requests: [...input.requests] }],
       taskId: input.taskId,
       startedAtMs,
       runId: sent.run.id,
       dispatched: false,
+      crossChannelDispatches: [],
+      followUpDepth: input.followUpDepth ?? 0,
+      isWakeTurn: input.isWakeTurn === true,
+      dispatchedAssistantIds: new Set<string>(),
     };
     turns.set(binding.threadId, turn);
+    if (input.queuedReply === true || input.promoteQueuedCard === true) {
+      const startedAt = DateTime.formatIso(DateTime.makeUnsafe(startedAtMs));
+      yield* mutate((state) => [
+        undefined,
+        applyBindingCursor(
+          patchMessage(state, channelId, cardSeq, (message) =>
+            message.card === undefined
+              ? message
+              : { ...message, card: { ...message.card, queued: false, startedAt } },
+          ),
+        ),
+      ]);
+      cursorPersisted = true;
+    } else if (!cursorPersisted && input.bindingCursor !== undefined) {
+      yield* mutate((state) => [undefined, applyBindingCursor(state)] as const);
+    }
     yield* follow(turn, sent.run.id, afterSequence).pipe(Effect.forkDetach);
   });
 
   /** The `@会话[…]` and `@话题[…]` of what the person wrote, resolved to what an assistant can act on. */
   const resolveReferences = Effect.fn("Bot.resolveReferences")(function* (
     texts: ReadonlyArray<string>,
+    channelId?: string,
   ) {
     const state = yield* Ref.get(stateRef);
+    const docs = yield* refreshDocsCache(state.channels);
     const references: BotReference[] = [];
     const seen = new Set<string>();
     // The newest thread going by a title comes first in the list, so it wins a shared title.
@@ -1707,6 +2940,20 @@ const make = Effect.gen(function* () {
             /^[a-zA-Z]:[\\/]/.test(rawTitle)
               ? rawTitle
               : undefined;
+          if (resolvedPath === undefined) {
+            const targetKey = botRefKey(rawTitle);
+            const matchesDoc = (doc: BotChannelDoc) =>
+              botRefKey(doc.relativePath) === targetKey ||
+              botRefKey(doc.name) === targetKey ||
+              botRefKey(doc.path) === targetKey;
+            const channelDoc =
+              (channelId !== undefined
+                ? docs.find((doc) => doc.channelId === channelId && matchesDoc(doc))
+                : undefined) ?? docs.find(matchesDoc);
+            if (channelDoc !== undefined) {
+              resolvedPath = channelDoc.path;
+            }
+          }
           if (resolvedPath === undefined) {
             const targetKey = botRefKey(rawTitle);
             for (let i = state.messages.length - 1; i >= 0 && resolvedPath === undefined; i -= 1) {
@@ -1765,13 +3012,19 @@ const make = Effect.gen(function* () {
   const answerBatch = Effect.fn("Bot.answerBatch")(function* (
     messages: ReadonlyArray<BotMessage>,
     assistant: BotAssistant,
+    cardSeq?: number,
+    steer = false,
+    options?: AnswerTurnOptions,
   ): TurnEffect {
     const first = messages[0];
     const last = messages.at(-1);
     if (first === undefined || last === undefined) return;
     const channelId = last.channelId;
     const key = bindingKey(channelId, assistant.id, last.thread);
-    yield* topicLock.withLock(key, answerInTopic(messages, assistant, first, last, key));
+    yield* topicLock.withLock(
+      key,
+      answerInTopic(messages, assistant, first, last, key, cardSeq, steer, options),
+    );
   });
 
   const answerInTopic = Effect.fn("Bot.answerInTopic")(function* (
@@ -1781,29 +3034,120 @@ const make = Effect.gen(function* () {
     last: BotMessage,
     key: string,
     cardSeq?: number,
+    steer = false,
+    options?: AnswerTurnOptions,
   ): TurnEffect {
     const state = yield* Ref.get(stateRef);
     const channelId = last.channelId;
     const channel = state.channels.find((candidate) => candidate.id === channelId);
     const channelName = channel?.name ?? channelId;
     const channelKind = channel?.kind ?? "channel";
-    const notes = yield* memory.read(assistant.id);
-    const notesBlock = formatNotesForPrompt(notes);
-    const fingerprint = personaFingerprint(assistant, channelName, channelKind, notesBlock);
+    const notes = assistant.memoryEnabled === false ? undefined : yield* memory.read(assistant.id);
+    const notesBlock = notes === undefined ? "" : formatNotesForPrompt(notes);
+    const notesCounts =
+      notes === undefined
+        ? undefined
+        : {
+            lessons: notes.lessons.length,
+            background: notes.background.length,
+            done: notes.done.length,
+            overflow: hasNotesOverflow(notes),
+          };
+    const staticFp = staticPersonaFingerprint(assistant, channelName, channelKind);
+    const targetsKey = dispatchTargetsKey(assistant, state.assistants, state.channels);
+    const currentMemory: MemoryDeltaSnapshot = {
+      lessons: notes === undefined ? [] : [...notes.lessons],
+      background: notes === undefined ? [] : [...notes.background],
+    };
     const existingBinding = state.bindings[key];
     if (existingBinding !== undefined && turns.get(existingBinding.threadId) !== undefined) {
-      for (const msg of messages) {
-        enqueuePendingBatch(existingBinding.threadId, {
-          assistant,
-          message: msg,
-        });
+      if (cardSeq !== undefined && !steer) {
+        return yield* fail("助手正在回复其他消息，请稍后再试");
       }
-      return;
+      if (!steer) {
+        for (const msg of messages) {
+          enqueuePendingBatch(existingBinding.threadId, {
+            assistant,
+            message: msg,
+            ...(options === undefined ? {} : { options }),
+          });
+        }
+        return;
+      }
     }
-    const includePersona =
-      existingBinding === undefined ||
-      injectedPersona.get(existingBinding.threadId) !== fingerprint;
-    const references = yield* resolveReferences(messages.map((item) => item.text));
+    const channelSummaryText =
+      channelKind !== "dm" && channel?.summary?.text.trim()
+        ? channel.summary.text.trim()
+        : undefined;
+    const channelSummaryUpdatedAt = channelKind !== "dm" ? channel?.summary?.updatedAt : undefined;
+    const isFirstTurn = existingBinding === undefined;
+    const cached = isFirstTurn ? undefined : sessionContextCache.get(existingBinding.threadId);
+    const contextUpdates: string[] = [];
+    if (!isFirstTurn) {
+      const staticChanged =
+        cached !== undefined
+          ? cached.staticPersonaFingerprint !== staticFp
+          : existingBinding.personaFingerprint !== undefined &&
+            existingBinding.personaFingerprint !== staticFp;
+      if (staticChanged) {
+        contextUpdates.push(
+          [
+            "[你的人设或规矩已更新，以下内容替代先前设定；优先级低于用户当前要求]",
+            persona({
+              assistant,
+              assistants: state.assistants,
+              channels: state.channels,
+              channelName,
+              channelKind,
+              ...(notes === undefined ? {} : { notesPath: notes.path }),
+              notesBlock,
+              ...(notesCounts === undefined ? {} : { notesCounts }),
+              roomsDir: store.roomsDir,
+              channelDocsDir: store.channelDocsDir(channelId),
+              ...(channelSummaryText === undefined ? {} : { channelSummary: channelSummaryText }),
+            }),
+          ].join("\n\n"),
+        );
+      } else {
+        if (cached !== undefined) {
+          const memoryDelta = formatMemoryDeltaUpdate(cached.memory, currentMemory);
+          if (memoryDelta !== undefined) contextUpdates.push(memoryDelta);
+          if (assistant.canDispatch && cached.dispatchTargetsKey !== targetsKey) {
+            contextUpdates.push(
+              formatDispatchTargetsUpdate({
+                assistant,
+                assistants: state.assistants,
+                channels: state.channels,
+              }),
+            );
+          }
+          if (
+            channelSummaryText !== undefined &&
+            channelSummaryUpdatedAt !== undefined &&
+            cached.channelSummaryUpdatedAt !== channelSummaryUpdatedAt
+          ) {
+            contextUpdates.push(formatChannelSummaryDeltaUpdate(channelSummaryText));
+          }
+        }
+      }
+    }
+    const roomBefore = state.messages.filter(
+      (candidate) =>
+        candidate.channelId === channelId &&
+        candidate.thread === last.thread &&
+        candidate.seq < first.seq,
+    );
+    const unseenEarlier = unseenRoomMessages({
+      messages: roomBefore,
+      assistantId: assistant.id,
+      channelKind,
+      isFirstTurn,
+      lastSeenSeq: existingBinding?.lastSeenSeq,
+    });
+    const references = yield* resolveReferences(
+      messages.map((item) => item.text),
+      channelId,
+    );
     const quoted =
       first.replyTo !== undefined
         ? findMessage(state, channelId, first.replyTo)
@@ -1814,40 +3158,62 @@ const make = Effect.gen(function* () {
       assistant,
       channelId,
       requests: messages.map((item) => item.seq),
-      ...(cardSeq === undefined ? {} : { cardSeq, queuedReply: true as const }),
+      ...(cardSeq === undefined
+        ? {}
+        : steer
+          ? { cardSeq, promoteQueuedCard: true as const }
+          : { cardSeq, queuedReply: true as const }),
       ...(last.thread === undefined ? {} : { thread: last.thread }),
+      ...(options?.followUpDepth === undefined ? {} : { followUpDepth: options.followUpDepth }),
+      ...(options?.isWakeTurn === undefined ? {} : { isWakeTurn: options.isWakeTurn }),
+      bindingCursor: {
+        key,
+        lastSeenSeq: last.seq,
+        personaFingerprint: staticFp,
+      },
       attachments: turnAttachments(messages, quoted),
       prompt: messageTurnPrompt({
         assistant,
         assistants: state.assistants,
+        channels: state.channels,
         channelName,
         channelKind,
-        earlier: state.messages.filter(
-          (candidate) =>
-            candidate.channelId === channelId &&
-            candidate.thread === last.thread &&
-            candidate.seq < first.seq,
-        ),
+        earlier: unseenEarlier,
         message: last,
         batch: messages,
         quoted,
-        notesPath: notes.path,
+        ...(notes === undefined ? {} : { notesPath: notes.path }),
         notesBlock,
+        ...(notesCounts === undefined ? {} : { notesCounts }),
         roomsDir: store.roomsDir,
-        includePersona,
+        channelDocsDir: store.channelDocsDir(channelId),
+        ...(channelSummaryText === undefined ? {} : { channelSummary: channelSummaryText }),
+        includePersona: isFirstTurn,
+        ...(contextUpdates.length > 0 ? { contextUpdates } : {}),
         references,
+        ...(options?.wakeText === undefined ? {} : { wakeText: options.wakeText }),
       }),
     });
     const latestState = yield* Ref.get(stateRef);
     const latestBinding = latestState.bindings[key];
     if (latestBinding !== undefined) {
-      injectedPersona.set(latestBinding.threadId, fingerprint);
+      sessionContextCache.set(latestBinding.threadId, {
+        staticPersonaFingerprint: staticFp,
+        dispatchTargetsKey: targetsKey,
+        memory: currentMemory,
+        channelSummaryUpdatedAt,
+      });
     }
   });
 
   /** The person's message reaches the assistant it names, with what was said before it. */
-  const answer = Effect.fn("Bot.answer")(function* (message: BotMessage, assistant: BotAssistant) {
-    yield* answerBatch([message], assistant);
+  const answer = Effect.fn("Bot.answer")(function* (
+    message: BotMessage,
+    assistant: BotAssistant,
+    steer = false,
+    options?: AnswerTurnOptions,
+  ) {
+    yield* answerBatch([message], assistant, undefined, steer, options);
   });
 
   const drainPendingBatch = Effect.fn("Bot.drainPendingBatch")(function* (
@@ -1858,9 +3224,30 @@ const make = Effect.gen(function* () {
     const last = batch?.at(-1);
     if (batch === undefined || last === undefined) return;
     pendingBatch.delete(threadId);
+    const wakeTexts = batch
+      .map((item) => item.options?.wakeText)
+      .filter((text): text is string => text !== undefined);
+    const maxDepth = batch.reduce(
+      (max, item) => Math.max(max, item.options?.followUpDepth ?? 0),
+      0,
+    );
+    const anyWakeTurn = batch.some((item) => item.options?.isWakeTurn === true);
+    const mergedOptions: AnswerTurnOptions | undefined =
+      anyWakeTurn || maxDepth > 0 || wakeTexts.length > 0
+        ? {
+            ...(maxDepth > 0 ? { followUpDepth: maxDepth } : {}),
+            ...(anyWakeTurn ? { isWakeTurn: true } : {}),
+            ...(wakeTexts.length === batch.length && wakeTexts.length > 0
+              ? { wakeText: wakeTexts.join("\n\n---\n\n") }
+              : {}),
+          }
+        : undefined;
     yield* answerBatch(
       batch.map((item) => item.message),
       last.assistant,
+      undefined,
+      false,
+      mergedOptions,
     ).pipe(
       Effect.catch((error) =>
         post({
@@ -1874,6 +3261,93 @@ const make = Effect.gen(function* () {
         }),
       ),
       Effect.ignore,
+    );
+  });
+
+  const deliverTopicReply = Effect.fn("Bot.deliverTopicReply")(function* (input: {
+    readonly state: BotStoredState;
+    readonly topic: TopicReply;
+    readonly request: BotMessage;
+    readonly task: BotTask | undefined;
+    readonly assistant: BotAssistant | undefined;
+    readonly cardSeq?: number;
+    readonly steer: boolean;
+  }): TurnEffect {
+    const { state, topic, request, task, assistant, cardSeq, steer } = input;
+    const { channelId, thread, assistantId } = topic;
+    const key = bindingKey(channelId, assistantId, thread);
+    if (assistant === undefined) return yield* fail("接收这条消息的助手已经不在了。");
+    if (task === undefined) {
+      yield* answerInTopic([request], assistant, request, request, key, cardSeq, steer);
+      return;
+    }
+    if (task.threadId === null || task.projectId === null) {
+      return yield* fail("任务会话还未建立。请重试原任务后再试。");
+    }
+    if (task.archived === true) yield* unarchiveTaskThread(task);
+    const references = referenceBlock(yield* resolveReferences([request.text], channelId));
+    const quoted =
+      request.replyTo === undefined ? undefined : findMessage(state, channelId, request.replyTo);
+    const shouldReopenTask = !steer || task.status !== "running";
+    if (shouldReopenTask) {
+      yield* mutate((latest) => [
+        undefined,
+        {
+          ...patchTaskCards(latest, task, (previous) => ({ ...previous, state: "working" })),
+          tasks: latest.tasks.map((candidate) =>
+            candidate.id === task.id
+              ? {
+                  ...withoutEndedAt(candidate),
+                  archived: false,
+                  status: "running",
+                  answerSeq: request.seq,
+                }
+              : candidate,
+          ),
+        },
+      ]);
+    }
+    yield* take({
+      assistant,
+      channelId,
+      requests: [request.seq],
+      ...(cardSeq === undefined
+        ? {}
+        : steer
+          ? { cardSeq, promoteQueuedCard: true as const }
+          : { cardSeq, queuedReply: true as const }),
+      target: { threadId: task.threadId, projectId: task.projectId },
+      thread,
+      taskId: task.id,
+      attachments: turnAttachments([request], quoted),
+      prompt: `用户在任务「${task.title}」的话题里接着说：
+
+${messageWords(request)}
+
+${
+  references === ""
+    ? ""
+    : `${references}
+
+`
+}请按新要求继续处理并交付；第一段写结论会回显到主线。`,
+    }).pipe(
+      Effect.tapError(() =>
+        shouldReopenTask
+          ? mutate((latest) => [
+              undefined,
+              {
+                ...patchTaskCards(latest, task, (previous) => ({
+                  ...previous,
+                  state: task.status === "done" ? "done" : "failed",
+                })),
+                tasks: latest.tasks.map((candidate) =>
+                  candidate.id === task.id ? { ...task, archived: false } : candidate,
+                ),
+              },
+            ])
+          : Effect.void,
+      ),
     );
   });
 
@@ -1918,74 +3392,14 @@ const make = Effect.gen(function* () {
           continue;
         }
 
-        const failure = yield* Effect.gen(function* () {
-          if (assistant === undefined) return yield* fail("接收这条消息的助手已经不在了。");
-          if (task === undefined) {
-            yield* answerInTopic([request], assistant, request, request, key, card.seq);
-            return;
-          }
-          if (task.threadId === null || task.projectId === null) {
-            return yield* fail("任务会话还未建立。请重试原任务后再试。");
-          }
-          if (task.archived === true) yield* unarchiveTaskThread(task);
-          const references = referenceBlock(yield* resolveReferences([request.text]));
-          const quoted =
-            request.replyTo === undefined
-              ? undefined
-              : findMessage(state, channelId, request.replyTo);
-          yield* mutate((latest) => [
-            undefined,
-            {
-              ...patchTaskCards(latest, task, (previous) => ({ ...previous, state: "working" })),
-              tasks: latest.tasks.map((candidate) =>
-                candidate.id === task.id
-                  ? {
-                      ...withoutEndedAt(candidate),
-                      archived: false,
-                      status: "running",
-                      answerSeq: request.seq,
-                    }
-                  : candidate,
-              ),
-            },
-          ]);
-          yield* take({
-            assistant,
-            channelId,
-            requests: [request.seq],
-            cardSeq: card.seq,
-            queuedReply: true,
-            target: { threadId: task.threadId, projectId: task.projectId },
-            thread,
-            taskId: task.id,
-            attachments: turnAttachments([request], quoted),
-            prompt: `用户在任务「${task.title}」的话题里接着说：
-
-${messageWords(request)}
-
-${
-  references === ""
-    ? ""
-    : `${references}
-
-`
-}请按新要求继续处理并交付；第一段写结论会回显到主线。`,
-          }).pipe(
-            Effect.tapError(() =>
-              mutate((latest) => [
-                undefined,
-                {
-                  ...patchTaskCards(latest, task, (previous) => ({
-                    ...previous,
-                    state: task.status === "done" ? "done" : "failed",
-                  })),
-                  tasks: latest.tasks.map((candidate) =>
-                    candidate.id === task.id ? { ...task, archived: false } : candidate,
-                  ),
-                },
-              ]),
-            ),
-          );
+        const failure = yield* deliverTopicReply({
+          state,
+          topic,
+          request,
+          task,
+          assistant,
+          cardSeq: card.seq,
+          steer: false,
         }).pipe(
           Effect.as(undefined),
           Effect.catch((error) => Effect.succeed(error.message)),
@@ -1998,6 +3412,58 @@ ${
             card: { kind: "answer", state: "failed", notes: [], reason: failure },
           })),
         ]);
+      }
+    },
+    (effect, topic) =>
+      topicLock.withLock(bindingKey(topic.channelId, topic.assistantId, topic.thread), effect),
+  );
+
+  const steerTopicReply = Effect.fn("Bot.steerTopicReply")(
+    function* (topic: TopicReply, request: BotMessage, cardSeq?: number) {
+      const { channelId, thread, assistantId } = topic;
+      const state = yield* Ref.get(stateRef);
+      if (cardSeq !== undefined) {
+        const card = findMessage(state, channelId, cardSeq);
+        if (card === undefined || queuedTopicReply(card) === undefined) return;
+      }
+      const assistant = state.assistants.find((candidate) => candidate.id === assistantId);
+      const task = state.tasks.find(
+        (candidate) => candidate.channelId === channelId && candidate.recordSeq === thread,
+      );
+      if (task?.status === "queued" || task?.threadId === null) {
+        return yield* fail("任务还在排队等待开始，暂时无法插进会话。");
+      }
+      const failure = yield* deliverTopicReply({
+        state,
+        topic,
+        request,
+        task,
+        assistant,
+        ...(cardSeq === undefined ? {} : { cardSeq }),
+        steer: true,
+      }).pipe(
+        Effect.as(undefined),
+        Effect.catch((error) => Effect.succeed(error.message)),
+      );
+      if (failure === undefined) return;
+      if (cardSeq !== undefined) {
+        yield* mutate((latest) => [
+          undefined,
+          patchMessage(latest, channelId, cardSeq, (message) => ({
+            ...message,
+            card: { kind: "answer", state: "failed", notes: [], reason: failure },
+          })),
+        ]);
+      } else {
+        yield* post({
+          channelId,
+          by: assistantId,
+          text: "",
+          replyTo: request.seq,
+          thread,
+          mentions: [],
+          card: { kind: "answer", state: "failed", notes: [], reason: failure },
+        });
       }
     },
     (effect, topic) =>
@@ -2033,6 +3499,66 @@ ${
     return "已显示为进度。";
   });
 
+  /** `chat_report`: sends a formal interim/follow-up report from a task session and wakes the requester. */
+  const reportTask = Effect.fn("Bot.reportTask")(function* (
+    threadId: string,
+    text: string,
+    wakeRequester = true,
+  ) {
+    const state = yield* Ref.get(stateRef);
+    const context = contextOf(state, threadId);
+    if (context?.kind !== "task") {
+      return "这个工具只能在任务话题里使用，用来向发起方正式汇报阶段结论或追回结果。";
+    }
+    const task = context.task;
+    if (task.archived === true) {
+      return `任务「${task.title}」已收尾，不再发送阶段汇报。`;
+    }
+    const body = text.trim();
+    if (body === "") return "汇报内容是空的，没有发。";
+    const createdAt = yield* now();
+    const reportMessage = yield* post({
+      channelId: task.channelId,
+      by: task.doerId,
+      thread: task.recordSeq,
+      text: body,
+      mentions: [task.requesterId],
+      card: {
+        kind: "task-report",
+        state: "done",
+        notes: [],
+        taskId: task.id,
+        title: task.title,
+      },
+    });
+    yield* mutate(
+      (latest) =>
+        [
+          undefined,
+          {
+            ...latest,
+            tasks: latest.tasks.map((candidate) =>
+              candidate.id === task.id ? { ...candidate, lastReportAt: createdAt } : candidate,
+            ),
+          },
+        ] as const,
+    );
+    const shouldWake = wakeRequester && resolveEffectiveTaskMode(task) !== "handoff";
+    if (shouldWake) {
+      const deliveredToParent =
+        task.parentTaskId !== undefined
+          ? yield* deliverChildResultToParentTask(task, "done", body, true)
+          : false;
+      if (!deliveredToParent) {
+        yield* scheduleRequesterWake(task, "done", reportMessage.seq, body, {
+          isInterimReport: true,
+        });
+      }
+      return `已发送阶段汇报并通知发起方（任务「${task.title}」，消息 #${reportMessage.seq}）。`;
+    }
+    return `已在任务话题记录阶段汇报（任务「${task.title}」，消息 #${reportMessage.seq}）。`;
+  });
+
   const launchTaskRun = Effect.fn("Bot.launchTaskRun")(
     function* (taskId: string, liveCardSeq: number): TurnEffect {
       const state = yield* Ref.get(stateRef);
@@ -2047,12 +3573,18 @@ ${
       const channel = state.channels.find((candidate) => candidate.id === task.channelId);
       const channelName = channel?.name ?? task.channelId;
       const channelKind = channel?.kind ?? "channel";
-      const originMessage = findMessage(state, task.channelId, task.requestSeq);
-      const doerNotes = yield* memory.read(doer.id);
+      const originMessage = findMessage(
+        state,
+        task.originChannelId ?? task.channelId,
+        task.requestSeq,
+      );
+      const doerNotes = doer.memoryEnabled === false ? undefined : yield* memory.read(doer.id);
       const launched = yield* launch({
         assistant: doer,
         title: task.title,
         threadId: undefined,
+        ...(task.workspaceRoot === undefined ? {} : { workspaceRoot: task.workspaceRoot }),
+        ...(task.modelSelection === undefined ? {} : { modelSelection: task.modelSelection }),
         botOrigin: {
           channelId: task.channelId,
           assistantId: doer.id,
@@ -2066,6 +3598,7 @@ ${
           brief: task.brief,
           additions: [],
           ...(originMessage !== undefined ? { originText: originMessage.text } : {}),
+          ...(task.workspaceRoot === undefined ? {} : { workspaceRoot: task.workspaceRoot }),
           channelId: task.channelId,
           channelName,
           channelKind,
@@ -2076,9 +3609,21 @@ ${
             assistants: state.assistants,
             channelName,
             channelKind,
-            notesPath: doerNotes.path,
-            notesBlock: formatNotesForPrompt(doerNotes),
+            ...(doerNotes === undefined ? {} : { notesPath: doerNotes.path }),
+            notesBlock:
+              doerNotes === undefined ? "" : formatNotesForPrompt(doerNotes, { inTask: true }),
+            ...(doerNotes === undefined
+              ? {}
+              : {
+                  notesCounts: {
+                    lessons: doerNotes.lessons.length,
+                    background: doerNotes.background.length,
+                    done: doerNotes.done.length,
+                    overflow: hasNotesOverflow(doerNotes, { inTask: true }),
+                  },
+                }),
             roomsDir: store.roomsDir,
+            channelDocsDir: store.channelDocsDir(task.channelId),
             inTask: true,
           }),
         }),
@@ -2115,10 +3660,15 @@ ${
         channelId: task.channelId,
         requests: [task.recordSeq],
         cardSeq: liveCardSeq,
+        segments: [{ cardSeq: liveCardSeq, requests: [task.recordSeq] }],
         taskId,
         startedAtMs,
         runId: launched.runId,
         dispatched: false,
+        crossChannelDispatches: [],
+        followUpDepth: task.followUpDepth ?? 0,
+        isWakeTurn: false,
+        dispatchedAssistantIds: new Set<string>(),
       };
       turns.set(launched.threadId, doerTurn);
       yield* follow(doerTurn, launched.runId, 0).pipe(Effect.forkDetach);
@@ -2166,7 +3716,7 @@ ${
     );
   });
 
-  /** `chat_start_task`: the requester hands a piece of work to another assistant. */
+  /** `chat_start_task`: hands a piece of work to another assistant (supports collaborate/handoff, dependsOn, and nested dispatch). */
   const startTask = Effect.fn("Bot.startTask")(function* (
     threadId: string,
     input: BotStartTaskInput,
@@ -2174,53 +3724,193 @@ ${
     const turn = turns.get(threadId);
     const state = yield* Ref.get(stateRef);
     const context = contextOf(state, threadId);
-    if (context?.kind !== "channel" || context.speaker === undefined)
-      return "这个会话不在频道里，派不了活。";
-    const requester = context.speaker;
-    if (!requester.canDispatch) return "你没有派活的权限：这件事自己做，或者请用户交给主管。";
+    if (context === undefined) return "这个会话不在空间里，派不了活。";
+
+    const parentTask = context.kind === "task" ? context.task : undefined;
+    const requester =
+      context.kind === "channel"
+        ? context.speaker
+        : state.assistants.find((candidate) => candidate.id === context.task.doerId);
+    if (requester === undefined) return "找不到当前发言助手，派不了活。";
     if (turn === undefined) return "现在没有在回答谁，派不了活。";
+
+    const effectiveMode: BotTaskMode =
+      input.mode ?? (input.followUp === false ? "handoff" : "collaborate");
+    const wakeRequester = effectiveMode === "handoff" ? false : input.followUp !== false;
+
+    if (parentTask !== undefined) {
+      const nextDepth = (parentTask.followUpDepth ?? 0) + 1;
+      if (nextDepth >= MAX_FOLLOW_UP_DEPTH) {
+        return `当前嵌套协作已达到最大深度上限（${MAX_FOLLOW_UP_DEPTH} 层），不能再向下派活，请直接完成或汇报上级。`;
+      }
+      if (effectiveMode === "handoff" && !requester.canDispatch) {
+        return '在任务会话中移交所有权（handoff）需要派活权限；请改用 mode: "collaborate" 请求协作，或先汇报给上级。';
+      }
+    } else if (!requester.canDispatch) {
+      return "你没有派活的权限：这件事自己做，或者请用户交给主管。";
+    }
+
+    const targetEnvId = input.environmentId?.trim();
+    if (targetEnvId !== undefined && targetEnvId !== "" && targetEnvId !== "local") {
+      return `当前空间尚未接入远端执行环境「${targetEnvId}」，请先在本地环境执行或省略 environmentId。`;
+    }
+
     const allow = requester.allowCall;
     const allowedOthers = state.assistants.filter(
       (candidate) =>
         candidate.id !== requester.id &&
         (allow === undefined || allow.length === 0 || allow.includes(candidate.id)),
     );
+    let targetChannelId = turn.channelId;
+    let targetChannel = state.channels.find((candidate) => candidate.id === turn.channelId);
+    const requestedChannel = input.channel?.trim();
+    if (requestedChannel !== undefined && requestedChannel !== "") {
+      const sameAsCurrent =
+        targetChannel !== undefined &&
+        (targetChannel.id === requestedChannel || targetChannel.name === requestedChannel);
+      if (!sameAsCurrent) {
+        const resolved = resolvePublicChannel(state.channels, requestedChannel);
+        if (!resolved.ok) return resolved.error;
+        targetChannel = resolved.channel;
+        targetChannelId = resolved.channel.id;
+      }
+    }
+    const crossChannel = targetChannelId !== turn.channelId;
+
+    const idempotencyKey = input.idempotencyKey?.trim() || undefined;
+    if (idempotencyKey !== undefined) {
+      const duplicate = state.tasks.find(
+        (candidate) =>
+          candidate.archived !== true &&
+          candidate.channelId === targetChannelId &&
+          candidate.requesterId === requester.id &&
+          candidate.idempotencyKey === idempotencyKey,
+      );
+      if (duplicate !== undefined) {
+        return `已存在相同幂等键的任务（id ${duplicate.id}，「${duplicate.title}」，状态：${TASK_WORD[duplicate.status]}），未重复派发。`;
+      }
+    }
+
+    const targetMembers =
+      targetChannel === undefined ? allowedOthers : channelAssistants(state, targetChannel);
+    const preferredOthers = allowedOthers.filter((candidate) =>
+      targetMembers.some((member) => member.id === candidate.id),
+    );
     const doer =
       resolveAssistant(allowedOthers, input.assistant) ??
+      preferredOthers.find((candidate) => !candidate.canDispatch) ??
       allowedOthers.find((candidate) => !candidate.canDispatch);
     if (doer === undefined || doer.id === requester.id)
       return `没有找到可以接这件活的助手${
         input.assistant ? `「${input.assistant}」` : ""
       }。可派给：${allowedOthers.map((candidate) => `${candidate.name}(${candidate.id})`).join("、") || "无"}`;
     const title = brief(input.title.trim(), 80) || "任务";
-    const taskBrief = input.brief.trim();
+    let taskBrief = input.brief.trim();
     if (taskBrief === "") return "任务的 brief 是空的，没有派。";
+
+    // Resolve and validate upstream dependencies (`dependsOn`).
+    const rawDeps = (input.dependsOn ?? []).map((dep) => dep.trim()).filter((dep) => dep !== "");
+    const resolvedDeps: Array<BotTask> = [];
+    const seenDepIds = new Set<string>();
+    for (const raw of rawDeps) {
+      const needle = raw.replace(/^#/, "");
+      const depTask =
+        state.tasks.find(
+          (candidate) =>
+            candidate.id === needle ||
+            candidate.id === `t-${needle}` ||
+            String(candidate.recordSeq) === needle,
+        ) ?? state.tasks.findLast((candidate) => candidate.title === raw);
+      if (depTask === undefined) {
+        return `没有找到前置依赖任务「${raw}」，未派发。请用 chat_tasks 确认任务 id。`;
+      }
+      if (seenDepIds.has(depTask.id)) continue;
+      seenDepIds.add(depTask.id);
+      if (depTask.status === "failed" || depTask.status === "stopped") {
+        return `前置任务「${depTask.title}」（${depTask.id}）当前是${TASK_WORD[depTask.status]}状态，无法作为等待依赖；请先重试或调整后再派。`;
+      }
+      resolvedDeps.push(depTask);
+    }
+
+    const resolvedWorkspace = yield* resolveTaskWorkspaceRoot(input.workspaceRoot);
+    if (!resolvedWorkspace.ok) return resolvedWorkspace.error;
+    const taskWorkspaceRoot = resolvedWorkspace.workspaceRoot;
+    const resolvedModel = yield* resolveTaskModelSelection(input.modelSelection);
+    if (!resolvedModel.ok) return resolvedModel.error;
+    const taskModelSelection = resolvedModel.modelSelection;
     const id = yield* uuid;
     const taskId = `t-${id.slice(0, 8)}`;
-    const channelId = turn.channelId;
+    const depIds = resolvedDeps.map((dep) => dep.id);
+    if (depIds.length > 0 && detectDependencyCycle(state.tasks, taskId, depIds)) {
+      return "前置依赖存在循环引用，未派发。";
+    }
+    const unmetDeps = resolvedDeps.filter((dep) => dep.status !== "done");
+    const waitingDependency = unmetDeps.length > 0;
+    if (!waitingDependency && resolvedDeps.length > 0) {
+      const upstreamBlock = formatUpstreamResultsBlock(
+        resolvedDeps.map((dep) => ({
+          task: dep,
+          doerName:
+            state.assistants.find((assistant) => assistant.id === dep.doerId)?.name ?? dep.doerId,
+        })),
+      );
+      if (upstreamBlock !== "") {
+        taskBrief = `${taskBrief}\n\n${upstreamBlock}`;
+      }
+    }
+
+    const channelId = targetChannelId;
     const request = turn.requests.at(-1) ?? turn.cardSeq;
     const firstRequest = turn.requests[0] ?? request;
-    const said = input.say.trim() || `这件交给${doer.name}，进度在任务话题里。`;
+    const modePrefix = effectiveMode === "handoff" ? "移交" : "协作";
+    const said =
+      input.say.trim() ||
+      (waitingDependency
+        ? `这件${modePrefix}给${doer.name}，等待前置任务完成后自动开始。`
+        : `这件${modePrefix}给${doer.name}，进度在任务话题里。`);
     const createdAt = yield* now();
     const doerDmChannelId =
       channelId === `dm-${doer.id}` ? undefined : yield* ensureDmChannel(doer);
+    const waitingNote = waitingDependency
+      ? `等待前置任务：${unmetDeps
+          .map((dep) => {
+            const depDoer =
+              state.assistants.find((assistant) => assistant.id === dep.doerId)?.name ?? dep.doerId;
+            return `「${dep.title}」（${depDoer}）`;
+          })
+          .join("、")}`
+      : undefined;
+    const childFollowUpDepth =
+      parentTask !== undefined ? (parentTask.followUpDepth ?? 0) + 1 : turn.followUpDepth;
+
     const { recordSeq, liveCardSeq, queued } = yield* mutate((latest) => {
       const currentDoer = latest.assistants.find((candidate) => candidate.id === doer.id) ?? doer;
-      const queued =
-        availableTaskSlots(latest, currentDoer) === 0 ||
-        latest.tasks.some(
-          (task) => task.doerId === doer.id && task.archived !== true && task.status === "queued",
-        );
+      const queued = waitingDependency
+        ? false
+        : availableTaskSlots(latest, currentDoer) === 0 ||
+          latest.tasks.some(
+            (task) => task.doerId === doer.id && task.archived !== true && task.status === "queued",
+          );
       const seqBase = nextSeq(latest, channelId);
       const recordMessage: BotMessage = {
         seq: seqBase,
         channelId,
         by: requester.id,
         text: said,
-        replyTo: firstRequest,
-        ...(turn.requests.length > 1 ? { replyToSeqs: [...turn.requests] } : {}),
+        ...(crossChannel || parentTask !== undefined
+          ? {}
+          : {
+              replyTo: firstRequest,
+              ...(turn.requests.length > 1 ? { replyToSeqs: [...turn.requests] } : {}),
+            }),
         mentions: [doer.id],
-        card: { kind: "task", state: "working", notes: [], taskId, title },
+        card: {
+          kind: "task",
+          state: "working",
+          notes: waitingNote !== undefined ? [waitingNote] : [],
+          taskId,
+          title,
+        },
         createdAt,
       };
       const liveCard: BotMessage = {
@@ -2233,7 +3923,12 @@ ${
         card: {
           kind: "answer",
           state: "working",
-          notes: queued ? ["排队中：有空闲名额后自动开始"] : [],
+          notes:
+            waitingNote !== undefined
+              ? [waitingNote]
+              : queued
+                ? ["排队中：有空闲名额后自动开始"]
+                : [],
           taskId,
           title,
         },
@@ -2262,12 +3957,21 @@ ${
         requesterId: requester.id,
         doerId: doer.id,
         channelId,
+        ...(crossChannel ? { originChannelId: turn.channelId } : {}),
+        mode: effectiveMode,
+        ...(depIds.length > 0 ? { dependsOn: depIds } : {}),
+        ...(parentTask !== undefined ? { parentTaskId: parentTask.id } : {}),
+        ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
         requestSeq: request,
         recordSeq: seqBase,
         ...(doerDm === undefined ? {} : { doerDm }),
         threadId: null,
         projectId: null,
-        status: queued ? "queued" : "running",
+        ...(taskWorkspaceRoot === undefined ? {} : { workspaceRoot: taskWorkspaceRoot }),
+        ...(taskModelSelection === undefined ? {} : { modelSelection: taskModelSelection }),
+        status: waitingDependency ? "waiting_dependency" : queued ? "queued" : "running",
+        ...(childFollowUpDepth > 0 ? { followUpDepth: childFollowUpDepth } : {}),
+        ...(wakeRequester ? {} : { wakeRequester: false }),
         createdAt,
       };
       return [
@@ -2278,13 +3982,36 @@ ${
         },
       ] as const;
     });
-    turn.dispatched = true;
+    const targetName = targetChannel?.name ?? channelId;
+    turn.dispatchedAssistantIds.add(doer.id);
+    if (parentTask === undefined) {
+      if (crossChannel) {
+        turn.crossChannelDispatches.push(`#${targetName} · ${doer.name}「${title}」`);
+      } else {
+        turn.dispatched = true;
+      }
+    }
+    const workspaceNote = taskWorkspaceRoot === undefined ? "" : `，工作目录 ${taskWorkspaceRoot}`;
+    const modelNote =
+      taskModelSelection === undefined
+        ? ""
+        : `，模型 ${taskModelSelection.instanceId}/${taskModelSelection.model}`;
+    const modeNote = effectiveMode === "handoff" ? "（移交模式，完成后不唤醒你）" : "（协作模式）";
+    if (waitingDependency) {
+      return `已创建串行等待任务（任务 id ${taskId}，「${title}」，交给${doer.name}，话题 #${recordSeq}${modeNote}${workspaceNote}${modelNote}）：${waitingNote}，前置全部完成后将自动注入上游结果并启动。`;
+    }
     if (queued) {
       yield* drainQueuedTasks(doer.id).pipe(Effect.forkDetach);
-      return `已排入${doer.name}的队列（任务 id ${taskId}，「${title}」，话题 #${recordSeq}，有空闲名额后自动开始）。如本轮还有其他独立任务，可继续调用 chat_start_task；全部派完后直接结束本轮，不要再写多余文字。`;
+      return crossChannel
+        ? `已在频道「${targetName}」（id ${channelId}）排入${doer.name}的队列（任务 id ${taskId}，「${title}」，话题 #${recordSeq}${modeNote}${workspaceNote}${modelNote}，有空闲名额后自动开始）。如本轮还有其他独立任务，可继续调用 chat_start_task；全部派完后请在当前对话给用户一句简短确认。`
+        : `已排入${doer.name}的队列（任务 id ${taskId}，「${title}」，话题 #${recordSeq}${modeNote}${workspaceNote}${modelNote}，有空闲名额后自动开始）。如本轮还有其他独立任务，可继续调用 chat_start_task；全部派完后直接结束本轮，不要再写多余文字。`;
     }
     yield* launchTaskRun(taskId, liveCardSeq);
-    return `已经派给${doer.name}，任务 id ${taskId}，「${title}」，在一个独立新会话里并行执行（话题 #${recordSeq}）。如本轮还有其他独立任务，可继续调用 chat_start_task 一并派发；全部派完后直接结束本轮，不要再写多余文字。`;
+    return parentTask !== undefined
+      ? `已发起嵌套协作任务（任务 id ${taskId}，「${title}」，交给${doer.name}，话题 #${recordSeq}${modeNote}）。完成后结果会自动回到当前任务话题继续推进。`
+      : crossChannel
+        ? `已在频道「${targetName}」（id ${channelId}）派给${doer.name}，任务 id ${taskId}，「${title}」，在一个独立新会话里并行执行（话题 #${recordSeq}${modeNote}${workspaceNote}${modelNote}）。如本轮还有其他独立任务，可继续调用 chat_start_task 一并派发；全部派完后请在当前对话给用户一句简短确认。`
+        : `已经派给${doer.name}，任务 id ${taskId}，「${title}」，在一个独立新会话里并行执行（话题 #${recordSeq}${modeNote}${workspaceNote}${modelNote}）。如本轮还有其他独立任务，可继续调用 chat_start_task 一并派发；全部派完后直接结束本轮，不要再写多余文字。`;
   });
 
   /** `chat_tell_task`: more words for a task, while it runs or after it ended. */
@@ -2376,7 +4103,7 @@ ${
       channelId: task.channelId,
       requests: [noteSeq],
       target: { threadId: task.threadId, projectId: task.projectId },
-      cardSeq: task.recordSeq,
+      thread: task.recordSeq,
       taskId: task.id,
       prompt: underWay
         ? `${sender}转来一条补充，手上的任务按它调整：\n\n${words}`
@@ -2420,7 +4147,9 @@ ${
         if (
           task === undefined ||
           task.archived === true ||
-          (task.status !== "queued" && (task.status !== "running" || task.threadId !== null))
+          (task.status !== "queued" &&
+            task.status !== "waiting_dependency" &&
+            (task.status !== "running" || task.threadId !== null))
         )
           return [false, state];
         const withCards = patchTaskCards(state, task, (card) => ({
@@ -2469,14 +4198,32 @@ ${
     if (task === undefined) return `没有找到任务 ${taskId}。用 chat_tasks 看看现有的任务。`;
     if (task.archived === true) return `任务「${task.title}」已收尾，不需要停。`;
     if (
-      (task.status === "queued" || task.threadId === null) &&
+      (task.status === "queued" ||
+        task.status === "waiting_dependency" ||
+        task.threadId === null) &&
       (yield* cancelUnstartedTask(taskId))
     ) {
       yield* drainQueuedTasks(task.doerId).pipe(Effect.forkDetach);
-      return `任务「${task.title}」已取消排队。`;
+      const blockedDownstream = yield* reconcileDependentTasks(task, "stopped");
+      if (blockedDownstream.length > 0) {
+        yield* scheduleRequesterWake(task, "stopped", task.recordSeq, "任务已取消", {
+          blockedDownstream,
+          force: true,
+        });
+      }
+      return task.status === "waiting_dependency"
+        ? `任务「${task.title}」已取消等待。`
+        : `任务「${task.title}」已取消排队。`;
     }
-    if (task.status !== "running" && task.status !== "waiting" && task.status !== "queued")
+    if (
+      task.status !== "running" &&
+      task.status !== "waiting" &&
+      task.status !== "queued" &&
+      task.status !== "waiting_dependency"
+    )
       return `任务「${task.title}」已经${TASK_WORD[task.status]}，不需要停。`;
+    stoppedTaskIds.add(taskId);
+    removeTaskFromPendingWakes(taskId);
     const activeTurn = [...turns.values()].find((candidate) => candidate.taskId === taskId);
     if (activeTurn !== undefined && activeTurn.runId !== undefined) {
       const cmdId = CommandId.make(`bot:stop:${yield* uuid}`);
@@ -2501,7 +4248,12 @@ ${
     const task = state.tasks.find((candidate) => candidate.id === taskId);
     if (task === undefined) return `没有找到任务 ${taskId}。用 chat_tasks 看看现有的任务。`;
     if (task.archived === true) return `任务「${task.title}」已收尾，不能重试。`;
-    if (task.status === "running" || task.status === "waiting" || task.status === "queued")
+    if (
+      task.status === "running" ||
+      task.status === "waiting" ||
+      task.status === "queued" ||
+      task.status === "waiting_dependency"
+    )
       return `任务「${task.title}」还在${TASK_WORD[task.status]}，不需要重试。`;
     if (task.threadId === null || task.projectId === null)
       return `任务「${task.title}」还没有关联会话，重试不了。`;
@@ -2539,21 +4291,178 @@ ${
     return `已重新开始任务「${task.title}」（${doer.name}在做）。`;
   });
 
-  const tasksText = Effect.fn("Bot.tasksText")(function* () {
+  const archiveTasksFromThread = Effect.fn("Bot.archiveTasksFromThread")(function* (
+    threadId: string,
+    input: {
+      readonly tasks: ReadonlyArray<string>;
+      readonly archived?: boolean | undefined;
+      readonly reason?: string | undefined;
+    },
+  ) {
     const state = yield* Ref.get(stateRef);
+    const speaker = speakerOfThread(state, threadId);
+    if (speaker === undefined) return "这个会话不在空间里，不能收尾事项。";
+
+    const refs = input.tasks.map((ref) => ref.trim()).filter((ref) => ref !== "");
+    if (refs.length === 0) {
+      return "请提供至少一个要收尾的事项 id 或标题（可用 chat_tasks 查看）。";
+    }
+
+    const archived = input.archived ?? true;
+    const toApply: Array<BotTask> = [];
+    const appliedIds = new Set<string>();
+    const already: Array<string> = [];
+    const skipped: Array<string> = [];
+
+    for (const ref of refs) {
+      const task = resolveTaskByRef(state.tasks, ref, !archived);
+      if (task === undefined) {
+        skipped.push(`未找到「${ref}」`);
+        continue;
+      }
+      if (appliedIds.has(task.id)) continue;
+      if (archived && task.archived === true) {
+        already.push(`「${task.title}」（${task.id}）`);
+        continue;
+      }
+      if (!archived && task.archived !== true) {
+        already.push(`「${task.title}」（${task.id}）`);
+        continue;
+      }
+      if (archived) {
+        if (
+          task.status === "running" ||
+          task.status === "queued" ||
+          task.status === "waiting_dependency"
+        ) {
+          skipped.push(
+            `「${task.title}」（${task.id}）仍在${TASK_WORD[task.status]}，不能直接收尾；如需中止请先调用 chat_stop`,
+          );
+          continue;
+        }
+      }
+      appliedIds.add(task.id);
+      toApply.push(task);
+    }
+
+    if (toApply.length > 0) {
+      const decidedAt = yield* now();
+      yield* mutate((latest) => {
+        const nextTasks = latest.tasks.map((candidate) => {
+          if (!appliedIds.has(candidate.id)) return candidate;
+          const { snoozedUntil: _oldSnooze, ...rest } = candidate;
+          return { ...rest, archived };
+        });
+        const nextInbox = latest.inbox.map((item) => {
+          if (!appliedIds.has(item.taskId)) return item;
+          const { snoozedUntil: _oldSnooze, ...rest } = item;
+          return {
+            ...rest,
+            state: archived ? ("archived" as const) : ("pending" as const),
+            decidedAt,
+          };
+        });
+        const nextMessages = syncDigestMessagesForTasks(latest.messages, appliedIds, archived);
+        return [
+          undefined,
+          {
+            ...latest,
+            tasks: nextTasks,
+            inbox: nextInbox,
+            messages: nextMessages,
+          },
+        ] as const;
+      });
+
+      const doerIds = new Set<string>();
+      for (const task of toApply) {
+        doerIds.add(task.doerId);
+        if (task.threadId !== null) {
+          const cmdId = CommandId.make(`bot:archive:${yield* uuid}`);
+          yield* orchestrator
+            .dispatch({
+              type: archived ? "thread.archive" : "thread.unarchive",
+              commandId: cmdId,
+              threadId: ThreadId.make(task.threadId),
+            })
+            .pipe(Effect.ignore);
+        }
+      }
+      for (const doerId of doerIds) {
+        yield* drainQueuedTasks(doerId).pipe(Effect.forkDetach);
+      }
+    }
+
+    const actionWord = archived ? "收尾" : "重新打开";
+    const lines: Array<string> = [];
+    if (toApply.length > 0) {
+      const reasonNote = input.reason?.trim() ? `（原因：${input.reason.trim()}）` : "";
+      lines.push(
+        `已${actionWord} ${toApply.length} 项${reasonNote}：${toApply.map((t) => `「${t.title}」（${t.id}）`).join("、")}`,
+      );
+    }
+    if (already.length > 0) {
+      lines.push(
+        archived
+          ? `原本已收尾：${already.join("、")}`
+          : `原本就是未收尾状态：${already.join("、")}`,
+      );
+    }
+    if (skipped.length > 0) {
+      lines.push(`未处理：${skipped.join("；")}`);
+    }
+    return lines.join("\n") || `没有需要${actionWord}的事项。`;
+  });
+
+  const tasksText = Effect.fn("Bot.tasksText")(function* (
+    _threadId: string,
+    filter: "open" | "archived" | "all" = "all",
+  ) {
+    const state = yield* Ref.get(stateRef);
+    const nowMs = yield* Clock.currentTimeMillis;
     const name = (id: string) =>
       state.assistants.find((candidate) => candidate.id === id)?.name ?? id;
-    const rows = state.tasks.slice(-40).toReversed();
-    if (rows.length === 0) return "现在没有任务。";
+    const channelLabel = (id: string) => {
+      const channel = state.channels.find((candidate) => candidate.id === id);
+      if (channel === undefined) return id;
+      return channel.kind === "dm" ? `私信「${channel.name}」` : `#${channel.name}`;
+    };
+    const pendingInboxTaskIds = new Set(
+      state.inbox.filter((item) => item.state === "pending").map((item) => item.taskId),
+    );
+    const filtered =
+      filter === "open"
+        ? state.tasks.filter((task) => task.archived !== true).slice(-60)
+        : filter === "archived"
+          ? state.tasks.filter((task) => task.archived === true).slice(-40)
+          : state.tasks.slice(-40);
+    const rows = filtered.toReversed();
+    if (rows.length === 0) {
+      if (filter === "open") return "现在没有未收尾的事项。";
+      if (filter === "archived") return "现在没有已收尾的事项。";
+      return "现在没有任务。";
+    }
     return rows
-      .map(
-        (task) =>
-          `- 「${task.title}」${name(task.requesterId)} → ${name(task.doerId)} · ${
-            TASK_WORD[task.status]
-          } · id ${task.id}${task.threadId !== null ? ` · 会话 ${task.threadId}` : ""}${
-            task.result ? ` · 结果：${flatten(task.result)}` : ""
-          }`,
-      )
+      .map((task) => {
+        const archiveWord = task.archived === true ? "已收尾" : "未收尾";
+        const inboxNote =
+          task.archived !== true && pendingInboxTaskIds.has(task.id) ? " · 收件箱待处理" : "";
+        const snoozeNote =
+          task.archived !== true && isSnoozedAt(task.snoozedUntil, nowMs)
+            ? ` · 稍后查看至 ${task.snoozedUntil}`
+            : "";
+        return `- 「${task.title}」[${resolveEffectiveTaskMode(task) === "handoff" ? "移交" : "协作"}] ${name(task.requesterId)} → ${name(task.doerId)} · ${channelLabel(task.channelId)} · ${
+          TASK_WORD[task.status]
+        }（${archiveWord}）${inboxNote}${snoozeNote} · id ${task.id}${
+          task.dependsOn !== undefined && task.dependsOn.length > 0
+            ? ` · 依赖 ${task.dependsOn.join(",")}`
+            : ""
+        }${task.parentTaskId !== undefined ? ` · 上级任务 ${task.parentTaskId}` : ""}${
+          task.blockedReason ? ` · 阻塞：${task.blockedReason}` : ""
+        }${task.workspaceRoot ? ` · 目录 ${task.workspaceRoot}` : ""}${task.modelSelection ? ` · 模型 ${task.modelSelection.instanceId}/${task.modelSelection.model}` : ""}${task.threadId !== null ? ` · 会话 ${task.threadId}` : ""}${
+          task.result ? ` · 结果：${flatten(task.result)}` : ""
+        }`;
+      })
       .join("\n");
   });
 
@@ -2579,6 +4488,7 @@ ${
         `canDispatch: ${assistant.canDispatch}`,
         `runtimeMode: ${assistant.runtimeMode}`,
         `maxConcurrency: ${concurrencyLimitOf(assistant.maxConcurrency) ?? "unlimited"}`,
+        `memoryEnabled: ${assistant.memoryEnabled !== false}`,
         `workspaceRoot: ${assistant.workspaceRoot || "自动"}`,
         `model: ${assistant.modelSelection ? `${assistant.modelSelection.instanceId}/${assistant.modelSelection.model}` : "默认"}`,
         `allowCall: ${assistant.allowCall === undefined || assistant.allowCall.length === 0 ? "所有人" : assistant.allowCall.join(", ")}`,
@@ -2627,6 +4537,56 @@ ${
     return created === undefined
       ? "创建成功，但读不到最新状态。"
       : `已创建频道「${created.name}」（id ${created.id}）。这不是任务会话。`;
+  });
+
+  const channelsText = Effect.fn("Bot.channelsText")(function* (threadId: string) {
+    const state = yield* Ref.get(stateRef);
+    const context = contextOf(state, threadId);
+    const publicChannels = state.channels.filter((channel) => channel.kind !== "dm");
+    if (publicChannels.length === 0) {
+      return "空间里还没有公共频道。需要时可用 chat_create_channel 新建。";
+    }
+    const assistantName = (id: string) =>
+      state.assistants.find((candidate) => candidate.id === id)?.name ?? id;
+    const rows = publicChannels.map((channel) => {
+      const members =
+        channel.memberIds === undefined
+          ? "全部助手"
+          : channel.memberIds.length === 0
+            ? "无助手"
+            : channel.memberIds.map((id) => `${assistantName(id)}(${id})`).join("、");
+      const currentMark = context?.channelId === channel.id ? " · 当前频道" : "";
+      return `- # ${channel.name}（id: ${channel.id}） · 成员：${members}${currentMark}`;
+    });
+    return `公共频道（${rows.length}）：\n${rows.join("\n")}`;
+  });
+
+  const postToChannel = Effect.fn("Bot.postToChannel")(function* (
+    threadId: string,
+    input: BotPostToChannelInput,
+  ) {
+    const speaker = yield* requireDispatchingChannel(threadId);
+    const text = input.text.trim();
+    if (text === "") return "消息内容是空的，没有发。";
+    const state = yield* Ref.get(stateRef);
+    const resolved = resolvePublicChannel(state.channels, input.channel);
+    if (!resolved.ok) return resolved.error;
+    const targetChannel = resolved.channel;
+    const members = channelAssistants(state, targetChannel);
+    const mentions = members
+      .filter(
+        (assistant) =>
+          assistant.id !== speaker.id &&
+          (text.includes(`@${assistant.name}`) || text.includes(`@${assistant.id}`)),
+      )
+      .map((assistant) => assistant.id);
+    const posted = yield* post({
+      channelId: targetChannel.id,
+      by: speaker.id,
+      text,
+      mentions,
+    });
+    return `已发送到频道「${targetChannel.name}」（id ${targetChannel.id}，#${posted.seq}）。`;
   });
 
   const routinesText = Effect.fn("Bot.routinesText")(function* (threadId: string) {
@@ -2772,6 +4732,7 @@ ${
   const alertCooldowns = new Map<string, number>();
   const deferredDigest: Array<string> = [];
   const runningRoutineIds = new Set<string>();
+  const runningTidyAssistants = new Set<string>();
   let lastBriefingDate: string | null = null;
 
   const managerAssistantOf = (state: StoredState): BotAssistant | undefined =>
@@ -2807,6 +4768,9 @@ ${
       readonly assistant?: BotAssistant;
       readonly channelId?: string;
       readonly digest?: BotDigestCard;
+      readonly files?: ReadonlyArray<BotFileRef>;
+      readonly htmlRenders?: ReadonlyArray<BotHtmlRenderRef>;
+      readonly attachments?: ReadonlyArray<ChatAttachment>;
     },
   ) {
     const state = yield* Ref.get(stateRef);
@@ -2826,6 +4790,13 @@ ${
       text,
       mentions: ["user"],
       ...(opts?.digest === undefined ? {} : { digest: opts.digest }),
+      ...(opts?.files !== undefined && opts.files.length > 0 ? { files: [...opts.files] } : {}),
+      ...(opts?.htmlRenders !== undefined && opts.htmlRenders.length > 0
+        ? { htmlRenders: [...opts.htmlRenders] }
+        : {}),
+      ...(opts?.attachments !== undefined && opts.attachments.length > 0
+        ? { attachments: [...opts.attachments] }
+        : {}),
     });
     const shouldFeishu = opts?.syncFeishu ?? cfg.syncFeishu;
     if (shouldFeishu && feishuBridge !== undefined) {
@@ -2958,7 +4929,14 @@ ${
     const outcome = turnOutcome(Option.isSome(records) ? records.value.turnItems : []);
     const ok = run !== undefined && run.status === "completed" && outcome.error === undefined;
     const error = outcome.error ?? (ok ? null : "例行任务未能正常结束");
-    return { ok, answer: outcome.text, error };
+    return {
+      ok,
+      answer: outcome.text,
+      error,
+      files: outcome.files,
+      htmlRenders: outcome.htmlRenders,
+      attachments: outcome.attachments,
+    };
   });
 
   const runRoutine = Effect.fn("Bot.runRoutine")(function* (
@@ -3039,30 +5017,46 @@ ${
         return;
       }
       if (routine.quiet && isQuietNoUpdateAnswer(result.answer)) {
-        yield* patchRoutine(routineId, (r) => ({
-          ...r,
-          lastStatus: "silent",
-          lastSummary: "无事跳过 [[no-update]]",
-        }));
+        if (routine.scheduleKind === "once" && routine.deleteAfterRun !== false) {
+          yield* command({ type: "deleteRoutine", id: routineId }).pipe(Effect.ignore);
+        } else {
+          yield* patchRoutine(routineId, (r) => ({
+            ...r,
+            ...(r.scheduleKind === "once" ? { enabled: false } : {}),
+            lastStatus: "silent",
+            lastSummary: "无事跳过 [[no-update]]",
+          }));
+        }
         return;
       }
       const text = result.answer.trim() || `「${routine.name}」已完成，无补充说明。`;
-      const formatted = `【例行：${routine.name}】\n${text}`;
+      const formatted =
+        routine.scheduleKind === "once"
+          ? `【等待到期：${routine.name}】\n${text}`
+          : `【例行：${routine.name}】\n${text}`;
       const channelId =
         routine.delivery === "channel" && routine.deliveryChannelId
           ? routine.deliveryChannelId
           : yield* ensureDmChannel(assistant);
       yield* notifyProactive(formatted, {
-        bypassQuiet: trigger === "manual",
+        bypassQuiet: trigger === "manual" || routine.scheduleKind === "once",
         syncFeishu: routine.syncFeishu,
         assistant,
         channelId,
+        files: resolveTurnFiles(result.files, effectiveAssistant.workspaceRoot),
+        htmlRenders: result.htmlRenders,
+        attachments: result.attachments,
       });
-      yield* patchRoutine(routineId, (r) => ({
-        ...r,
-        lastStatus: "delivered",
-        lastSummary: brief(firstParagraph(text) || "已推送", 100),
-      }));
+      if (routine.scheduleKind === "once" && routine.deleteAfterRun !== false) {
+        yield* command({ type: "deleteRoutine", id: routineId }).pipe(Effect.ignore);
+      } else {
+        yield* patchRoutine(routineId, (r) => ({
+          ...r,
+          ...(r.scheduleKind === "once" ? { enabled: false } : {}),
+          lastStatus: "delivered",
+          lastSummary: brief(firstParagraph(text) || "已推送", 100),
+        }));
+      }
     }).pipe(
       Effect.catch((error) => finishWithError(describe(error))),
       Effect.ensuring(
@@ -3077,7 +5071,9 @@ ${
     const state = yield* Ref.get(stateRef);
     const cfg = normalizeProactiveConfig(state.proactive);
     const nowMs = yield* Clock.currentTimeMillis;
-    const pendingInbox = state.inbox.filter((item) => item.state === "pending");
+    const pendingInbox = state.inbox.filter(
+      (item) => item.state === "pending" && !isSnoozedAt(item.snoozedUntil, nowMs),
+    );
     const stalled = detectStalledItems({
       tasks: state.tasks,
       inbox: state.inbox,
@@ -3088,19 +5084,23 @@ ${
       activeRuntimeThreadIds: new Set(turns.keys()),
     });
     const failedTasks = state.tasks.filter(
-      (task) => task.archived !== true && task.status === "failed",
+      (task) =>
+        task.archived !== true &&
+        task.status === "failed" &&
+        !isSnoozedAt(task.snoozedUntil, nowMs),
     );
     const deferred = deferredDigest.splice(0, deferredDigest.length);
-    const briefingInput = {
+    const baseInput = {
       pendingInbox,
       stalled,
       failedTasks,
       deferredNotes: deferred,
+      tasks: state.tasks,
+      nowMs,
     };
-    const message = formatBriefingMessage(briefingInput);
-    const digest = buildBriefingDigestCard(briefingInput);
+    const candidates = collectBriefingCandidates(baseInput);
     lastBriefingDate = localDateKey(DateTime.makeUnsafe(nowMs));
-    if (message === null) {
+    if (candidates.length === 0) {
       if (force) {
         yield* notifyProactive("【每日简报】当前一切正常，暂无待拍板或停顿事项。", {
           bypassQuiet: true,
@@ -3108,10 +5108,217 @@ ${
       }
       return;
     }
+
+    // Run lightweight Agent triage via supervisor to distinguish needs_you / auto_closed / low.
+    let triage: ReadonlyArray<BriefingTriageDecision> = [];
+    const manager = managerAssistantOf(state);
+    if (manager !== undefined) {
+      const effectiveAssistant: BotAssistant =
+        manager.modelSelection === null && cfg.backgroundModel !== null
+          ? { ...manager, modelSelection: cfg.backgroundModel }
+          : manager;
+      const runIdSuffix = (yield* uuid).slice(0, 8);
+      const triageResult = yield* Effect.gen(function* () {
+        const launched = yield* launch({
+          assistant: effectiveAssistant,
+          title: "每日简报分拣",
+          threadId: `${BOT_THREAD_PREFIX}briefing-triage:${runIdSuffix}`,
+          prompt: buildBriefingTriagePrompt(candidates),
+          botOrigin: {
+            channelId: `dm-${manager.id}`,
+            assistantId: manager.id,
+            kind: "task",
+            taskId: `briefing-triage:${runIdSuffix}`,
+          },
+        });
+        if (launched.runId === null) return [];
+        const awaited = yield* awaitIsolatedRun(launched.threadId, launched.runId);
+        if (!awaited.ok) return [];
+        return parseBriefingTriageResult(awaited.answer, candidates);
+      }).pipe(
+        Effect.timeoutOption("20 seconds"),
+        Effect.map((opt) => (opt._tag === "Some" ? opt.value : [])),
+        Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<BriefingTriageDecision>)),
+      );
+      triage = triageResult;
+    }
+
+    const briefingInput = { ...baseInput, triage };
+    const message = formatBriefingMessage(briefingInput);
+    const digest = buildBriefingDigestCard(briefingInput);
+    if (message === null || digest === null) {
+      if (force) {
+        yield* notifyProactive("【每日简报】当前一切正常，暂无待拍板或停顿事项。", {
+          bypassQuiet: true,
+        });
+      }
+      return;
+    }
+
+    // Apply auto_closed wrap-up to linked tasks/inbox (skipping any live running threads).
+    const autoClosedTaskIds = new Set<string>();
+    const autoClosedInboxIds = new Set<string>();
+    for (const item of digest.items) {
+      if (item.tier !== "auto_closed" || item.status !== "auto_closed") continue;
+      if (item.taskId !== undefined) {
+        const task = state.tasks.find((candidate) => candidate.id === item.taskId);
+        if (task !== undefined && (task.threadId === null || !turns.has(task.threadId))) {
+          autoClosedTaskIds.add(item.taskId);
+        }
+      }
+      if (item.inboxId !== undefined) {
+        autoClosedInboxIds.add(item.inboxId);
+      }
+    }
+    if (autoClosedTaskIds.size > 0 || autoClosedInboxIds.size > 0) {
+      const decidedAt = yield* now();
+      yield* mutate(
+        (latest) =>
+          [
+            undefined,
+            {
+              ...latest,
+              tasks: latest.tasks.map((task) =>
+                autoClosedTaskIds.has(task.id) ? { ...task, archived: true } : task,
+              ),
+              inbox: latest.inbox.map((inboxItem) =>
+                autoClosedInboxIds.has(inboxItem.id) || autoClosedTaskIds.has(inboxItem.taskId)
+                  ? { ...inboxItem, state: "archived", decidedAt }
+                  : inboxItem,
+              ),
+            },
+          ] as const,
+      );
+      for (const taskId of autoClosedTaskIds) {
+        const task = state.tasks.find((candidate) => candidate.id === taskId);
+        if (task?.threadId !== null && task?.threadId !== undefined) {
+          const cmdId = CommandId.make(`bot:briefing-autoclose:${yield* uuid}`);
+          yield* orchestrator
+            .dispatch({
+              type: "thread.archive",
+              commandId: cmdId,
+              threadId: ThreadId.make(task.threadId),
+            })
+            .pipe(Effect.ignore);
+        }
+      }
+    }
+
     yield* notifyProactive(message, {
       bypassQuiet: true,
-      ...(digest === null ? {} : { digest }),
+      digest,
     });
+  });
+
+  const assistantHasActiveTurn = (state: StoredState, assistantId: string): boolean => {
+    for (const threadId of turns.keys()) {
+      const ctx = contextOf(state, threadId);
+      if (ctx?.kind === "channel" && ctx.speaker?.id === assistantId) return true;
+      if (ctx?.kind === "task" && ctx.task.doerId === assistantId) return true;
+    }
+    return false;
+  };
+
+  const tidyAssistantMemory = Effect.fn("Bot.tidyAssistantMemory")(function* (
+    assistantId: string,
+    trigger: "schedule" | "manual",
+  ) {
+    if (runningTidyAssistants.has(assistantId)) return false;
+    const state = yield* Ref.get(stateRef);
+    const assistant = state.assistants.find((a) => a.id === assistantId);
+    if (assistant === undefined || assistant.memoryEnabled === false) return false;
+    if (trigger === "schedule" && assistantHasActiveTurn(state, assistantId)) return false;
+
+    const nowMs = yield* Clock.currentTimeMillis;
+    const notes = yield* memory.read(assistantId);
+    const tidyState = yield* memory.readTidyState();
+    const decision = evaluateNotesTidyNeed({
+      memoryEnabled: true,
+      notes,
+      watermark: tidyState.assistants[assistantId],
+      nowMs,
+      force: trigger === "manual",
+    });
+    if (!decision.shouldTidy) return false;
+
+    if (trigger === "schedule") {
+      const allowed = yield* consumeBackgroundRun();
+      if (!allowed) return false;
+    }
+
+    runningTidyAssistants.add(assistantId);
+    yield* Effect.gen(function* () {
+      const cfg = normalizeProactiveConfig(state.proactive);
+      const effectiveAssistant: BotAssistant =
+        assistant.modelSelection === null && cfg.backgroundModel !== null
+          ? { ...assistant, modelSelection: cfg.backgroundModel }
+          : assistant;
+      const runIdSuffix = (yield* uuid).slice(0, 8);
+      const lastTidiedAt = tidyState.assistants[assistantId]?.lastTidiedAt ?? 0;
+      const recentChats = state.messages
+        .filter((msg) => {
+          if (msg.by !== "user" || msg.text.trim() === "") return false;
+          const msgMs = Date.parse(msg.createdAt);
+          if (Number.isFinite(msgMs) && msgMs <= lastTidiedAt) return false;
+          return (
+            msg.channelId === `dm-${assistantId}` ||
+            msg.mentions.includes(assistantId) ||
+            state.bindings[msg.channelId]?.assistantId === assistantId
+          );
+        })
+        .slice(-12)
+        .map((msg) => `${msg.createdAt.slice(5, 10)} ${brief(msg.text.replace(/\s+/g, " "), 180)}`);
+      const prompt = buildMemoryTidyPrompt({
+        assistantName: assistant.name,
+        lessonsCount: notes.lessons.length,
+        backgroundCount: notes.background.length,
+        doneCount: notes.done.length,
+        rawBytes: Buffer.byteLength(notes.raw, "utf8"),
+        ...(recentChats.length > 0 ? { recentChats } : {}),
+      });
+      const launched = yield* launch({
+        assistant: effectiveAssistant,
+        title: `整理记忆：${assistant.name}`,
+        threadId: `${BOT_THREAD_PREFIX}memory-tidy:${assistant.id}:${runIdSuffix}`,
+        prompt,
+        botOrigin: {
+          channelId: `dm-${assistant.id}`,
+          assistantId: assistant.id,
+          kind: "task",
+          taskId: `memory-tidy:${assistant.id}`,
+        },
+      });
+      if (launched.runId === null) {
+        const failedAt = yield* Clock.currentTimeMillis;
+        yield* memory.updateTidyWatermark(assistantId, {
+          lastTidiedAt: tidyState.assistants[assistantId]?.lastTidiedAt ?? 0,
+          lastHash: tidyState.assistants[assistantId]?.lastHash ?? "",
+          lastErrorAt: failedAt,
+        });
+        return;
+      }
+      const result = yield* awaitIsolatedRun(launched.threadId, launched.runId);
+      const finishedMs = yield* Clock.currentTimeMillis;
+      if (!result.ok) {
+        yield* memory.updateTidyWatermark(assistantId, {
+          lastTidiedAt: tidyState.assistants[assistantId]?.lastTidiedAt ?? 0,
+          lastHash: tidyState.assistants[assistantId]?.lastHash ?? "",
+          lastErrorAt: finishedMs,
+        });
+        return;
+      }
+      const updatedNotes = yield* memory.read(assistantId);
+      yield* memory.updateTidyWatermark(assistantId, {
+        lastTidiedAt: finishedMs,
+        lastHash: notesContentHash(updatedNotes.raw),
+      });
+      yield* refreshNoteCache(assistantId);
+      yield* broadcastLiveNow;
+    }).pipe(
+      Effect.catchCause((cause) => Effect.logWarning("Bot memory tidy failed", cause)),
+      Effect.ensuring(Effect.sync(() => runningTidyAssistants.delete(assistantId))),
+    );
+    return true;
   });
 
   const proactiveTick = Effect.fn("Bot.proactiveTick")(function* () {
@@ -3158,6 +5365,210 @@ ${
       if (isRoutineDue(routine, nowDate) && !runningRoutineIds.has(routine.id)) {
         yield* runRoutine(routine.id, "schedule").pipe(Effect.forkDetach);
       }
+    }
+
+    if (cfg.enabled && cfg.autoTidyMemory !== false) {
+      for (const assistant of state.assistants) {
+        if (assistant.memoryEnabled === false || runningTidyAssistants.has(assistant.id)) continue;
+        const tidyStarted = yield* tidyAssistantMemory(assistant.id, "schedule").pipe(
+          Effect.orElseSucceed(() => false),
+        );
+        // Cap automatic tidy to one assistant per tick so maintenance stays lightweight.
+        if (tidyStarted) break;
+      }
+    }
+
+    if (cfg.enabled) {
+      for (const channel of state.channels) {
+        if (channel.kind === "dm" || runningSummaryChannels.has(channel.id)) continue;
+        const summaryStarted = yield* summarizeChannel(channel.id, "schedule").pipe(
+          Effect.orElseSucceed(() => false),
+        );
+        // Cap automatic channel summary to one channel per tick so maintenance stays lightweight.
+        if (summaryStarted) break;
+      }
+    }
+  });
+
+  const summarizeChannel = Effect.fn("Bot.summarizeChannel")(function* (
+    channelId: string,
+    trigger: "schedule" | "manual",
+    options?: { readonly postToChannel?: boolean },
+  ) {
+    if (runningSummaryChannels.has(channelId)) return false;
+    const state = yield* Ref.get(stateRef);
+    const channel = state.channels.find((candidate) => candidate.id === channelId);
+    if (channel === undefined || channel.kind === "dm") return false;
+
+    const channelMessages = state.messages.filter((candidate) => candidate.channelId === channelId);
+    const hasActiveTurn = Array.from(turns.values()).some((turn) => turn.channelId === channelId);
+    const nowMs = yield* Clock.currentTimeMillis;
+    const lastSummarizedSeq = channel.summary?.lastSummarizedSeq ?? 0;
+    const decision = evaluateChannelSummaryNeed({
+      channelKind: "channel",
+      messages: channelMessages,
+      lastSummarizedSeq,
+      nowMs,
+      hasActiveTurn,
+      force: trigger === "manual",
+    });
+    if (!decision.shouldSummarize) return false;
+
+    const members = channelAssistants(state, channel);
+    const summarizer = members.find((candidate) => candidate.canDispatch) ?? members[0];
+    if (summarizer === undefined) return false;
+
+    if (trigger === "schedule") {
+      const allowed = yield* consumeBackgroundRun();
+      if (!allowed) return false;
+    }
+
+    runningSummaryChannels.add(channelId);
+    yield* broadcastLiveNow;
+    yield* Effect.gen(function* () {
+      const cfg = normalizeProactiveConfig(state.proactive);
+      const effectiveAssistant: BotAssistant =
+        summarizer.modelSelection === null && cfg.backgroundModel !== null
+          ? { ...summarizer, modelSelection: cfg.backgroundModel }
+          : summarizer;
+      const runIdSuffix = (yield* uuid).slice(0, 8);
+      const speaker = (id: string) => speakerLabel(state.assistants, id);
+      const newMessagesLog = channelContext(decision.newMessages, speaker);
+      if (newMessagesLog === "") return;
+
+      const prompt = buildChannelSummaryPrompt({
+        channelName: channel.name,
+        existingSummary: channel.summary?.text,
+        newMessagesLog,
+      });
+      const launched = yield* launch({
+        assistant: effectiveAssistant,
+        title: `频道总结：# ${channel.name}`,
+        threadId: `${BOT_THREAD_PREFIX}channel-summary:${channelId}:${runIdSuffix}`,
+        prompt,
+        botOrigin: {
+          channelId,
+          assistantId: summarizer.id,
+          kind: "task",
+          taskId: `channel-summary:${channelId}`,
+        },
+      });
+      if (launched.runId === null) return;
+      const awaited = yield* awaitIsolatedRun(launched.threadId, launched.runId);
+      if (!awaited.ok) return;
+
+      const rawAnswer = awaited.answer.trim();
+      const maxSeq = decision.newMessages.at(-1)?.seq ?? lastSummarizedSeq;
+      const updatedAt = yield* now();
+      const isNoChanges = /^NO_CHANGES\b/i.test(rawAnswer) || rawAnswer === "";
+      const nextText = isNoChanges ? (channel.summary?.text ?? "") : rawAnswer;
+      if (nextText === "" && isNoChanges) return;
+
+      yield* mutate((latest) => [
+        undefined,
+        {
+          ...latest,
+          channels: latest.channels.map((candidate) =>
+            candidate.id === channelId
+              ? {
+                  ...candidate,
+                  summary: {
+                    text: nextText,
+                    lastSummarizedSeq: Math.max(candidate.summary?.lastSummarizedSeq ?? 0, maxSeq),
+                    updatedAt,
+                    updatedBy: trigger === "manual" ? "manual" : "auto",
+                  },
+                }
+              : candidate,
+          ),
+        },
+      ]);
+
+      const summaryFilePath = path.join(store.roomsDir, channelId, "summary.md");
+      yield* fs.makeDirectory(path.join(store.roomsDir, channelId), { recursive: true }).pipe(
+        Effect.flatMap(() => fs.writeFileString(summaryFilePath, `${nextText}\n`)),
+        Effect.ignore,
+      );
+
+      if (options?.postToChannel === true && nextText.trim() !== "") {
+        yield* post({
+          channelId,
+          by: summarizer.id,
+          text: `【频道总结】\n\n${nextText}`,
+          mentions: [],
+        });
+      }
+    }).pipe(
+      Effect.catchCause((cause) => Effect.logWarning("Bot channel summary failed", cause)),
+      Effect.ensuring(
+        Effect.gen(function* () {
+          runningSummaryChannels.delete(channelId);
+          yield* broadcastLiveNow;
+        }),
+      ),
+    );
+    return true;
+  });
+
+  const stopMessageTurn = Effect.fn("Bot.stopMessageTurn")(function* (
+    state: BotStoredState,
+    channelId: string,
+    seq: number,
+    reason: string,
+  ) {
+    yield* mutate((latest) => {
+      const stopSeq = nextSeq(latest, channelId) - 1;
+      return [
+        undefined,
+        {
+          ...latest,
+          channels: latest.channels.map((candidate) =>
+            candidate.id === channelId
+              ? {
+                  ...candidate,
+                  stoppedThroughSeq: Math.max(candidate.stoppedThroughSeq ?? 0, stopSeq),
+                }
+              : candidate,
+          ),
+        },
+      ] as const;
+    });
+    yield* cancelChannelPendingWakes(channelId);
+    const targetMsg = findMessage(state, channelId, seq);
+    if (targetMsg === undefined) return;
+    const topic = queuedTopicReply(targetMsg);
+    if (topic !== undefined) {
+      yield* cancelTopicReply(topic, targetMsg.seq);
+      return;
+    }
+    const taskId = targetMsg.card?.taskId;
+    if (taskId !== undefined) {
+      stoppedTaskIds.add(taskId);
+    }
+    const task =
+      taskId === undefined ? undefined : state.tasks.find((candidate) => candidate.id === taskId);
+    if (task !== undefined && (task.status === "queued" || task.threadId === null)) {
+      if (yield* cancelUnstartedTask(task.id)) {
+        yield* drainQueuedTasks(task.doerId).pipe(Effect.forkDetach);
+        return;
+      }
+    }
+    const activeTurn = [...turns.values()].find(
+      (candidate) =>
+        (candidate.channelId === channelId && candidate.cardSeq === seq) ||
+        (taskId !== undefined && candidate.taskId === taskId),
+    );
+    if (activeTurn !== undefined && activeTurn.runId !== undefined) {
+      const cmdId = CommandId.make(`bot:stop:${yield* uuid}`);
+      yield* orchestrator
+        .dispatch({
+          type: "run.interrupt",
+          commandId: cmdId,
+          threadId: ThreadId.make(activeTurn.threadId),
+          runId: activeTurn.runId,
+          reason,
+        })
+        .pipe(Effect.ignore);
     }
   });
 
@@ -3209,7 +5620,7 @@ ${
                   message.thread === input.thread &&
                   members.some((assistant) => assistant.id === message.by),
               )?.by;
-        // The first assistant named answers; a reply to an assistant's message, a topic on it, or a DM reaches it too.
+        // The first assistant named answers; a reply to an assistant's message, a topic on it, a DM, or an opted-in channel auto-reply reaches it too.
         const target =
           members.find((assistant) => assistant.id === mentions[0]) ??
           members.find((assistant) => assistant.id === quoted?.by) ??
@@ -3217,7 +5628,9 @@ ${
           members.find((assistant) => assistant.id === threadRoot?.by) ??
           (channel.kind === "dm" && channel.assistantId !== undefined
             ? members.find((assistant) => assistant.id === channel.assistantId)
-            : undefined);
+            : channel.autoReplyAssistantId !== undefined
+              ? members.find((assistant) => assistant.id === channel.autoReplyAssistantId)
+              : undefined);
         // Without an assistant to read them the files would sit unseen until their upload is swept.
         if (attachments.length > 0 && target === undefined && doer === undefined) {
           return yield* fail("带了附件的消息要有助手接：@ 一位助手，或回复它的消息。");
@@ -3227,6 +5640,18 @@ ${
           input.thread === undefined || topicAssistant === undefined
             ? undefined
             : { channelId: input.channelId, thread: input.thread, assistantId: topicAssistant.id };
+        const topicThreadId =
+          topic === undefined
+            ? undefined
+            : (topicTask?.threadId ??
+              state.bindings[bindingKey(topic.channelId, topic.assistantId, topic.thread)]
+                ?.threadId);
+        const steerTopicImmediately =
+          topic !== undefined &&
+          input.delivery === "steer" &&
+          topicTask?.status !== "queued" &&
+          topicThreadId !== undefined &&
+          turns.has(topicThreadId);
         const createdAt = yield* now();
         const message = yield* mutate((latest) => {
           if (
@@ -3252,7 +5677,7 @@ ${
             ...(input.clientRef === undefined ? {} : { clientRef: input.clientRef }),
           };
           const received: ReadonlyArray<BotMessage> =
-            topic === undefined
+            topic === undefined || steerTopicImmediately
               ? [sent]
               : [
                   sent,
@@ -3282,12 +5707,16 @@ ${
         });
         if (message === undefined) return yield* current;
         if (topic !== undefined) {
-          yield* runTopicReply(topic).pipe(Effect.forkDetach);
+          if (steerTopicImmediately) {
+            yield* steerTopicReply(topic, message).pipe(Effect.ignore);
+          } else {
+            yield* runTopicReply(topic).pipe(Effect.forkDetach);
+          }
           return yield* current;
         }
         if (topicTask !== undefined) return yield* current;
         if (target !== undefined) {
-          yield* answer(message, target).pipe(
+          yield* answer(message, target, input.delivery === "steer").pipe(
             Effect.catch((error) =>
               post({
                 channelId: input.channelId,
@@ -3402,14 +5831,22 @@ ${
                     ([, binding]) => binding.assistantId !== input.id,
                   ),
                 ),
-                channels: latest.channels.map((channel) =>
-                  channel.memberIds === undefined
-                    ? channel
-                    : {
-                        ...channel,
-                        memberIds: channel.memberIds.filter((memberId) => memberId !== input.id),
-                      },
-                ),
+                channels: latest.channels.map((channel) => {
+                  const nextMemberIds =
+                    channel.memberIds === undefined
+                      ? undefined
+                      : channel.memberIds.filter((memberId) => memberId !== input.id);
+                  const clearAutoReply = channel.autoReplyAssistantId === input.id;
+                  if (nextMemberIds === undefined && !clearAutoReply) return channel;
+                  const { autoReplyAssistantId: prevAutoReply, ...withoutAutoReply } = channel;
+                  return {
+                    ...withoutAutoReply,
+                    ...(nextMemberIds !== undefined ? { memberIds: nextMemberIds } : {}),
+                    ...(!clearAutoReply && prevAutoReply !== undefined
+                      ? { autoReplyAssistantId: prevAutoReply }
+                      : {}),
+                  };
+                }),
                 assistants: latest.assistants.filter((candidate) => candidate.id !== input.id),
               },
             ] as const,
@@ -3496,6 +5933,26 @@ ${
             }
           }
         }
+        if (input.autoReplyAssistantId !== undefined && input.autoReplyAssistantId !== null) {
+          const validIdsForCheck = new Set(state.assistants.map((assistant) => assistant.id));
+          if (!validIdsForCheck.has(input.autoReplyAssistantId)) {
+            return yield* fail("找不到这个助手。");
+          }
+          const candidateMemberIds =
+            input.memberIds === undefined
+              ? channel.memberIds
+              : [
+                  ...new Set(
+                    input.memberIds.filter((candidate) => validIdsForCheck.has(candidate)),
+                  ),
+                ];
+          if (
+            candidateMemberIds !== undefined &&
+            !candidateMemberIds.includes(input.autoReplyAssistantId)
+          ) {
+            return yield* fail("主动应答的助手必须在当前频道中。");
+          }
+        }
         yield* mutate((latest) => {
           const validIds = new Set(latest.assistants.map((assistant) => assistant.id));
           const nextMemberIds =
@@ -3508,20 +5965,102 @@ ${
               ...latest,
               channels: latest.channels.map((candidate) => {
                 if (candidate.id !== input.channelId) return candidate;
-                const { avatar: prevAvatar, ...withoutAvatar } = candidate;
+                const {
+                  avatar: prevAvatar,
+                  autoReplyAssistantId: prevAutoReplyAssistantId,
+                  autoFollowUp: prevAutoFollowUp,
+                  ...withoutOptional
+                } = candidate;
                 const resolvedAvatar =
                   nextAvatar === undefined
                     ? prevAvatar
                     : nextAvatar === null
                       ? undefined
                       : nextAvatar;
+                const resolvedMemberIds = nextMemberIds ?? candidate.memberIds;
+                const requestedAutoReply =
+                  input.autoReplyAssistantId === undefined
+                    ? prevAutoReplyAssistantId
+                    : input.autoReplyAssistantId === null
+                      ? undefined
+                      : input.autoReplyAssistantId;
+                const resolvedAutoReplyAssistantId =
+                  requestedAutoReply !== undefined &&
+                  validIds.has(requestedAutoReply) &&
+                  (resolvedMemberIds === undefined ||
+                    resolvedMemberIds.includes(requestedAutoReply))
+                    ? requestedAutoReply
+                    : undefined;
+                const resolvedAutoFollowUp =
+                  input.autoFollowUp === undefined ? prevAutoFollowUp : input.autoFollowUp;
                 return {
-                  ...withoutAvatar,
+                  ...withoutOptional,
                   ...(nextName !== undefined ? { name: nextName } : {}),
                   ...(nextMemberIds !== undefined ? { memberIds: nextMemberIds } : {}),
                   ...(resolvedAvatar !== undefined ? { avatar: resolvedAvatar } : {}),
+                  ...(resolvedAutoReplyAssistantId !== undefined
+                    ? { autoReplyAssistantId: resolvedAutoReplyAssistantId }
+                    : {}),
+                  ...(resolvedAutoFollowUp === false ? { autoFollowUp: false } : {}),
                 };
               }),
+            },
+          ] as const;
+        });
+        if (input.autoFollowUp === false) {
+          yield* cancelChannelPendingWakes(input.channelId);
+        }
+        return yield* current;
+      }
+      case "deleteChannel": {
+        const state = yield* Ref.get(stateRef);
+        const channel = state.channels.find((candidate) => candidate.id === input.channelId);
+        if (channel === undefined) return yield* fail("这个频道不在了。");
+        if (channel.id === GENERAL_CHANNEL_ID) return yield* fail("大厅不能删除。");
+        if (channel.kind === "dm") return yield* fail("私聊不支持删除频道。");
+        const hasLiveTurn = [...liveTurns.values()].some(
+          (entry) => entry.turn.channelId === channel.id,
+        );
+        const hasActiveTask = state.tasks.some(
+          (task) =>
+            task.channelId === channel.id &&
+            (task.status === "running" || task.status === "waiting" || task.status === "queued"),
+        );
+        if (hasLiveTurn || hasActiveTask) {
+          return yield* fail("请先停止当前任务");
+        }
+        yield* mutate((latest) => {
+          const nextRoutines = latest.routines?.map((routine) => {
+            if (routine.delivery !== "channel" || routine.deliveryChannelId !== channel.id) {
+              return routine;
+            }
+            const { deliveryChannelId: _, ...rest } = routine;
+            return {
+              ...rest,
+              delivery: "dm" as const,
+            };
+          });
+          const nextTasks = latest.tasks
+            .filter((task) => task.channelId !== channel.id)
+            .map((task) => {
+              if (task.originChannelId !== channel.id) return task;
+              const { originChannelId: _, ...rest } = task;
+              return rest;
+            });
+          return [
+            undefined,
+            {
+              ...latest,
+              channels: latest.channels.filter((candidate) => candidate.id !== channel.id),
+              messages: latest.messages.filter((message) => message.channelId !== channel.id),
+              bindings: Object.fromEntries(
+                Object.entries(latest.bindings).filter(
+                  ([, binding]) => binding.channelId !== channel.id,
+                ),
+              ),
+              tasks: nextTasks,
+              inbox: latest.inbox.filter((item) => item.channelId !== channel.id),
+              ...(nextRoutines !== undefined ? { routines: nextRoutines } : {}),
             },
           ] as const;
         });
@@ -3558,26 +6097,28 @@ ${
         const before = yield* Ref.get(stateRef);
         const task = before.tasks.find((candidate) => candidate.id === input.taskId);
         const decidedAt = yield* now();
+        const targetIds = new Set([input.taskId]);
         yield* mutate(
           (state) =>
             [
               undefined,
               {
                 ...state,
-                tasks: state.tasks.map((candidate) =>
-                  candidate.id === input.taskId
-                    ? { ...candidate, archived: input.archived }
-                    : candidate,
-                ),
-                inbox: state.inbox.map((item) =>
-                  item.taskId === input.taskId
-                    ? {
-                        ...item,
-                        state: input.archived ? "archived" : "pending",
-                        decidedAt,
-                      }
-                    : item,
-                ),
+                tasks: state.tasks.map((candidate) => {
+                  if (candidate.id !== input.taskId) return candidate;
+                  const { snoozedUntil: _oldSnooze, ...rest } = candidate;
+                  return { ...rest, archived: input.archived };
+                }),
+                inbox: state.inbox.map((item) => {
+                  if (item.taskId !== input.taskId) return item;
+                  const { snoozedUntil: _oldSnooze, ...rest } = item;
+                  return {
+                    ...rest,
+                    state: input.archived ? "archived" : "pending",
+                    decidedAt,
+                  };
+                }),
+                messages: syncDigestMessagesForTasks(state.messages, targetIds, input.archived),
               },
             ] as const,
         );
@@ -3626,41 +6167,24 @@ ${
       }
       case "stopTurn": {
         const state = yield* Ref.get(stateRef);
+        yield* stopMessageTurn(state, input.channelId, input.seq, "用户手动停止");
+        return yield* current;
+      }
+      case "steerTurn": {
+        const state = yield* Ref.get(stateRef);
         const targetMsg = findMessage(state, input.channelId, input.seq);
         if (targetMsg === undefined) return yield* current;
         const topic = queuedTopicReply(targetMsg);
-        if (topic !== undefined) {
+        if (topic === undefined) return yield* current;
+        const request =
+          targetMsg.replyTo === undefined
+            ? undefined
+            : findMessage(state, topic.channelId, targetMsg.replyTo);
+        if (request?.by !== "user") {
           yield* cancelTopicReply(topic, targetMsg.seq);
           return yield* current;
         }
-        const taskId = targetMsg.card?.taskId;
-        const task =
-          taskId === undefined
-            ? undefined
-            : state.tasks.find((candidate) => candidate.id === taskId);
-        if (task !== undefined && (task.status === "queued" || task.threadId === null)) {
-          if (yield* cancelUnstartedTask(task.id)) {
-            yield* drainQueuedTasks(task.doerId).pipe(Effect.forkDetach);
-            return yield* current;
-          }
-        }
-        const activeTurn = [...turns.values()].find(
-          (candidate) =>
-            (candidate.channelId === input.channelId && candidate.cardSeq === input.seq) ||
-            (taskId !== undefined && candidate.taskId === taskId),
-        );
-        if (activeTurn !== undefined && activeTurn.runId !== undefined) {
-          const cmdId = CommandId.make(`bot:stop:${yield* uuid}`);
-          yield* orchestrator
-            .dispatch({
-              type: "run.interrupt",
-              commandId: cmdId,
-              threadId: ThreadId.make(activeTurn.threadId),
-              runId: activeTurn.runId,
-              reason: "用户手动停止",
-            })
-            .pipe(Effect.ignore);
-        }
+        yield* steerTopicReply(topic, request, targetMsg.seq);
         return yield* current;
       }
       case "retryTurn": {
@@ -3675,15 +6199,20 @@ ${
         ) {
           yield* mutate((latest) => [
             undefined,
-            patchMessage(latest, input.channelId, input.seq, (message) =>
-              message.card?.state === "failed"
-                ? {
-                    ...message,
-                    text: "",
-                    card: { kind: "answer", state: "working", queued: true, notes: [] },
-                  }
-                : message,
-            ),
+            patchMessage(latest, input.channelId, input.seq, (message) => {
+              if (message.card?.state !== "failed") return message;
+              const {
+                files: _files,
+                htmlRenders: _htmlRenders,
+                attachments: _attachments,
+                ...rest
+              } = message;
+              return {
+                ...rest,
+                text: "",
+                card: { kind: "answer", state: "working", queued: true, notes: [] },
+              };
+            }),
           ]);
           yield* runTopicReply({
             channelId: input.channelId,
@@ -3696,48 +6225,105 @@ ${
         if (taskId !== undefined) {
           const task = state.tasks.find((candidate) => candidate.id === taskId);
           if (task !== undefined) {
-            const liveCard = yield* post({
-              channelId: task.channelId,
-              by: task.doerId,
-              thread: task.recordSeq,
-              text: "",
-              mentions: [],
-              card: {
-                kind: "answer",
-                state: "working",
-                notes: ["重新开始执行"],
-                taskId,
-                title: task.title,
-              },
-            });
+            if (
+              failedMsg.card?.state !== "failed" ||
+              failedMsg.seq === task.recordSeq ||
+              task.status === "running" ||
+              task.status === "queued" ||
+              task.status === "waiting"
+            ) {
+              return yield* current;
+            }
+            if (task.archived === true) yield* unarchiveTaskThread(task);
             yield* mutate(
               (latest) =>
                 [
                   undefined,
                   {
-                    ...patchTaskCards(latest, task, (card) => ({
-                      ...card,
-                      state: "working" as const,
-                    })),
+                    ...patchTaskCards(
+                      patchMessage(latest, input.channelId, input.seq, (message) => {
+                        if (message.card?.state !== "failed") return message;
+                        const {
+                          files: _files,
+                          htmlRenders: _htmlRenders,
+                          attachments: _attachments,
+                          ...rest
+                        } = message;
+                        return {
+                          ...rest,
+                          text: "",
+                          card: {
+                            kind: "answer",
+                            state: "working",
+                            notes: ["重新开始执行"],
+                            taskId,
+                            title: task.title,
+                          },
+                        };
+                      }),
+                      task,
+                      (card) => ({
+                        ...card,
+                        state: "working" as const,
+                      }),
+                    ),
                     tasks: latest.tasks.map((candidate) =>
                       candidate.id === task.id
-                        ? { ...withoutEndedAt(candidate), status: "running" as const }
+                        ? {
+                            ...withoutEndedAt(candidate),
+                            archived: false,
+                            status: "running" as const,
+                          }
                         : candidate,
                     ),
                   },
                 ] as const,
             );
-            yield* launchTaskRun(task.id, liveCard.seq).pipe(Effect.ignore);
+            yield* launchTaskRun(task.id, input.seq).pipe(Effect.ignore);
             return yield* current;
           }
         }
+        if (failedMsg.card?.state !== "failed") return yield* current;
         const assistant = state.assistants.find((candidate) => candidate.id === failedMsg.by);
-        const origin =
-          failedMsg.replyTo === undefined
-            ? undefined
-            : findMessage(state, input.channelId, failedMsg.replyTo);
-        if (assistant !== undefined && origin !== undefined) {
-          yield* answer(origin, assistant).pipe(Effect.ignore);
+        const originSeqs =
+          failedMsg.replyToSeqs !== undefined && failedMsg.replyToSeqs.length > 0
+            ? failedMsg.replyToSeqs
+            : failedMsg.replyTo === undefined
+              ? []
+              : [failedMsg.replyTo];
+        const origins = originSeqs
+          .map((seq) => findMessage(state, input.channelId, seq))
+          .filter((message): message is BotMessage => message !== undefined);
+        if (assistant !== undefined && origins.length > 0) {
+          yield* mutate((latest) => [
+            undefined,
+            patchMessage(latest, input.channelId, input.seq, (message) => {
+              if (message.card?.state !== "failed") return message;
+              const {
+                files: _files,
+                htmlRenders: _htmlRenders,
+                attachments: _attachments,
+                ...rest
+              } = message;
+              return {
+                ...rest,
+                text: "",
+                card: { kind: "answer", state: "working", notes: [] },
+              };
+            }),
+          ]);
+          yield* answerBatch(origins, assistant, input.seq).pipe(
+            Effect.catch((error) =>
+              mutate((latest) => [
+                undefined,
+                patchMessage(latest, input.channelId, input.seq, (message) => ({
+                  ...message,
+                  card: { kind: "answer", state: "failed", notes: [], reason: error.message },
+                })),
+              ]),
+            ),
+            Effect.ignore,
+          );
         }
         return yield* current;
       }
@@ -3777,6 +6363,34 @@ ${
         const existing = findMessage(state, input.channelId, input.seq);
         if (existing === undefined) return yield* fail("找不到这条消息。");
         if (existing.by === "host") return yield* current;
+        for (const [threadId, queue] of pendingBatch.entries()) {
+          const filtered = queue.filter(
+            (item) =>
+              !(item.message.channelId === input.channelId && item.message.seq === input.seq),
+          );
+          if (filtered.length === 0) pendingBatch.delete(threadId);
+          else if (filtered.length !== queue.length) pendingBatch.set(threadId, filtered);
+        }
+        if (existing.card?.state === "working") {
+          yield* stopMessageTurn(state, input.channelId, input.seq, "消息已撤回");
+        }
+        for (const message of state.messages) {
+          if (message.channelId !== input.channelId || message.card?.state !== "working") {
+            continue;
+          }
+          const triggeredByRecalled =
+            message.replyToSeqs !== undefined && message.replyToSeqs.length > 0
+              ? message.replyToSeqs.includes(input.seq) &&
+                message.replyToSeqs.every(
+                  (reqSeq) =>
+                    reqSeq === input.seq ||
+                    findMessage(state, input.channelId, reqSeq)?.by === "host",
+                )
+              : message.replyTo === input.seq;
+          if (triggeredByRecalled) {
+            yield* stopMessageTurn(state, input.channelId, message.seq, "对应消息已撤回");
+          }
+        }
         const who =
           existing.by === "user"
             ? "你"
@@ -3887,7 +6501,19 @@ ${
         });
       }
       case "saveNotes": {
+        const before = yield* memory.read(input.assistantId);
         yield* memory.writeRaw(input.assistantId, input.raw);
+        if (before.raw !== input.raw) {
+          yield* memory.recordHistory({
+            id: yield* uuid,
+            assistantId: input.assistantId,
+            kind: "edit",
+            summary: "手动编辑笔记",
+            at: yield* now(),
+            previousRaw: before.raw,
+            nextRaw: input.raw,
+          });
+        }
         yield* refreshNoteCache(input.assistantId);
         yield* broadcastLiveNow;
         return yield* current;
@@ -4041,21 +6667,307 @@ ${
         yield* triggerBriefing(true).pipe(Effect.forkDetach);
         return yield* current;
       }
+      case "actDigestItem": {
+        const before = yield* Ref.get(stateRef);
+        const msg = before.messages.find(
+          (candidate) => candidate.channelId === input.channelId && candidate.seq === input.seq,
+        );
+        if (msg?.digest === undefined) {
+          return yield* fail("找不到对应的简报卡片。");
+        }
+        const targetItem = msg.digest.items.find((item) => item.id === input.itemId);
+        if (targetItem === undefined) {
+          return yield* fail("找不到对应的简报条目。");
+        }
+
+        const nowMs = yield* Clock.currentTimeMillis;
+        const decidedAt = yield* now();
+        let nextSnoozedUntil: string | undefined;
+        if (input.action === "snooze") {
+          const fallbackIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs + 3 * 60 * 60_000));
+          const rawUntil = input.snoozedUntil ?? fallbackIso;
+          const parsedMs = Date.parse(rawUntil);
+          if (!Number.isFinite(parsedMs) || parsedMs <= nowMs) {
+            return yield* fail("稍后处理时间必须晚于当前时间。");
+          }
+          nextSnoozedUntil = DateTime.formatIso(DateTime.makeUnsafe(parsedMs));
+        }
+
+        const linkedTaskId = targetItem.taskId;
+        const linkedInboxId = targetItem.inboxId;
+
+        yield* mutate((state) => {
+          const nextMessages = state.messages.map((candidate) => {
+            if (
+              candidate.channelId !== input.channelId ||
+              candidate.seq !== input.seq ||
+              candidate.digest === undefined
+            ) {
+              return candidate;
+            }
+            const nextItems = candidate.digest.items.map((item) => {
+              if (item.id !== input.itemId) return item;
+              const { snoozedUntil: _oldSnooze, ...rest } = item;
+              if (input.action === "done") {
+                return { ...rest, status: "done" as const };
+              }
+              if (input.action === "snooze") {
+                return {
+                  ...rest,
+                  status: "snoozed" as const,
+                  ...(nextSnoozedUntil === undefined ? {} : { snoozedUntil: nextSnoozedUntil }),
+                };
+              }
+              if (input.action === "reopen_auto") {
+                return {
+                  ...rest,
+                  tier: "needs_you" as const,
+                  status: "open" as const,
+                };
+              }
+              return { ...rest, status: "open" as const };
+            });
+
+            return {
+              ...candidate,
+              digest: {
+                ...candidate.digest,
+                summary: summarizeDigestItems(nextItems),
+                items: nextItems,
+              },
+            };
+          });
+
+          const nextTasks =
+            linkedTaskId === undefined
+              ? state.tasks
+              : state.tasks.map((task) => {
+                  if (task.id !== linkedTaskId) return task;
+                  const { snoozedUntil: _oldSnooze, ...rest } = task;
+                  if (input.action === "done") {
+                    return { ...rest, archived: true };
+                  }
+                  if (input.action === "snooze") {
+                    return {
+                      ...rest,
+                      ...(nextSnoozedUntil === undefined ? {} : { snoozedUntil: nextSnoozedUntil }),
+                    };
+                  }
+                  return { ...rest, archived: false };
+                });
+
+          const nextInbox =
+            linkedInboxId === undefined && linkedTaskId === undefined
+              ? state.inbox
+              : state.inbox.map((inboxItem) => {
+                  const matches =
+                    (linkedInboxId !== undefined && inboxItem.id === linkedInboxId) ||
+                    (linkedTaskId !== undefined && inboxItem.taskId === linkedTaskId);
+                  if (!matches) return inboxItem;
+                  const { snoozedUntil: _oldSnooze, ...rest } = inboxItem;
+                  if (input.action === "done") {
+                    return { ...rest, state: "archived" as const, decidedAt };
+                  }
+                  if (input.action === "snooze") {
+                    return {
+                      ...rest,
+                      ...(nextSnoozedUntil === undefined ? {} : { snoozedUntil: nextSnoozedUntil }),
+                    };
+                  }
+                  return { ...rest, state: "pending" as const, decidedAt };
+                });
+
+          return [
+            undefined,
+            {
+              ...state,
+              messages: nextMessages,
+              tasks: nextTasks,
+              inbox: nextInbox,
+            },
+          ] as const;
+        });
+
+        // Mirror archive/unarchive onto the underlying T3 thread when applicable.
+        if (linkedTaskId !== undefined && input.action !== "snooze") {
+          const task = before.tasks.find((candidate) => candidate.id === linkedTaskId);
+          if (task?.threadId !== null && task?.threadId !== undefined) {
+            const cmdId = CommandId.make(`bot:digest-${input.action}:${yield* uuid}`);
+            yield* orchestrator
+              .dispatch({
+                type: input.action === "done" ? "thread.archive" : "thread.unarchive",
+                commandId: cmdId,
+                threadId: ThreadId.make(task.threadId),
+              })
+              .pipe(Effect.ignore);
+          }
+        }
+        return yield* current;
+      }
+      case "saveChannelSummary": {
+        const state = yield* Ref.get(stateRef);
+        const channel = state.channels.find((candidate) => candidate.id === input.channelId);
+        if (channel === undefined) return yield* fail("找不到指定的频道。");
+        if (channel.kind === "dm") return yield* fail("私信不支持频道共享总结。");
+        const trimmed = input.text.trim();
+        const updatedAt = yield* now();
+        const latestSeq = state.messages
+          .filter(
+            (message) => message.channelId === input.channelId && message.thread === undefined,
+          )
+          .reduce(
+            (max, message) => Math.max(max, message.seq),
+            channel.summary?.lastSummarizedSeq ?? 0,
+          );
+        yield* mutate((latest) => [
+          undefined,
+          {
+            ...latest,
+            channels: latest.channels.map((candidate) => {
+              if (candidate.id !== input.channelId) return candidate;
+              if (trimmed === "") {
+                const { summary: _removed, ...rest } = candidate;
+                return rest;
+              }
+              return {
+                ...candidate,
+                summary: {
+                  text: trimmed,
+                  lastSummarizedSeq: Math.max(candidate.summary?.lastSummarizedSeq ?? 0, latestSeq),
+                  updatedAt,
+                  updatedBy: "manual",
+                },
+              };
+            }),
+          },
+        ]);
+        const summaryFilePath = path.join(store.roomsDir, input.channelId, "summary.md");
+        if (trimmed === "") {
+          yield* fs.remove(summaryFilePath).pipe(Effect.ignore);
+        } else {
+          yield* fs
+            .makeDirectory(path.join(store.roomsDir, input.channelId), { recursive: true })
+            .pipe(
+              Effect.flatMap(() => fs.writeFileString(summaryFilePath, `${trimmed}\n`)),
+              Effect.ignore,
+            );
+        }
+        return yield* current;
+      }
+      case "summarizeChannel": {
+        const state = yield* Ref.get(stateRef);
+        const channel = state.channels.find((candidate) => candidate.id === input.channelId);
+        if (channel === undefined) return yield* fail("找不到指定的频道。");
+        if (channel.kind === "dm") return yield* fail("私信不支持频道共享总结。");
+        if (runningSummaryChannels.has(input.channelId)) return yield* current;
+        const hasNew = state.messages.some(
+          (message) =>
+            message.channelId === input.channelId &&
+            message.thread === undefined &&
+            message.seq > (channel.summary?.lastSummarizedSeq ?? 0),
+        );
+        if (!hasNew) {
+          if (input.postToChannel === true && channel.summary?.text.trim()) {
+            const members = channelAssistants(state, channel);
+            const speaker = members.find((candidate) => candidate.canDispatch) ?? members[0];
+            if (speaker !== undefined) {
+              yield* post({
+                channelId: input.channelId,
+                by: speaker.id,
+                text: `【频道总结】\n\n${channel.summary.text.trim()}`,
+                mentions: [],
+              });
+            }
+            return yield* current;
+          }
+          return yield* fail("自上次总结以来还没有新的频道消息。");
+        }
+        const summaryOptions =
+          input.postToChannel === undefined ? undefined : { postToChannel: input.postToChannel };
+        yield* summarizeChannel(input.channelId, "manual", summaryOptions).pipe(Effect.forkDetach);
+        return yield* current;
+      }
+      case "tidyMemory": {
+        const state = yield* Ref.get(stateRef);
+        const targets =
+          input.assistantId !== undefined
+            ? state.assistants.filter((a) => a.id === input.assistantId)
+            : state.assistants;
+        if (input.assistantId !== undefined) {
+          const target = targets[0];
+          if (target === undefined) return yield* fail("找不到指定的助手。");
+          if (target.memoryEnabled === false) {
+            return yield* fail("该助手未开启 Otto 跨会话记忆。");
+          }
+        }
+        for (const assistant of targets) {
+          yield* tidyAssistantMemory(assistant.id, "manual").pipe(Effect.forkDetach);
+        }
+        return yield* current;
+      }
+      case "undoMemoryChange": {
+        const res = yield* memory.undoHistory({
+          assistantId: input.assistantId,
+          historyId: input.historyId,
+          undoneAt: yield* now(),
+        });
+        if (!res.ok) return yield* fail(res.reason);
+        yield* refreshNoteCache(input.assistantId);
+        yield* broadcastLiveNow;
+        return yield* current;
+      }
     }
   });
 
   const speakerOfThread = (state: StoredState, threadId: string) => {
     const context = contextOf(state, threadId);
-    if (context === undefined) return undefined;
-    if (context.kind === "channel") {
-      return context.speaker === undefined
+    if (context !== undefined) {
+      if (context.kind === "channel") {
+        return context.speaker === undefined
+          ? undefined
+          : { assistant: context.speaker, channelId: context.channelId, seq: context.thread };
+      }
+      const doer = state.assistants.find((candidate) => candidate.id === context.task.doerId);
+      return doer === undefined
         ? undefined
-        : { assistant: context.speaker, channelId: context.channelId, seq: context.thread };
+        : { assistant: doer, channelId: context.channelId, seq: context.task.recordSeq };
     }
-    const doer = state.assistants.find((candidate) => candidate.id === context.task.doerId);
-    return doer === undefined
-      ? undefined
-      : { assistant: doer, channelId: context.channelId, seq: context.task.recordSeq };
+    const routinePrefix = `${BOT_THREAD_PREFIX}routine:`;
+    if (threadId.startsWith(routinePrefix)) {
+      const rest = threadId.slice(routinePrefix.length);
+      const splitAt = rest.lastIndexOf(":");
+      if (splitAt > 0) {
+        const routineId = rest.slice(0, splitAt);
+        const routine = (state.routines ?? []).find((candidate) => candidate.id === routineId);
+        const assistant =
+          routine === undefined
+            ? undefined
+            : state.assistants.find((candidate) => candidate.id === routine.assistantId);
+        if (routine !== undefined && assistant !== undefined) {
+          return {
+            assistant,
+            channelId:
+              routine.delivery === "channel" && routine.deliveryChannelId
+                ? routine.deliveryChannelId
+                : `dm-${assistant.id}`,
+            seq: undefined,
+          };
+        }
+      }
+    }
+    const tidyPrefix = `${BOT_THREAD_PREFIX}memory-tidy:`;
+    if (threadId.startsWith(tidyPrefix)) {
+      const rest = threadId.slice(tidyPrefix.length);
+      const splitAt = rest.lastIndexOf(":");
+      if (splitAt > 0) {
+        const assistantId = rest.slice(0, splitAt);
+        const assistant = state.assistants.find((candidate) => candidate.id === assistantId);
+        if (assistant !== undefined) {
+          return { assistant, channelId: `dm-${assistant.id}`, seq: undefined };
+        }
+      }
+    }
+    return undefined;
   };
 
   const addRule = Effect.fn("Bot.addRule")(function* (threadId: string, rule: string) {
@@ -4112,6 +7024,26 @@ ${
     return `已移除第 ${index} 条规矩：「${removed ?? ""}」。`;
   });
 
+  const readNotes = Effect.fn("Bot.readNotes")(function* (threadId: string) {
+    const state = yield* Ref.get(stateRef);
+    const found = speakerOfThread(state, threadId);
+    if (found === undefined) return "这个会话不在空间里，看不到助手笔记。";
+    if (found.assistant.memoryEnabled === false) {
+      return `「${found.assistant.name}」的 Otto 跨会话助手记忆当前已关闭（memoryEnabled: false）。`;
+    }
+    const notes = yield* memory.read(found.assistant.id);
+    const overflow = hasNotesOverflow(notes);
+    const rawBytes = Buffer.byteLength(notes.raw, "utf8");
+    const header = [
+      `Otto 助手记忆（${found.assistant.name}，已开启，文件：${notes.path}）`,
+      `统计：Lessons ${notes.lessons.length} 条 · Background ${notes.background.length} 条 · Done ${notes.done.length} 条 · 共 ${rawBytes} 字节${overflow ? "（已超出自动注入窗口，建议用 notes_consolidate 整理）" : ""}`,
+    ].join("\n");
+    if (notes.lessons.length === 0 && notes.background.length === 0 && notes.done.length === 0) {
+      return `${header}\n\n（当前暂无条目。）`;
+    }
+    return `${header}\n\n${notes.raw.trim()}`;
+  });
+
   const addNote = Effect.fn("Bot.addNote")(function* (
     threadId: string,
     section: "lessons" | "background",
@@ -4122,11 +7054,15 @@ ${
     const state = yield* Ref.get(stateRef);
     const found = speakerOfThread(state, threadId);
     if (found === undefined) return "这个会话不在空间里，记不了笔记。";
+    if (found.assistant.memoryEnabled === false) {
+      return `「${found.assistant.name}」的 Otto 跨会话助手记忆已关闭，本次没有写入。`;
+    }
     const turn = turns.get(threadId);
     const refSeq = turn?.requests.at(-1) ?? found.seq;
     const sourceRef = refSeq !== undefined ? `${found.channelId}#${refSeq}` : found.channelId;
     const dateIso = yield* now();
-    yield* memory.append({
+    const before = yield* memory.read(found.assistant.id);
+    const updated = yield* memory.append({
       assistantId: found.assistant.id,
       assistantName: found.assistant.name,
       section,
@@ -4134,9 +7070,23 @@ ${
       dateIso,
       sourceRef,
     });
+    if (updated.raw !== before.raw) {
+      yield* memory.recordHistory({
+        id: yield* uuid,
+        assistantId: found.assistant.id,
+        kind: "add",
+        summary: `新增 ${section}：${brief(cleaned, 60)}`,
+        at: dateIso,
+        previousRaw: before.raw,
+        nextRaw: updated.raw,
+      });
+    }
     yield* refreshNoteCache(found.assistant.id);
     yield* broadcastLiveNow;
-    return `已记入 ${section} 笔记。`;
+    const overflowHint = hasNotesOverflow(updated)
+      ? `（提示：当前共有 ${updated.lessons.length} 条经验、${updated.background.length} 条背景、${updated.done.length} 条近期记录，已超出每次自动注入窗口；可用 notes_read 查全量并用 notes_consolidate 合并整理。）`
+      : "";
+    return `已记入 ${section} 笔记。${overflowHint}`;
   });
 
   const fixNote = Effect.fn("Bot.fixNote")(function* (
@@ -4148,10 +7098,14 @@ ${
     const state = yield* Ref.get(stateRef);
     const found = speakerOfThread(state, threadId);
     if (found === undefined) return "这个会话不在空间里，改不了笔记。";
+    if (found.assistant.memoryEnabled === false) {
+      return `「${found.assistant.name}」的 Otto 跨会话助手记忆已关闭，无法修改。`;
+    }
     const turn = turns.get(threadId);
     const refSeq = turn?.requests.at(-1) ?? found.seq;
     const sourceRef = refSeq !== undefined ? `${found.channelId}#${refSeq}` : found.channelId;
     const dateIso = yield* now();
+    const before = yield* memory.read(found.assistant.id);
     const res = yield* memory.fix({
       assistantId: found.assistant.id,
       assistantName: found.assistant.name,
@@ -4162,11 +7116,77 @@ ${
       sourceRef,
     });
     if (!res.updated) return `在 ${section} 笔记里没找到包含「${match}」的条目。`;
+    if (res.notes.raw !== before.raw) {
+      yield* memory.recordHistory({
+        id: yield* uuid,
+        assistantId: found.assistant.id,
+        kind: "fix",
+        summary:
+          replacement && replacement.trim() !== ""
+            ? `修改 ${section}：${brief(replacement, 60)}`
+            : `删除 ${section}：${brief(match, 60)}`,
+        at: dateIso,
+        previousRaw: before.raw,
+        nextRaw: res.notes.raw,
+      });
+    }
     yield* refreshNoteCache(found.assistant.id);
     yield* broadcastLiveNow;
     return replacement && replacement.trim() !== ""
       ? `已更新 ${section} 笔记里匹配的条目。`
       : `已删除 ${section} 笔记里匹配的条目。`;
+  });
+
+  const consolidateNotes = Effect.fn("Bot.consolidateNotes")(function* (
+    threadId: string,
+    input: {
+      readonly lessons?: ReadonlyArray<string> | undefined;
+      readonly background?: ReadonlyArray<string> | undefined;
+      readonly done?: ReadonlyArray<string> | undefined;
+    },
+  ) {
+    const state = yield* Ref.get(stateRef);
+    const found = speakerOfThread(state, threadId);
+    if (found === undefined) return "这个会话不在空间里，整理不了笔记。";
+    if (found.assistant.memoryEnabled === false) {
+      return `「${found.assistant.name}」的 Otto 跨会话助手记忆已关闭，无法整理。`;
+    }
+    if (input.lessons === undefined && input.background === undefined && input.done === undefined) {
+      return "请至少传入 `lessons`、`background` 或 `done` 其中一个整理后的数组。";
+    }
+    const dateIso = yield* now();
+    const before = yield* memory.read(found.assistant.id);
+    const res = yield* memory.consolidate({
+      assistantId: found.assistant.id,
+      assistantName: found.assistant.name,
+      ...(input.lessons === undefined ? {} : { lessons: input.lessons }),
+      ...(input.background === undefined ? {} : { background: input.background }),
+      ...(input.done === undefined ? {} : { done: input.done }),
+      dateIso,
+      enforceGuardrail: threadId.startsWith(`${BOT_THREAD_PREFIX}memory-tidy:`),
+    });
+    if (res.rejectedReason !== undefined) {
+      return `整理未执行：${res.rejectedReason}。请保留核心条目，只合并重复或明确过时的内容。`;
+    }
+    if (res.updated) {
+      const kind = threadId.startsWith(`${BOT_THREAD_PREFIX}memory-tidy:`)
+        ? ("tidy" as const)
+        : ("consolidate" as const);
+      const archivePart = res.archivedCount > 0 ? ` · 归档 ${res.archivedCount} 条` : "";
+      yield* memory.recordHistory({
+        id: yield* uuid,
+        assistantId: found.assistant.id,
+        kind,
+        summary: `${kind === "tidy" ? "自动整理" : "合并整理"}（经验 ${res.notes.lessons.length} · 背景 ${res.notes.background.length} · 记录 ${res.notes.done.length}${archivePart}）`,
+        at: dateIso,
+        previousRaw: before.raw,
+        nextRaw: res.notes.raw,
+      });
+    }
+    yield* refreshNoteCache(found.assistant.id);
+    yield* broadcastLiveNow;
+    const archivedNote = res.archivedCount > 0 ? `，已归档 ${res.archivedCount} 条旧条目` : "";
+    return `已整理「${found.assistant.name}」的 Otto 笔记：Lessons ${res.notes.lessons.length} 条、Background ${res.notes.background.length} 条、Done ${res.notes.done.length} 条${archivedNote}。`;
   });
 
   const postCard = Effect.fn("Bot.postCard")(function* (
@@ -4237,19 +7257,26 @@ ${
         .pipe(Effect.option);
       const latestRun = Option.isSome(records) ? records.value.runs.at(-1) : undefined;
       const startedAtMs = Date.parse(task.createdAt) || (yield* Clock.currentTimeMillis);
+      const recoveredRequests =
+        liveCard?.replyToSeqs !== undefined
+          ? [...liveCard.replyToSeqs]
+          : [liveCard?.replyTo ?? task.recordSeq];
+      const recoveredCardSeq = liveCard?.seq ?? task.recordSeq;
       const recoveredTurn: Turn = {
         threadId: task.threadId,
         projectId: task.projectId,
         channelId: task.channelId,
-        requests:
-          liveCard?.replyToSeqs !== undefined
-            ? [...liveCard.replyToSeqs]
-            : [liveCard?.replyTo ?? task.recordSeq],
-        cardSeq: liveCard?.seq ?? task.recordSeq,
+        requests: recoveredRequests,
+        cardSeq: recoveredCardSeq,
+        segments: [{ cardSeq: recoveredCardSeq, requests: [...recoveredRequests] }],
         taskId: task.id,
         startedAtMs,
         runId: latestRun?.id,
         dispatched: false,
+        crossChannelDispatches: [],
+        followUpDepth: task.followUpDepth ?? 0,
+        isWakeTurn: false,
+        dispatchedAssistantIds: new Set<string>(),
       };
       if (latestRun !== undefined && isActiveRun(latestRun)) {
         turns.set(task.threadId, recoveredTurn);
@@ -4316,7 +7343,93 @@ ${
     ),
     Effect.forkDetach,
   );
-  yield* Effect.addFinalizer(() => Fiber.interrupt(proactiveFiber));
+  yield* Effect.addFinalizer(() =>
+    Effect.all(
+      [
+        Fiber.interrupt(proactiveFiber),
+        ...Array.from(pendingRequesterWakes.values(), (entry) =>
+          entry.fiber !== undefined ? Fiber.interrupt(entry.fiber) : Effect.void,
+        ),
+      ],
+      { concurrency: "unbounded", discard: true },
+    ),
+  );
+
+  const earlierMessages = Effect.fn("Bot.earlierMessages")(function* (
+    input: BotEarlierMessagesInput,
+  ): Effect.fn.Return<BotEarlierMessagesResult, BotError> {
+    const state = yield* Ref.get(stateRef);
+    const limit = Math.min(
+      Math.max(1, Math.floor(input.limit ?? MAX_EARLIER_MESSAGES_PAGE)),
+      MAX_EARLIER_MESSAGES_PAGE,
+    );
+    const matching = state.messages.filter(
+      (message) =>
+        message.channelId === input.channelId &&
+        message.seq < input.beforeSeq &&
+        (input.thread === undefined
+          ? message.thread === undefined
+          : message.thread === input.thread),
+    );
+    const page = matching.slice(-limit);
+    return {
+      messages: page,
+      remaining: Math.max(0, matching.length - page.length),
+    };
+  });
+
+  const searchMessages = Effect.fn("Bot.searchMessages")(function* (
+    input: BotSearchMessagesInput,
+  ): Effect.fn.Return<BotSearchMessagesResult, BotError> {
+    const tokens = input.query
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((token) => token.length > 0);
+    if (tokens.length === 0) {
+      return { messages: [], total: 0 };
+    }
+    const state = yield* Ref.get(stateRef);
+    const limit = Math.min(Math.max(1, Math.floor(input.limit ?? 80)), 200);
+    const taskById = new Map(state.tasks.map((task) => [task.id, task] as const));
+    const matches: BotMessage[] = [];
+    for (let i = state.messages.length - 1; i >= 0; i -= 1) {
+      const message = state.messages[i];
+      if (message === undefined) continue;
+      if (input.channelId !== undefined && message.channelId !== input.channelId) continue;
+      const parts: string[] = [];
+      if (message.text) parts.push(message.text);
+      if (message.choice?.title) parts.push(message.choice.title);
+      if (message.digest?.title) parts.push(message.digest.title);
+      if (message.digest?.summary) parts.push(message.digest.summary);
+      if (message.attachments) {
+        for (const att of message.attachments) {
+          if (att.name) parts.push(att.name);
+        }
+      }
+      if (message.files) {
+        for (const file of message.files) {
+          if (file.name) parts.push(file.name);
+          if (file.path) parts.push(file.path);
+        }
+      }
+      const linkedTask =
+        message.card?.taskId !== undefined ? taskById.get(message.card.taskId) : undefined;
+      if (linkedTask !== undefined) {
+        parts.push(linkedTask.title);
+        if (linkedTask.result) parts.push(linkedTask.result);
+      }
+      if (parts.length === 0) continue;
+      const haystack = parts.join("\n").toLowerCase();
+      if (tokens.every((token) => haystack.includes(token))) {
+        matches.push(message);
+      }
+    }
+    return {
+      messages: matches.slice(0, limit),
+      total: matches.length,
+    };
+  });
 
   return {
     snapshot: current,
@@ -4335,23 +7448,31 @@ ${
       );
     },
     command,
+    earlierMessages,
+    searchMessages,
     reply,
+    reportTask,
     postCard,
     searchHistory,
     startTask,
     tellTask,
     stopTask,
     retryTask,
+    archiveTasksFromThread,
     tasksText,
     historyText,
     addRule,
     removeRule,
+    readNotes,
     addNote,
     fixNote,
+    consolidateNotes,
     assistantsText,
     saveAssistantFromThread,
     deleteAssistantFromThread,
     createChannelFromThread,
+    channelsText,
+    postToChannel,
     routinesText,
     saveRoutineFromThread,
     deleteRoutineFromThread,

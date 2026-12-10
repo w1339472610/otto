@@ -2610,6 +2610,9 @@ const subagentDeviceInstructions: HookCallback = () =>
     },
   });
 
+const CLAUDE_BOT_TOOL_SEARCH_INSTRUCTIONS =
+  "Otto space/note tools (`notes_read`, `notes_add`, `notes_fix`, `notes_consolidate`, `rules_add`, `rules_remove`, `chat_reply`, `chat_channels`, `chat_post`, `chat_start_task`, `chat_tell_task`, `chat_archive_task`, `chat_tasks`, `chat_history`, `chat_search`, `chat_card`, `chat_routines`, `chat_save_routine`) live on `t3-code` (`mcp__t3-code__<name>`). If deferred, load them via `ToolSearch` (e.g. `select:mcp__t3-code__notes_read,mcp__t3-code__notes_add,mcp__t3-code__notes_fix,mcp__t3-code__notes_consolidate`).";
+
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
@@ -2801,7 +2804,14 @@ export function makeClaudeQueryOptions(input: {
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
         ...launchAppendSystemPrompt,
-        ...(input.botInstructions === undefined ? [] : [input.botInstructions]),
+        ...(input.botInstructions === undefined
+          ? []
+          : [
+              input.botInstructions,
+              ...(input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
+                ? []
+                : [CLAUDE_BOT_TOOL_SEARCH_INSTRUCTIONS]),
+            ]),
       ].join("\n\n"),
     },
     ...(deviceInstructions || input.onStop !== undefined
@@ -14663,9 +14673,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
-            ...(isBotThread(turnInput.threadId)
-              ? { botInstructions: botSystemInstructions(isBotTaskThread(turnInput.threadId)) }
-              : {}),
+            ...(turnInput.botInstructions !== undefined
+              ? { botInstructions: turnInput.botInstructions }
+              : isBotThread(turnInput.threadId)
+                ? { botInstructions: botSystemInstructions(isBotTaskThread(turnInput.threadId)) }
+                : {}),
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}

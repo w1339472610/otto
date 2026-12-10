@@ -1,0 +1,178 @@
+import type { BotCommand, BotSnapshot } from "@t3tools/contracts";
+import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+
+import { render } from "../../../test/render";
+import { AssistantsDrawer } from "./AssistantsDrawer";
+import { ME, type MxAssistant, type MxSpace } from "./messengerModel";
+import type { BotSpaceConnection } from "./useBotSpace";
+import "./messenger.css";
+
+const LEAD_ASSISTANT: MxAssistant = {
+  id: "lead",
+  name: "Mira Bot",
+  tagline: "总助理",
+  canDispatch: true,
+  ink: "#3b82f6",
+  shape: "orb",
+};
+
+const SPACE: MxSpace = {
+  assistants: [LEAD_ASSISTANT],
+  rooms: [
+    {
+      id: "dm-lead",
+      kind: "dm",
+      title: "Mira Bot",
+      assistantId: "lead",
+      members: [ME, "lead"],
+      lastAt: 1,
+      unread: 0,
+    },
+  ],
+  messages: [],
+  now: 1,
+};
+
+function makeSnapshot(): BotSnapshot {
+  return {
+    seq: 1,
+    assistants: [
+      {
+        id: "lead",
+        name: "Mira Bot",
+        tagline: "总助理",
+        job: "统筹协调",
+        canDispatch: true,
+        workspaceRoot: "",
+        modelSelection: null,
+        runtimeMode: "full-access",
+      },
+    ],
+    channels: [
+      {
+        id: "general",
+        name: "大厅",
+        kind: "channel",
+        createdAt: "2026-12-09T00:00:00.000Z",
+      },
+    ],
+    messages: [],
+    tasks: [],
+    inbox: [],
+    bindings: [],
+    notes: {
+      lead: "# Mira Bot 笔记\n\n## Lessons\n\n- 优先走 `vp test run` 验证\n",
+    },
+    memoryHistory: {
+      lead: [
+        {
+          id: "hist-1",
+          assistantId: "lead",
+          kind: "tidy",
+          summary: "自动整理（经验 1 · 背景 0 · 记录 0 · 归档 2 条）",
+          at: "2026-12-10T01:00:00.000Z",
+          previousRaw: "# Mira Bot 笔记\n\n## Lessons\n\n- 12-08 旧经验\n",
+          nextRaw: "# Mira Bot 笔记\n\n## Lessons\n\n- 优先走 `vp test run` 验证\n",
+        },
+      ],
+    },
+    proactive: {
+      enabled: true,
+      briefingEnabled: true,
+      briefingTime: "09:00",
+      briefingDays: "weekdays",
+      onInterrupted: "auto_resume",
+      onStall: "notify",
+      stallMinutes: 60,
+      systemAlerts: true,
+      quietEnabled: true,
+      quietStart: "22:00",
+      quietEnd: "09:00",
+      syncFeishu: true,
+      backgroundModel: null,
+      dailyRunLimit: 20,
+    },
+  };
+}
+
+it("toggles assistant memory, triggers manual tidy, and toggles proactive auto-tidy", async () => {
+  const commands: Array<BotCommand> = [];
+  const botSpace: BotSpaceConnection = {
+    snapshot: makeSnapshot(),
+    error: null,
+    command: async (input) => {
+      commands.push(input);
+      return null;
+    },
+  };
+
+  await using screen = await render(
+    <AssistantsDrawer
+      space={SPACE}
+      botSpace={botSpace}
+      providers={[]}
+      activeAssistantId="lead"
+      onLeaveCreate={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: /它记住了什么/ }));
+
+  const memorySwitch = screen.getByRole("switch", { name: "开启 Otto 跨会话记忆" });
+  await expect.element(memorySwitch).toHaveAttribute("aria-checked", "true");
+
+  // Quick-add a lesson card
+  const quickInput = screen.getByPlaceholder("快速添加一条偏好、规矩或避坑经验…");
+  await userEvent.fill(quickInput, "修改后跑 typecheck");
+  await userEvent.click(screen.getByRole("button", { name: "添加" }));
+  expect(commands.at(-1)).toMatchObject({
+    type: "saveNotes",
+    assistantId: "lead",
+  });
+  expect((commands.at(-1) as Extract<BotCommand, { type: "saveNotes" }>).raw).toContain(
+    "修改后跑 typecheck",
+  );
+
+  // Switch to History tab and trigger Undo
+  await userEvent.click(screen.getByRole("button", { name: /变更历史/ }));
+  const undoButton = screen.getByRole("button", { name: "撤销" });
+  await userEvent.click(undoButton);
+  expect(commands.at(-1)).toEqual({
+    type: "undoMemoryChange",
+    assistantId: "lead",
+    historyId: "hist-1",
+  });
+
+  const tidyButton = screen.getByRole("button", { name: "立即整理" });
+  await expect.element(tidyButton).toBeEnabled();
+  await userEvent.click(tidyButton);
+  expect(commands.at(-1)).toEqual({ type: "tidyMemory", assistantId: "lead" });
+
+  await userEvent.click(memorySwitch);
+  expect(commands.at(-1)).toEqual({
+    type: "saveAssistant",
+    assistant: expect.objectContaining({
+      id: "lead",
+      memoryEnabled: false,
+    }),
+  });
+  await expect.element(memorySwitch).toHaveAttribute("aria-checked", "false");
+  await expect.element(tidyButton).toBeDisabled();
+
+  await userEvent.click(screen.getByRole("button", { name: "详情" }));
+  await expect.element(screen.getByText("已关闭")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: /主动提醒与任务接管/ }));
+  const autoTidySwitch = screen.getByRole("switch", { name: "自动整理助手记忆" });
+  await expect.element(autoTidySwitch).toHaveAttribute("aria-checked", "true");
+
+  await userEvent.click(autoTidySwitch);
+  expect(commands.at(-1)).toEqual({
+    type: "saveProactive",
+    config: expect.objectContaining({
+      autoTidyMemory: false,
+    }),
+  });
+});

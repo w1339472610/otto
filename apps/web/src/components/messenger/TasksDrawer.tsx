@@ -1,5 +1,8 @@
-import { ListFilterIcon, SearchIcon } from "lucide-react";
+import type { ServerProvider } from "@t3tools/contracts";
+import { ChevronLeftIcon, ListFilterIcon, SearchIcon } from "lucide-react";
 import { useState } from "react";
+
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 import { IdentityFace } from "./Faces";
 import { useFlash } from "./messengerContext";
@@ -8,6 +11,7 @@ import {
   hhmm,
   listTime,
   oneLine,
+  resolveTaskModelDisplay,
   spaceTasks,
   type MxActions,
   type MxSpace,
@@ -21,6 +25,7 @@ export function TasksDrawer(props: {
   readonly userName: string;
   readonly roomId: string | undefined;
   readonly openRecord: number | undefined;
+  readonly providers?: ReadonlyArray<ServerProvider> | undefined;
   readonly actions: MxActions;
 }) {
   const { space, now, actions } = props;
@@ -34,7 +39,10 @@ export function TasksDrawer(props: {
     .filter(({ task }) => needle === "" || task.title.toLowerCase().includes(needle));
   const running = tasks.filter(
     ({ task }) =>
-      task.status === "running" || task.status === "queued" || task.status === "waiting",
+      task.status === "running" ||
+      task.status === "queued" ||
+      task.status === "waiting_dependency" ||
+      task.status === "waiting",
   );
   const finished = tasks.filter(({ task }) => task.status === "done" || task.status === "failed");
   const archiveAll = () => {
@@ -43,8 +51,16 @@ export function TasksDrawer(props: {
   };
 
   const row = ({ task, recordSeq }: { task: MxTask; recordSeq: number }) => {
-    const live = task.status === "running" || task.status === "queued" || task.status === "waiting";
+    const live =
+      task.status === "running" ||
+      task.status === "queued" ||
+      task.status === "waiting_dependency" ||
+      task.status === "waiting";
     const stepMs = task.step === undefined ? 0 : now - task.step.since;
+    const taskModel =
+      task.modelSelection === undefined
+        ? undefined
+        : resolveTaskModelDisplay(task.modelSelection, props.providers);
     return (
       <button
         type="button"
@@ -75,11 +91,26 @@ export function TasksDrawer(props: {
                   ? `在跑 · ${elapsedText(now - task.startedAt)}`
                   : task.status === "waiting"
                     ? "等你回答"
-                    : "排队中"
+                    : task.status === "waiting_dependency"
+                      ? "等待前置"
+                      : "排队中"
                 : task.status === "failed"
                   ? "没做完"
                   : "有结果"}
             </span>
+            {task.mode !== undefined && (
+              <span className="mx-task-model-chip">
+                {task.mode === "handoff" ? "移交" : "协作"}
+              </span>
+            )}
+            {taskModel !== undefined && (
+              <SharedTooltipTrigger
+                render={<span className="mx-task-model-chip" />}
+                label={taskModel.fullLabel}
+              >
+                {taskModel.shortModelLabel}
+              </SharedTooltipTrigger>
+            )}
             <span>
               {live
                 ? task.step === undefined
@@ -97,6 +128,14 @@ export function TasksDrawer(props: {
   return (
     <aside className="mx-drawer" data-kind="tasks" aria-label="助手任务">
       <div className="mx-drawer-head">
+        <button
+          type="button"
+          className="mx-icon-btn mx-mobile-only-btn mx-mobile-back-btn"
+          aria-label="返回"
+          onClick={actions.closePanel}
+        >
+          <ChevronLeftIcon />
+        </button>
         <span>助手任务</span>
         <button
           type="button"

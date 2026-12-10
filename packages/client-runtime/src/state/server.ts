@@ -2073,6 +2073,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:bot:command",
       tag: WS_METHODS.botCommand,
     }),
+    botEarlierMessages: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:earlier-messages",
+      tag: WS_METHODS.botEarlierMessages,
+    }),
+    botSearchMessages: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:search-messages",
+      tag: WS_METHODS.botSearchMessages,
+    }),
     upsertScheduledTask: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:upsert",
       tag: WS_METHODS.scheduledTasksUpsert,

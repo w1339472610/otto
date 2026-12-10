@@ -2511,6 +2511,8 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
         [WS_METHODS.botSubscribe]: (_input) => bot.streamChanges,
         [WS_METHODS.botCommand]: (input) => bot.command(input),
+        [WS_METHODS.botEarlierMessages]: (input) => bot.earlierMessages(input),
+        [WS_METHODS.botSearchMessages]: (input) => bot.searchMessages(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

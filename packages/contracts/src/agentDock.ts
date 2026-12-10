@@ -11,6 +11,7 @@ export type AgentDockEdge = typeof AgentDockEdge.Type;
 export const DEFAULT_AGENT_DOCK_EDGE: AgentDockEdge = "right";
 
 export const AGENT_DOCK_FOLLOW_MAIN_DISPLAY_ID = "follow-main";
+export const DEFAULT_AGENT_DOCK_PINNED_ENTRIES: readonly string[] = ["lead"];
 export const DEFAULT_AGENT_DOCK_SCALE = 1;
 export const MIN_AGENT_DOCK_SCALE = 0.75;
 export const MAX_AGENT_DOCK_SCALE = 1.5;
@@ -80,6 +81,9 @@ export const AgentDockQuickMessage = Schema.Struct({
 });
 export type AgentDockQuickMessage = typeof AgentDockQuickMessage.Type;
 
+export const AgentDockItemKind = Schema.Literals(["assistant", "channel"]);
+export type AgentDockItemKind = typeof AgentDockItemKind.Type;
+
 export const AgentDockAssistantSummary = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
@@ -87,7 +91,15 @@ export const AgentDockAssistantSummary = Schema.Struct({
 });
 export type AgentDockAssistantSummary = typeof AgentDockAssistantSummary.Type;
 
-export const AgentDockAssistantItem = Schema.Struct({
+export const AgentDockChannelSummary = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  memberCount: Schema.Number,
+});
+export type AgentDockChannelSummary = typeof AgentDockChannelSummary.Type;
+
+export const AgentDockItem = Schema.Struct({
+  kind: AgentDockItemKind,
   id: Schema.String,
   name: Schema.String,
   tagline: Schema.String,
@@ -95,10 +107,10 @@ export const AgentDockAssistantItem = Schema.Struct({
   working: Schema.Boolean,
   waiting: Schema.Boolean,
   unreadCount: Schema.Number,
-  dmChannelId: Schema.NullOr(Schema.String),
+  channelId: Schema.NullOr(Schema.String),
   recentMessages: Schema.Array(AgentDockQuickMessage),
 });
-export type AgentDockAssistantItem = typeof AgentDockAssistantItem.Type;
+export type AgentDockItem = typeof AgentDockItem.Type;
 
 export const AgentDockCompletedNotice = Schema.Struct({
   id: Schema.String,
@@ -115,8 +127,9 @@ export type AgentDockCompletedNotice = typeof AgentDockCompletedNotice.Type;
 export const AgentDockProjection = Schema.Struct({
   environmentId: Schema.NullOr(Schema.String),
   settings: AgentDockConfig,
-  items: Schema.Array(AgentDockAssistantItem),
+  items: Schema.Array(AgentDockItem),
   allAssistants: Schema.Array(AgentDockAssistantSummary),
+  allChannels: Schema.Array(AgentDockChannelSummary),
   hasWaiting: Schema.Boolean,
   completedNotices: Schema.Array(AgentDockCompletedNotice),
   snapshot: Schema.NullOr(BotSnapshot),
@@ -131,13 +144,17 @@ export const AgentDockAction = Schema.Union([
     channelId: Schema.NullOr(Schema.String),
   }),
   Schema.Struct({
+    type: Schema.Literal("openChannel"),
+    channelId: Schema.String,
+  }),
+  Schema.Struct({
     type: Schema.Literal("openCompletedWork"),
     channelId: Schema.String,
     taskId: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("sendMessage"),
-    assistantId: Schema.String,
+    assistantId: Schema.optionalKey(Schema.String),
     channelId: Schema.NullOr(Schema.String),
     text: Schema.String,
     replyTo: Schema.optionalKey(Schema.Number),
@@ -167,6 +184,14 @@ export const AgentDockAction = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("unpinAssistant"),
     assistantId: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("pinChannel"),
+    channelId: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("unpinChannel"),
+    channelId: Schema.String,
   }),
   Schema.Struct({
     type: Schema.Literal("markRead"),
@@ -202,6 +227,7 @@ export type AgentDockOverlayExtent = typeof AgentDockOverlayExtent.Type;
 export const AgentDockOverlayPointerPolicy = Schema.Struct({
   ignoreMouseEvents: Schema.Boolean,
   focusWindow: Schema.optionalKey(Schema.Boolean),
+  keyboardInteractive: Schema.optionalKey(Schema.Boolean),
   extent: Schema.optionalKey(Schema.NullOr(AgentDockOverlayExtent)),
   verticalRatio: Schema.optionalKey(AgentDockVerticalRatio),
 });

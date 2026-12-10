@@ -5,7 +5,12 @@ import {
   buildAgentDockProjection,
   clampAgentDockScale,
   clampAgentDockVerticalRatio,
+  classifyOverlayExtentChange,
+  decodeAgentDockPinKey,
   detectNewCompletedNotices,
+  encodeAgentDockPinKey,
+  mergeGrownOverlayExtent,
+  pinnedAssistantsForEnvironment,
 } from "./agentDockModel";
 
 function makeSnapshot(overrides?: Partial<BotSnapshot>): BotSnapshot {
@@ -47,6 +52,21 @@ function makeSnapshot(overrides?: Partial<BotSnapshot>): BotSnapshot {
         name: "Dev",
         kind: "dm",
         assistantId: "dev",
+        readSeq: 0,
+        createdAt: "2026-12-06T00:00:00.000Z",
+      },
+      {
+        id: "general",
+        name: "大厅",
+        kind: "channel",
+        readSeq: 10,
+        createdAt: "2026-12-06T00:00:00.000Z",
+      },
+      {
+        id: "ch-release",
+        name: "发布频道",
+        kind: "channel",
+        memberIds: ["dev"],
         readSeq: 0,
         createdAt: "2026-12-06T00:00:00.000Z",
       },
@@ -105,6 +125,42 @@ describe("agentDockModel clamps", () => {
 });
 
 describe("buildAgentDockProjection", () => {
+  it("enables Agent Dock and pins the lead assistant by default for unconfigured environments", () => {
+    expect(DEFAULT_CLIENT_SETTINGS.agentDockEnabled).toBe(true);
+    expect(pinnedAssistantsForEnvironment(DEFAULT_CLIENT_SETTINGS, "env-1")).toEqual(["lead"]);
+
+    const projection = buildAgentDockProjection({
+      environmentId: "env-1",
+      settings: DEFAULT_CLIENT_SETTINGS,
+      snapshot: makeSnapshot(),
+      completedNotices: [],
+      theme: "dark",
+    });
+
+    expect(projection.settings.enabled).toBe(true);
+    expect(projection.items.map((item) => `${item.kind}:${item.id}`)).toEqual(["assistant:lead"]);
+    expect(projection.items[0]?.pinned).toBe(true);
+  });
+
+  it("respects an explicit empty pin list when the user unpins the default lead assistant", () => {
+    const settings: ClientSettings = {
+      ...DEFAULT_CLIENT_SETTINGS,
+      agentDockPinnedAssistantsByEnvironment: { "env-1": [] },
+      agentDockShowAgentsWithNewMessages: false,
+    };
+
+    expect(pinnedAssistantsForEnvironment(settings, "env-1")).toEqual([]);
+    const projection = buildAgentDockProjection({
+      environmentId: "env-1",
+      settings,
+      snapshot: makeSnapshot(),
+      completedNotices: [],
+      theme: "dark",
+    });
+
+    expect(projection.items).toEqual([]);
+  });
+
   it("projects pinned assistants per environment with unread counts", () => {
     const settings: ClientSettings = {
       ...DEFAULT_CLIENT_SETTINGS,
@@ -122,13 +178,105 @@ describe("buildAgentDockProjection", () => {
     });
 
     expect(projection.items).toHaveLength(1);
+    expect(projection.items[0]?.kind).toBe("assistant");
     expect(projection.items[0]?.id).toBe("lead");
     expect(projection.items[0]?.pinned).toBe(true);
     expect(projection.items[0]?.unreadCount).toBe(1);
+    expect(projection.allChannels).toEqual([
+      { id: "general", name: "大厅", memberCount: 2 },
+      { id: "ch-release", name: "发布频道", memberCount: 1 },
+    ]);
     expect(projection.hasWaiting).toBe(true);
   });
 
-  it("includes unpinned agents with unread or waiting state when showAgentsWithNewMessages is enabled", () => {
+  it("round-trips assistant and channel pin keys", () => {
+    expect(encodeAgentDockPinKey("assistant", "lead")).toBe("lead");
+    expect(encodeAgentDockPinKey("channel", "general")).toBe("channel:general");
+    expect(decodeAgentDockPinKey("lead")).toEqual({ kind: "assistant", id: "lead" });
+    expect(decodeAgentDockPinKey("channel:general")).toEqual({ kind: "channel", id: "general" });
+  });
+
+  it("projects pinned channels alongside assistants with unread, working, and waiting state", () => {
+    const base = makeSnapshot();
+    const snapshot = makeSnapshot({
+      messages: [
+        ...base.messages,
+        {
+          seq: 11,
+          channelId: "general",
+          by: "lead",
+          text: "频道更新",
+          mentions: [],
+          createdAt: "2026-12-06T00:01:00.000Z",
+        },
+        {
+          seq: 12,
+          channelId: "ch-release",
+          by: "dev",
+          text: "准备发布吗？",
+          mentions: [],
+          card: {
+            kind: "answer",
+            state: "working",
+            notes: [],
+            waiting: true,
+          },
+          createdAt: "2026-12-06T00:02:00.000Z",
+        },
+      ],
+    });
+    const settings: ClientSettings = {
+      ...DEFAULT_CLIENT_SETTINGS,
+      agentDockEnabled: true,
+      agentDockPinnedAssistantsByEnvironment: { "env-1": ["channel:general", "lead"] },
+      agentDockShowAgentsWithNewMessages: false,
+    };
+
+    const projection = buildAgentDockProjection({
+      environmentId: "env-1",
+      settings,
+      snapshot,
+      completedNotices: [],
+      theme: "dark",
+    });
+
+    expect(projection.items.map((item) => `${item.kind}:${item.id}`)).toEqual([
+      "channel:general",
+      "assistant:lead",
+    ]);
+    expect(projection.items[0]).toMatchObject({
+      kind: "channel",
+      id: "general",
+      name: "大厅",
+      pinned: true,
+      unreadCount: 1,
+      channelId: "general",
+      working: false,
+      waiting: false,
+    });
+  });
+
+  it("includes unpinned agents and channels with unread or waiting state when showAgentsWithNewMessages is enabled", () => {
+    const base = makeSnapshot();
+    const snapshot = makeSnapshot({
+      messages: [
+        ...base.messages,
+        {
+          seq: 12,
+          channelId: "ch-release",
+          by: "dev",
+          text: "准备发布吗？",
+          mentions: [],
+          card: {
+            kind: "answer",
+            state: "working",
+            notes: [],
+            waiting: true,
+          },
+          createdAt: "2026-12-06T00:02:00.000Z",
+        },
+      ],
+    });
     const settings: ClientSettings = {
       ...DEFAULT_CLIENT_SETTINGS,
       agentDockEnabled: true,
@@ -139,15 +287,27 @@ describe("buildAgentDockProjection", () => {
     const projection = buildAgentDockProjection({
       environmentId: "env-1",
       settings,
-      snapshot: makeSnapshot(),
+      snapshot,
       completedNotices: [],
       theme: "dark",
     });
 
-    expect(projection.items.map((item) => item.id)).toEqual(["lead", "dev"]);
+    expect(projection.items.map((item) => `${item.kind}:${item.id}`)).toEqual([
+      "assistant:lead",
+      "assistant:dev",
+      "channel:ch-release",
+    ]);
     expect(projection.items[1]?.pinned).toBe(false);
     expect(projection.items[1]?.waiting).toBe(true);
     expect(projection.items[1]?.unreadCount).toBe(1);
+    expect(projection.items[2]).toMatchObject({
+      kind: "channel",
+      id: "ch-release",
+      pinned: false,
+      waiting: true,
+      working: true,
+      unreadCount: 1,
+    });
   });
 });
 
@@ -207,5 +367,33 @@ describe("detectNewCompletedNotices", () => {
     expect(notices).toHaveLength(1);
     expect(notices[0]?.id).toBe("inbox:in-1");
     expect(notices[0]?.assistantId).toBe("dev");
+  });
+});
+
+describe("overlay extent change classification", () => {
+  it("grows immediately on initial or larger extents and ignores small jitter within slack", () => {
+    expect(classifyOverlayExtentChange(undefined, { width: 80, height: 120 })).toBe("grow");
+    expect(
+      classifyOverlayExtentChange({ width: 80, height: 120 }, { width: 420, height: 120 }),
+    ).toBe("grow");
+    expect(
+      classifyOverlayExtentChange({ width: 80, height: 120 }, { width: 78, height: 117 }),
+    ).toBe("keep");
+    expect(
+      classifyOverlayExtentChange({ width: 420, height: 500 }, { width: 80, height: 120 }),
+    ).toBe("shrink");
+    expect(classifyOverlayExtentChange({ width: 80, height: 120 }, null)).toBe("grow");
+    expect(classifyOverlayExtentChange(null, null)).toBe("keep");
+    expect(classifyOverlayExtentChange(null, { width: 80, height: 120 })).toBe("shrink");
+  });
+
+  it("merges growth using the max of each dimension", () => {
+    expect(
+      mergeGrownOverlayExtent({ width: 100, height: 300 }, { width: 420, height: 200 }),
+    ).toEqual({
+      width: 420,
+      height: 300,
+    });
+    expect(mergeGrownOverlayExtent({ width: 100, height: 300 }, null)).toBeNull();
   });
 });

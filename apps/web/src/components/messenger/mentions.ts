@@ -1,7 +1,7 @@
 import { BOT_REF_KEYWORDS, botRefKey, botRefTitle } from "@t3tools/shared/botMentions";
 import { formatBytes } from "~/lib/formatBytes";
 
-import { collectChannelMedia, type ChannelFileItem } from "./channelMedia";
+import { collectChannelMedia } from "./channelMedia";
 import {
   TASK_WORDS,
   type MxAssistant,
@@ -35,7 +35,7 @@ const SECTION_CAP: Record<MentionKind, number> = {
 
 const KIND_ORDER: ReadonlyArray<MentionKind> = ["assistant", "session", "topic", "file"];
 
-const isMarkdownDocument = (name: string) => /\.md$/i.test(name);
+const isMarkdownDocument = (name: string) => /\.(?:md|mdx|markdown|mdown|mkd)$/i.test(name);
 
 export interface MentionItem {
   readonly kind: MentionKind;
@@ -116,46 +116,40 @@ export function topicMentions(tasks: ReadonlyArray<{ readonly task: MxTask }>): 
 }
 
 /**
- * Documents someone can `@` here: every file from the current room (main flow + sub-threads),
- * plus when chatting with a specific assistant (DM), documents that assistant produced in other rooms.
+ * Documents someone can `@` here: curated Markdown files placed in this room's dedicated docs
+ * directory (`bot/docs/<channelId>/`), plus Markdown attachments explicitly uploaded to this room.
+ * Agent internal memory files, arbitrary repo edits, and casual path mentions are excluded.
  */
 export function fileMentions(space: MxSpace, room: MxRoom): MentionItem[] {
   const items: MentionItem[] = [];
   const seen = new Set<string>();
 
-  const push = (file: ChannelFileItem, sourceRoomTitle?: string) => {
-    if (!isMarkdownDocument(file.name)) return;
-    const rawRef = file.kind === "local" ? file.path : file.name;
-    const dedupeKey =
-      file.kind === "local" ? `path:${botRefKey(file.path)}` : `att:${file.attachment.id}`;
-    if (seen.has(dedupeKey)) return;
+  for (const doc of space.docs ?? []) {
+    if (doc.channelId !== room.id || !isMarkdownDocument(doc.name)) continue;
+    const dedupeKey = `doc:${botRefKey(doc.relativePath)}`;
+    if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
+    items.push({
+      kind: "file",
+      id: dedupeKey,
+      title: doc.name,
+      note: doc.relativePath !== doc.name ? doc.relativePath : formatBytes(doc.sizeBytes),
+      insert: `@${BOT_REF_KEYWORDS.file}[${botRefTitle(doc.relativePath)}]`,
+    });
+  }
 
-    const baseNote = file.kind === "local" ? file.displayPath : formatBytes(file.sizeBytes);
-    const note = sourceRoomTitle !== undefined ? `${sourceRoomTitle} · ${baseNote}` : baseNote;
-
+  for (const file of collectChannelMedia(space, room.id).files) {
+    if (file.kind !== "attachment" || !isMarkdownDocument(file.name)) continue;
+    const dedupeKey = `att:${file.attachment.id}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
     items.push({
       kind: "file",
       id: dedupeKey,
       title: file.name,
-      note,
-      insert: `@${BOT_REF_KEYWORDS.file}[${botRefTitle(rawRef)}]`,
+      note: formatBytes(file.sizeBytes),
+      insert: `@${BOT_REF_KEYWORDS.file}[${botRefTitle(file.name)}]`,
     });
-  };
-
-  for (const file of collectChannelMedia(space, room.id).files) {
-    push(file);
-  }
-
-  if (room.kind === "dm" && room.assistantId !== undefined) {
-    for (const other of space.rooms) {
-      if (other.id === room.id) continue;
-      for (const file of collectChannelMedia(space, other.id).files) {
-        if (file.by === room.assistantId) {
-          push(file, other.title);
-        }
-      }
-    }
   }
 
   return items;

@@ -273,3 +273,99 @@ it("positions the new button tooltip below and hides it while the menu is open",
   expect(newButton.getAttribute("aria-expanded")).toBe("true");
   expect(newButton.getAttribute("data-tip")).toBeNull();
 });
+
+it("renders running task cards with assistant avatar, title, time, and room name", async () => {
+  const runningSpace: MxSpace = {
+    ...space,
+    messages: [
+      {
+        seq: 1,
+        roomId: room.id,
+        by: assistant.id,
+        at: 1_000,
+        kind: "dispatch",
+        text: "正在执行",
+        task: {
+          id: "task-running-1",
+          roomId: room.id,
+          title: "修复触达记录字段缺失导致 Workspace 异常",
+          brief: "修复触达记录字段缺失",
+          requesterId: ME,
+          doerId: assistant.id,
+          status: "running",
+          startedAt: 1_000,
+        },
+      },
+    ],
+    now: 61_000,
+  };
+  const onOpenThread = vi.fn();
+
+  await using screen = await render(
+    <MessengerList
+      space={runningSpace}
+      now={61_000}
+      roomId={room.id}
+      onOpenRoom={vi.fn()}
+      onOpenThread={onOpenThread}
+      onOpenSettings={vi.fn()}
+      onCreateChannel={vi.fn()}
+      onCreateAssistant={vi.fn()}
+      onArchiveTask={vi.fn()}
+      onDeleteRoom={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  await userEvent.click(screen.getByRole("tab", { name: "收件箱" }));
+
+  const runningSection = screen.container.querySelector('section[aria-label="运行中"]');
+  expect(runningSection).toBeInstanceOf(HTMLElement);
+  const runningCard = runningSection!.querySelector(".mx-v2-att-card");
+  expect(runningCard).toBeInstanceOf(HTMLElement);
+  expect(runningCard!.querySelector(".mx-face")).toBeInstanceOf(HTMLElement);
+  expect(runningCard!.querySelector(".mx-v2-att-who")?.textContent).toBe(assistant.name);
+  expect(runningCard!.querySelector(".mx-v2-running-status")?.textContent).toContain("工作中");
+  expect(runningCard!.querySelector(".mx-v2-att-title")?.textContent).toBe(
+    "修复触达记录字段缺失导致 Workspace 异常",
+  );
+  const foot = runningCard!.querySelector(".mx-v2-att-foot");
+  expect(foot).toBeInstanceOf(HTMLElement);
+  expect(foot!.textContent).toContain(room.title);
+  expect(runningCard!.querySelector(".mx-v2-att-room")?.textContent).toBe(room.title);
+
+  await userEvent.click(runningCard!);
+  expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(room.id, 1);
+});
+
+it("shows delete action in context menu for custom channels but not for lobby", async () => {
+  const customRoom: MxRoom = { ...room, id: "c-custom", title: "自定义频道" };
+  const onDeleteRoom = vi.fn();
+
+  await using screen = await render(
+    <MessengerList
+      space={{ ...space, rooms: [room, customRoom] }}
+      now={61_000}
+      roomId={customRoom.id}
+      onOpenRoom={vi.fn()}
+      onOpenThread={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onCreateChannel={vi.fn()}
+      onCreateAssistant={vi.fn()}
+      onArchiveTask={vi.fn()}
+      onDeleteRoom={onDeleteRoom}
+    />,
+    { router: false },
+  );
+
+  const customRow = screen.getByRole("button", { name: new RegExp(customRoom.title) }).element();
+  customRow.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await expect.element(screen.getByRole("button", { name: "删除" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "删除" }));
+  expect(onDeleteRoom).toHaveBeenCalledExactlyOnceWith(customRoom);
+
+  const lobbyRow = screen.getByRole("button", { name: /大厅/ }).element();
+  lobbyRow.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await expect.element(screen.getByRole("button", { name: "编辑" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "删除" })).not.toBeInTheDocument();
+});

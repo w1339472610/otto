@@ -436,6 +436,8 @@ describe("adaptBotSnapshot", () => {
           doerDm: { channelId: "dm-dev", seq: 1 },
           threadId: "bot:task:1",
           projectId: "proj:1",
+          workspaceRoot: "/Volumes/work/sample-repo",
+          modelSelection: { instanceId: "codex", model: "gpt-5" },
           status: "running",
           createdAt: "2026-12-07T01:01:00.000Z",
         },
@@ -456,12 +458,136 @@ describe("adaptBotSnapshot", () => {
     const mirror = roomMessages(space, "dm-dev")[0];
     expect(mirror?.kind).toBe("task-mirror");
     expect(mirror?.task?.id).toBe("t-1");
+    expect(mirror?.task?.workspaceRoot).toBe("/Volumes/work/sample-repo");
+    expect(mirror?.task?.modelSelection).toEqual({ instanceId: "codex", model: "gpt-5" });
     expect(spaceTasks(space)).toHaveLength(1);
     const dmRoom = space.rooms.find((room) => room.id === "dm-dev");
     expect(dmRoom).toBeDefined();
     expect(roomPreview(space, dmRoom!)).toBe("主管 交来：并行话题改造");
     expect(space.bindings).toEqual([
       { roomId: "general", assistantId: "dev", thread: 10, threadId: "bot:general:t10:dev" },
+    ]);
+  });
+
+  it("projects autoReplyAssistantId only when enabled for an assistant in the channel", () => {
+    const snapshot: BotSnapshot = {
+      seq: 1,
+      assistants: [
+        {
+          id: "lead",
+          name: "主管",
+          tagline: "派活",
+          job: "",
+          canDispatch: true,
+          workspaceRoot: "/tmp/lead",
+          modelSelection: null,
+          runtimeMode: "full-access",
+        },
+        {
+          id: "dev",
+          name: "产品研发",
+          tagline: "写代码",
+          job: "",
+          canDispatch: false,
+          workspaceRoot: "/tmp/dev",
+          modelSelection: null,
+          runtimeMode: "full-access",
+        },
+      ],
+      channels: [
+        {
+          id: "c-on",
+          name: "研发频道",
+          kind: "channel",
+          memberIds: ["lead", "dev"],
+          autoReplyAssistantId: "dev",
+          createdAt: "2026-12-07T01:00:00.000Z",
+        },
+        {
+          id: "c-stale",
+          name: "过期配置",
+          kind: "channel",
+          memberIds: ["lead"],
+          autoReplyAssistantId: "dev",
+          createdAt: "2026-12-07T01:00:00.000Z",
+        },
+        {
+          id: "c-off",
+          name: "默认关闭",
+          kind: "channel",
+          memberIds: ["lead", "dev"],
+          createdAt: "2026-12-07T01:00:00.000Z",
+        },
+      ],
+      messages: [],
+      tasks: [],
+      inbox: [],
+      bindings: [],
+    };
+
+    const space = adaptBotSnapshot(snapshot, Date.parse("2026-12-07T01:02:00.000Z"));
+    expect(space.rooms.find((room) => room.id === "c-on")?.autoReplyAssistantId).toBe("dev");
+    expect(space.rooms.find((room) => room.id === "c-stale")?.autoReplyAssistantId).toBeUndefined();
+    expect(space.rooms.find((room) => room.id === "c-off")?.autoReplyAssistantId).toBeUndefined();
+  });
+
+  it("preserves files and htmlRenders on task-report and answer messages", () => {
+    const snapshot: BotSnapshot = {
+      seq: 1,
+      assistants: [
+        {
+          id: "lead",
+          name: "主管",
+          tagline: "协调",
+          job: "协调",
+          canDispatch: true,
+          workspaceRoot: "/tmp/lead",
+          modelSelection: null,
+          runtimeMode: "full-access",
+          builtin: true,
+        },
+      ],
+      channels: [
+        {
+          id: "dm-lead",
+          name: "主管",
+          kind: "dm",
+          assistantId: "lead",
+          createdAt: "2026-12-07T01:00:00.000Z",
+        },
+      ],
+      messages: [
+        {
+          seq: 1,
+          channelId: "dm-lead",
+          by: "lead",
+          text: "网页已做好。",
+          files: [
+            { path: "happy-birthday-page/index.html", workspace: "/tmp/lead", name: "index.html" },
+          ],
+          htmlRenders: [{ attachmentId: "att-html-1", title: "Happy Birthday", height: 480 }],
+          mentions: [],
+          card: {
+            kind: "task-report",
+            state: "done",
+            notes: [],
+            taskId: "t-1",
+            title: "制作生日快乐网页",
+          },
+          createdAt: "2026-12-07T01:01:00.000Z",
+        },
+      ],
+      tasks: [],
+      inbox: [],
+      bindings: [],
+    };
+
+    const space = adaptBotSnapshot(snapshot, Date.parse("2026-12-07T01:02:00.000Z"));
+    expect(space.messages[0]?.fileRefs).toEqual([
+      { path: "happy-birthday-page/index.html", workspace: "/tmp/lead", name: "index.html" },
+    ]);
+    expect(space.messages[0]?.htmlRenders).toEqual([
+      { attachmentId: "att-html-1", title: "Happy Birthday", height: 480 },
     ]);
   });
 });

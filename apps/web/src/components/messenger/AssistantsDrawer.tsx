@@ -109,14 +109,19 @@ function AssistantEditor(props: {
   const openThread = useOpenThread();
   const [draft, setDraft] = useState<BotAssistant>(() => base ?? blankAssistant());
   const dispatch = useDispatchSummary(draft);
-  const [notesRaw, setNotesRaw] = useState<string>(() =>
-    base === null ? "" : (props.botSpace.snapshot?.notes?.[base.id] ?? ""),
-  );
+  const savedNotesRaw = base === null ? "" : (props.botSpace.snapshot?.notes?.[base.id] ?? "");
+  const memoryHistory =
+    base === null ? [] : (props.botSpace.snapshot?.memoryHistory?.[base.id] ?? []);
+  const [editedNotes, setEditedNotes] = useState<string | null>(null);
+  const notesRaw = editedNotes ?? savedNotesRaw;
   const [tab, setTab] = useState<RootTab>("detail");
   const [subpage, setSubpage] = useState<AssistantSubpage | null>(() => (isNew ? "profile" : null));
   const [editingRoutine, setEditingRoutine] = useState<BotRoutine | null>(null);
   const [saving, setSaving] = useState(false);
+  const [savingMemorySetting, setSavingMemorySetting] = useState(false);
   const [savingNotes, setSavingNotes] = useState(false);
+  const [tidyingNotes, setTidyingNotes] = useState(false);
+  const [undoingHistoryId, setUndoingHistoryId] = useState<string | null>(null);
 
   const usable = props.providers.filter((provider) => provider.enabled && provider.installed);
   const selection = draft.modelSelection;
@@ -178,17 +183,78 @@ function AssistantEditor(props: {
     props.onShowList();
   };
 
-  const saveNotes = async () => {
+  const saveNotes = async (rawOverride?: string) => {
     if (base === null) return;
     setSavingNotes(true);
     const err = await props.botSpace.command({
       type: "saveNotes",
       assistantId: base.id,
-      raw: notesRaw,
+      raw: rawOverride ?? notesRaw,
     });
     setSavingNotes(false);
-    if (err !== null) flash(`保存笔记失败：${err}`);
-    else flash("已保存跨会话笔记");
+    if (err !== null) {
+      flash(`保存笔记失败：${err}`);
+      return;
+    }
+    setEditedNotes(null);
+    flash("已保存跨会话笔记");
+  };
+
+  const undoHistory = async (historyId: string) => {
+    if (base === null) return;
+    setUndoingHistoryId(historyId);
+    const err = await props.botSpace.command({
+      type: "undoMemoryChange",
+      assistantId: base.id,
+      historyId,
+    });
+    setUndoingHistoryId(null);
+    if (err !== null) {
+      flash(`撤销失败：${err}`);
+      return;
+    }
+    setEditedNotes(null);
+    flash("已撤销该次记忆变更");
+  };
+
+  const toggleMemoryEnabled = async (next: boolean) => {
+    set("memoryEnabled", next ? undefined : false);
+    if (base === null) return;
+    setSavingMemorySetting(true);
+    const nextAssistant: BotAssistant = next
+      ? (() => {
+          const copy = { ...draft, name: name || base.name };
+          delete copy.memoryEnabled;
+          return copy;
+        })()
+      : { ...draft, name: name || base.name, memoryEnabled: false };
+    const err = await props.botSpace.command({
+      type: "saveAssistant",
+      assistant: nextAssistant,
+    });
+    setSavingMemorySetting(false);
+    if (err !== null) {
+      set("memoryEnabled", draft.memoryEnabled);
+      flash(`保存失败：${err}`);
+      return;
+    }
+    flash(next ? "已开启跨会话记忆" : "已关闭跨会话记忆");
+  };
+
+  const tidyNotes = async () => {
+    if (base === null) return;
+    setTidyingNotes(true);
+    const err = await props.botSpace.command({
+      type: "tidyMemory",
+      assistantId: base.id,
+    });
+    setTidyingNotes(false);
+    if (err !== null) {
+      flash(`整理失败：${err}`);
+      return;
+    }
+    setEditedNotes(null);
+    flash("已开始在后台整理跨会话记忆，完成后将自动更新");
   };
 
   return (
@@ -421,7 +487,11 @@ function AssistantEditor(props: {
                     <BrainIcon className="mx-botset-ic" />
                     <span className="mx-botset-lbl">它记住了什么</span>
                     <span className="mx-botset-val">
-                      {notesRaw.trim() !== "" ? "已记录" : "还没有"}
+                      {draft.memoryEnabled === false
+                        ? "已关闭"
+                        : notesRaw.trim() !== ""
+                          ? "已记录"
+                          : "还没有"}
                     </span>
                     <ChevronRightIcon className="mx-botset-chev" />
                   </button>
@@ -519,10 +589,19 @@ function AssistantEditor(props: {
           <RulesSubpage draft={draft} set={set} />
         ) : subpage === "memory" ? (
           <MemorySubpage
+            assistantName={name || base?.name || "助手"}
+            memoryEnabled={draft.memoryEnabled !== false}
+            savingMemorySetting={savingMemorySetting}
+            tidyingNotes={tidyingNotes}
             notesRaw={notesRaw}
             savingNotes={savingNotes}
-            onChange={setNotesRaw}
-            onSaveNotes={() => void saveNotes()}
+            memoryHistory={memoryHistory}
+            undoingHistoryId={undoingHistoryId}
+            onToggleMemory={(next) => void toggleMemoryEnabled(next)}
+            onTidyNotes={() => void tidyNotes()}
+            onChange={setEditedNotes}
+            onSaveNotes={(rawOverride) => void saveNotes(rawOverride)}
+            onUndoHistory={(historyId) => void undoHistory(historyId)}
           />
         ) : subpage === "proactive" ? (
           <ProactiveSubpage botSpace={props.botSpace} providers={props.providers} />
@@ -555,28 +634,31 @@ function AssistantEditor(props: {
         )}
       </div>
 
-      {subpage !== "proactive" && subpage !== "connect" && subpage !== "routine-edit" && (
-        <div className="mx-botset-foot">
-          <div>
-            {!isNew && base.builtin !== true && (
-              <button type="button" className="mx-head-btn" onClick={() => void remove()}>
-                <TrashIcon style={{ width: 13, height: 13 }} />
-                删除
-              </button>
-            )}
+      {subpage !== "memory" &&
+        subpage !== "proactive" &&
+        subpage !== "connect" &&
+        subpage !== "routine-edit" && (
+          <div className="mx-botset-foot">
+            <div>
+              {!isNew && base.builtin !== true && (
+                <button type="button" className="mx-head-btn" onClick={() => void remove()}>
+                  <TrashIcon style={{ width: 13, height: 13 }} />
+                  删除
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              className="mx-head-btn"
+              data-on
+              disabled={!canSave || saving}
+              onClick={() => void save()}
+            >
+              <SaveIcon style={{ width: 13, height: 13 }} />
+              {saving ? "保存中…" : "保存"}
+            </button>
           </div>
-          <button
-            type="button"
-            className="mx-head-btn"
-            data-on
-            disabled={!canSave || saving}
-            onClick={() => void save()}
-          >
-            <SaveIcon style={{ width: 13, height: 13 }} />
-            {saving ? "保存中…" : "保存"}
-          </button>
-        </div>
-      )}
+        )}
     </>
   );
 }
@@ -611,6 +693,14 @@ export function AssistantsDrawer(props: {
       {snapshot === null ? (
         <>
           <div className="mx-drawer-head">
+            <button
+              type="button"
+              className="mx-icon-btn mx-mobile-only-btn mx-mobile-back-btn"
+              aria-label="返回"
+              onClick={props.onClose}
+            >
+              <ChevronLeftIcon />
+            </button>
             <span style={{ flex: 1 }}>助手设置</span>
             <button
               type="button"
@@ -641,7 +731,17 @@ export function AssistantsDrawer(props: {
       ) : (
         <>
           <div className="mx-botset-top">
-            <span style={{ fontSize: 14, fontWeight: 600 }}>助手 {assistants.length}</span>
+            <div className="mx-botset-title-wrap">
+              <button
+                type="button"
+                className="mx-icon-btn mx-mobile-only-btn mx-mobile-back-btn"
+                aria-label="返回"
+                onClick={props.onClose}
+              >
+                <ChevronLeftIcon />
+              </button>
+              <span style={{ fontSize: 14, fontWeight: 600 }}>助手 {assistants.length}</span>
+            </div>
             <div className="mx-botset-circles">
               <button type="button" className="mx-head-btn" onClick={() => setEditing("new")}>
                 <PlusIcon style={{ width: 13, height: 13 }} />

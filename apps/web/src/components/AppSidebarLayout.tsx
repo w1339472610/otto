@@ -49,9 +49,11 @@ import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { BotSidebar } from "./messenger/BotSidebar";
 import {
+  getLastSpaceHref,
   getMessengerUiState,
   isSessionPath,
   setLastSessionPath,
+  setLastSpaceHref,
   triggerModeSlide,
 } from "./messenger/messengerUiStore";
 import ThreadSidebar from "./Sidebar";
@@ -239,7 +241,7 @@ function registerPullRequestsEscapeCommand(router: AnyRouter): () => void {
           window.history.back();
           return;
         }
-        void router.navigate({ to: "/" });
+        void router.navigate({ to: "/", search: { mode: "sessions" } });
       },
     },
   );
@@ -460,10 +462,12 @@ export function AppSidebarLayout({
   if (!isMessagesMode && !hasVisitedThreadSidebar) {
     setHasVisitedThreadSidebar(true);
   }
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remembers last non-space route for Mira Bot <-> Otto mode toggle
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remembers the last route of each side for the Mira Bot <-> Otto mode toggle
   useEffect(() => {
     if (isSessionPath(pathname)) {
       setLastSessionPath(locationHref);
+    } else {
+      setLastSpaceHref(locationHref);
     }
   }, [pathname, locationHref]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- global Cmd+1 (Mira Bot) / Cmd+2 (Otto) mode switch shortcuts
@@ -483,20 +487,23 @@ export function AppSidebarLayout({
       if (event.key === "1" && !pathname.startsWith("/space")) {
         event.preventDefault();
         const ui = getMessengerUiState();
+        const lastSpaceHref = getLastSpaceHref();
         setLastSessionPath(router.state.location.href);
         triggerModeSlide("to-bot");
-        void router.navigate({
-          to: "/space",
-          search: ui.lastRoomId ? { channel: ui.lastRoomId } : {},
-        });
+        void (lastSpaceHref !== null
+          ? router.navigate({ href: lastSpaceHref })
+          : router.navigate({
+              to: "/space",
+              search: ui.lastRoomId ? { channel: ui.lastRoomId } : {},
+            }));
       } else if (event.key === "2" && pathname.startsWith("/space")) {
         event.preventDefault();
         const ui = getMessengerUiState();
         triggerModeSlide("to-sessions");
-        if (isSessionPath(ui.lastSessionPath)) {
+        if (isSessionPath(ui.lastSessionPath) && ui.lastSessionPath !== "/") {
           void router.navigate({ href: ui.lastSessionPath });
         } else {
-          void router.navigate({ to: "/" });
+          void router.navigate({ to: "/", search: { mode: "sessions" } });
         }
       }
     };

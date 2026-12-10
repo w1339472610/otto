@@ -685,7 +685,7 @@ export function useThreadActions() {
               ),
               replace: true,
             })
-          : router.navigate({ to: "/", replace: true }),
+          : router.navigate({ to: "/", search: { mode: "sessions" }, replace: true }),
       );
     }
 

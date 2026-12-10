@@ -2,12 +2,13 @@
 import {
   AGENT_DOCK_OVERLAY_WIDTH,
   type AgentDockAction,
-  type AgentDockAssistantItem,
+  type AgentDockItem,
   type AgentDockOverlayExtent,
   type AgentDockOverlayPointerPolicy,
   type AgentDockProjection,
+  type BotChannel,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { part, plural, T, useGT } from "gt-react";
 import { CheckIcon, PlusIcon, SettingsIcon, XIcon } from "lucide-react";
 import {
   useEffect,
@@ -19,11 +20,20 @@ import {
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { observeResize } from "../../lib/observeResize";
-import { BotFace } from "../messenger/Faces";
+import { adaptBotAssistants } from "../messenger/adaptBotSnapshot";
+import { BotFace, RoomFace } from "../messenger/Faces";
 import { useNow } from "../messenger/messengerHooks";
+import { ME, type MxAssistant, type MxRoom } from "../messenger/messengerModel";
 import { getLoadedAt } from "../messenger/messengerUiStore";
 import { AgentDockQuickChat } from "./AgentDockQuickChat";
-import { clampAgentDockVerticalRatio } from "./agentDockModel";
+import {
+  AGENT_DOCK_EXTENT_SLACK_PX,
+  agentDockItemKey,
+  clampAgentDockVerticalRatio,
+  classifyOverlayExtentChange,
+  encodeAgentDockPinKey,
+  mergeGrownOverlayExtent,
+} from "./agentDockModel";
 import "./agentDock.css";
 
 const DOCK_INTERACTIVE_SURFACES =
@@ -32,9 +42,35 @@ const EXTENT_PAD_X = 32;
 const EXTENT_PAD_Y = 48;
 const CHAT_EXTENT_PAD_X = 18;
 const CHAT_EXTENT_PAD_Y = 16;
-const EXTENT_SLACK_PX = 4;
+const EXTENT_SETTLE_MS = 450;
+const WINDOW_GROWTH_WAIT_MS = 120;
+const PICKER_PANEL_WIDTH = 320;
+const ANCHOR_STACK_GAP_PX = 10;
 const HIDDEN_STRIP_EXTENT: AgentDockOverlayExtent = { width: 20, height: 108 };
 const HIDDEN_SENSOR_EXTENT: AgentDockOverlayExtent = { width: 16, height: 240 };
+
+function sameOverlayExtent(
+  a: AgentDockOverlayExtent | null | undefined,
+  b: AgentDockOverlayExtent | null | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.width === b.width && a.height === b.height;
+}
+
+function sameOverlayPointerPolicy(
+  a: AgentDockOverlayPointerPolicy | null,
+  b: AgentDockOverlayPointerPolicy,
+): boolean {
+  if (a === null) return false;
+  return (
+    a.ignoreMouseEvents === b.ignoreMouseEvents &&
+    a.focusWindow === b.focusWindow &&
+    a.keyboardInteractive === b.keyboardInteractive &&
+    a.verticalRatio === b.verticalRatio &&
+    sameOverlayExtent(a.extent, b.extent)
+  );
+}
 
 interface AgentDockSurfaceProps {
   readonly projection: AgentDockProjection;
@@ -58,6 +94,44 @@ function EdgeFilletSvg({ flipVertical }: { readonly flipVertical?: boolean }) {
   );
 }
 
+function toRoomFaceRoom(
+  id: string,
+  name: string,
+  channel: BotChannel | undefined,
+  allAssistantIds: readonly string[],
+): MxRoom {
+  const memberIds = channel?.memberIds ?? allAssistantIds;
+  return {
+    id,
+    kind: "channel",
+    title: channel?.name ?? name,
+    members: [ME, ...memberIds],
+    ...(channel?.avatar === undefined ? {} : { avatar: channel.avatar }),
+    lastAt: 0,
+    unread: 0,
+  };
+}
+
+function renderBotFace(
+  id: string,
+  assistant: MxAssistant | undefined,
+  size: number,
+  state: "idle" | "working" | "waiting" | "finished" = "idle",
+) {
+  return (
+    <BotFace
+      seed={id}
+      ink={assistant?.ink}
+      shape={assistant?.avatarShape ?? assistant?.shape}
+      eyes={assistant?.avatarEyes}
+      emoji={assistant?.avatarEmoji}
+      image={assistant?.avatarImage}
+      size={size}
+      state={state}
+    />
+  );
+}
+
 export function AgentDockSurface({
   projection,
   overlay,
@@ -65,7 +139,8 @@ export function AgentDockSurface({
   onOverlayPointerPolicy,
 }: AgentDockSurfaceProps) {
   const gt = useGT();
-  const { settings, items, allAssistants, hasWaiting, completedNotices, theme } = projection;
+  const { settings, items, allAssistants, allChannels, hasWaiting, completedNotices, theme } =
+    projection;
   const now = useNow(
     getLoadedAt(),
     items.some((item) => item.working || item.waiting),
@@ -74,15 +149,25 @@ export function AgentDockSurface({
   const [hovered, setHovered] = useState(false);
   const [pointerOverSurface, setPointerOverSurface] = useState(false);
   const [pointerPressed, setPointerPressed] = useState(false);
-  const [activeAssistantId, setActiveAssistantId] = useState<string | null>(null);
+  const [activeItemKey, setActiveItemKey] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [dragRatio, setDragRatio] = useState<number | null>(null);
   const [previewQuickChatScale, setPreviewQuickChatScale] = useState<number | null>(null);
   const [measuredAnchor, setMeasuredAnchor] = useState<AgentDockOverlayExtent | null>(null);
+  const [awaitingWindowGrowth, setAwaitingWindowGrowth] = useState(false);
 
   const anchorRef = useRef<HTMLDivElement | null>(null);
   const pillWrapRef = useRef<HTMLDivElement | null>(null);
+  const sideStackRef = useRef<HTMLDivElement | null>(null);
   const hideTimerRef = useRef<number | null>(null);
+  const shrinkTimerRef = useRef<number | null>(null);
+  const sentExtentRef = useRef<AgentDockOverlayExtent | null | undefined>(undefined);
+  const lastSentPolicyRef = useRef<AgentDockOverlayPointerPolicy | null>(null);
+  const pendingShrinkRef = useRef<{
+    ignoreMouseEvents: boolean;
+    keyboardInteractive: boolean;
+    extent: AgentDockOverlayExtent | null;
+  } | null>(null);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const prevHasInteractivePanelRef = useRef(false);
   const dragStateRef = useRef<{
@@ -93,21 +178,32 @@ export function AgentDockSurface({
   } | null>(null);
   const suppressClickRef = useRef(false);
 
-  const activeAssistant: AgentDockAssistantItem | null =
-    activeAssistantId !== null
-      ? (items.find((item) => item.id === activeAssistantId) ?? null)
+  const mxAssistants = projection.snapshot
+    ? adaptBotAssistants(projection.snapshot.assistants)
+    : [];
+  const mxAssistantById = new Map(mxAssistants.map((assistant) => [assistant.id, assistant]));
+  const allAssistantIds = mxAssistants.map((assistant) => assistant.id);
+  const rawChannelById = new Map(
+    (projection.snapshot?.channels ?? []).map((channel) => [channel.id, channel]),
+  );
+
+  const activeItem: AgentDockItem | null =
+    activeItemKey !== null
+      ? (items.find((item) => agentDockItemKey(item) === activeItemKey) ?? null)
       : null;
 
   const effectiveRatio = dragRatio ?? settings.verticalRatio;
   const effectiveScale = overlay ? settings.scale : 1;
-  const hasInteractivePanel = activeAssistant !== null || pickerOpen;
+  const hasInteractivePanel = activeItem !== null || pickerOpen;
   const visibleNoticeCount =
     settings.showCompletedWork && !hasInteractivePanel ? completedNotices.length : 0;
   const isDragging = dragRatio !== null;
   const dockHidden = settings.autoHide && !hovered && !hasInteractivePanel && !isDragging;
   const showStrip = settings.autoHide && settings.showEdgeStrip && dockHidden;
   const anchorTop = overlay ? "50%" : `${effectiveRatio * 100}%`;
-  const pinnedIdSet = new Set(items.filter((item) => item.pinned).map((item) => item.id));
+  const pinnedKeySet = new Set(
+    items.filter((item) => item.pinned).map((item) => agentDockItemKey(item)),
+  );
 
   const clearHideTimer = () => {
     if (hideTimerRef.current !== null) {
@@ -116,18 +212,33 @@ export function AgentDockSurface({
     }
   };
 
-  const revealDock = () => {
+  const clearShrinkTimer = useStableCallback(() => {
+    if (shrinkTimerRef.current !== null) {
+      window.clearTimeout(shrinkTimerRef.current);
+      shrinkTimerRef.current = null;
+    }
+    pendingShrinkRef.current = null;
+  });
+
+  const revealDock = useStableCallback(() => {
     clearHideTimer();
     setHovered(true);
-  };
+  });
 
-  const scheduleHideDock = () => {
+  const scheduleHideDock = useStableCallback(() => {
     if (hideTimerRef.current !== null) return;
     hideTimerRef.current = window.setTimeout(() => {
       hideTimerRef.current = null;
       setHovered(false);
     }, 240);
-  };
+  });
+
+  const emitOverlayPolicy = useStableCallback((policy: AgentDockOverlayPointerPolicy) => {
+    if (!onOverlayPointerPolicy) return;
+    if (sameOverlayPointerPolicy(lastSentPolicyRef.current, policy)) return;
+    lastSentPolicyRef.current = policy;
+    onOverlayPointerPolicy(policy);
+  });
 
   // A surface can vanish from under a resting pointer (clicked card, closed panel, expired notice)
   // without the browser ever reporting mouseleave, so hit-testing is re-read from what sits under it.
@@ -191,14 +302,13 @@ export function AgentDockSurface({
     const node = anchorRef.current;
     if (!node) return;
     const update = () => {
-      const rect = node.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      const width = Math.ceil(rect.width);
-      const height = Math.ceil(rect.height);
+      const width = Math.ceil(node.offsetWidth);
+      const height = Math.ceil(node.offsetHeight);
+      if (width <= 0 || height <= 0) return;
       setMeasuredAnchor((prev) =>
         prev &&
-        Math.abs(prev.width - width) <= EXTENT_SLACK_PX &&
-        Math.abs(prev.height - height) <= EXTENT_SLACK_PX
+        Math.abs(prev.width - width) <= AGENT_DOCK_EXTENT_SLACK_PX &&
+        Math.abs(prev.height - height) <= AGENT_DOCK_EXTENT_SLACK_PX
           ? prev
           : { width, height },
       );
@@ -206,6 +316,27 @@ export function AgentDockSurface({
     update();
     return observeResize(node, update);
   }, [overlay]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reveals newly opened overlay panels only after the Electron window finishes growing so the panel never flashes clipped.
+  useEffect(() => {
+    if (!overlay || !awaitingWindowGrowth) return;
+    const initialWidth = window.innerWidth;
+    const initialHeight = window.innerHeight;
+    const finish = () => {
+      setAwaitingWindowGrowth(false);
+    };
+    const onResize = () => {
+      if (window.innerWidth > initialWidth || window.innerHeight > initialHeight) {
+        finish();
+      }
+    };
+    const timer = window.setTimeout(finish, WINDOW_GROWTH_WAIT_MS);
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [overlay, awaitingWindowGrowth]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Syncs Electron BrowserWindow mouse click-through state and fitted bounds with hovered/open dock surfaces.
   useEffect(() => {
@@ -218,51 +349,106 @@ export function AgentDockSurface({
     const interactive = overNow || pointerPressed || isDragging;
     const shouldFocusWindow = hasInteractivePanel && !prevHasInteractivePanelRef.current;
     prevHasInteractivePanelRef.current = hasInteractivePanel;
-    let extent: AgentDockOverlayExtent | null = null;
-    if (activeAssistant !== null) {
+
+    const pillNode = pillWrapRef.current;
+    const sideNode = sideStackRef.current;
+    const pillWidth = Math.max(
+      Math.ceil(48 * effectiveScale),
+      pillNode ? Math.ceil(pillNode.offsetWidth * effectiveScale) : 0,
+    );
+    const pillHeight = pillNode ? Math.ceil(pillNode.offsetHeight * effectiveScale) : 0;
+    const sideWidth = sideNode ? Math.ceil(sideNode.offsetWidth) : 0;
+    const sideHeight = sideNode ? Math.ceil(sideNode.offsetHeight) : 0;
+
+    let desiredExtent: AgentDockOverlayExtent | null = null;
+    if (activeItem !== null) {
       const liveQuickChatScale = previewQuickChatScale ?? settings.quickChatScale;
-      const pillRect = !dockHidden ? pillWrapRef.current?.getBoundingClientRect() : undefined;
-      const pillWidth = Math.max(Math.ceil(48 * effectiveScale), Math.ceil(pillRect?.width ?? 0));
-      const pillHeight = Math.ceil(pillRect?.height ?? 0);
       const chatWidth = Math.ceil(420 * liveQuickChatScale);
       const chatHeight = Math.ceil(560 * liveQuickChatScale);
-      extent = {
+      desiredExtent = {
         width: Math.min(AGENT_DOCK_OVERLAY_WIDTH, chatWidth + pillWidth + CHAT_EXTENT_PAD_X),
         height: Math.max(chatHeight + CHAT_EXTENT_PAD_Y, pillHeight + CHAT_EXTENT_PAD_Y),
       };
-    } else if (dockHidden && visibleNoticeCount === 0 && !pickerOpen) {
-      extent = showStrip ? HIDDEN_STRIP_EXTENT : HIDDEN_SENSOR_EXTENT;
+    } else if (pickerOpen) {
+      desiredExtent = {
+        width: Math.min(
+          AGENT_DOCK_OVERLAY_WIDTH,
+          Math.max(PICKER_PANEL_WIDTH, sideWidth) + pillWidth + ANCHOR_STACK_GAP_PX + EXTENT_PAD_X,
+        ),
+        height: Math.max(sideHeight, pillHeight, 260) + EXTENT_PAD_Y,
+      };
+    } else if (dockHidden && visibleNoticeCount === 0) {
+      desiredExtent = showStrip ? HIDDEN_STRIP_EXTENT : HIDDEN_SENSOR_EXTENT;
     } else {
-      const anchorRect = anchorRef.current?.getBoundingClientRect();
-      const pillRect = !dockHidden ? pillWrapRef.current?.getBoundingClientRect() : undefined;
-      const liveWidth = Math.max(
-        anchorRect?.width ?? 0,
-        pillRect?.width ?? 0,
-        !dockHidden ? Math.ceil(48 * effectiveScale) : 0,
-      );
-      const liveHeight = Math.max(anchorRect?.height ?? 0, pillRect?.height ?? 0);
+      // .adock-pill-wrap[data-hidden="true"] translates off-edge without collapsing layout width,
+      // so side-stack notices still sit pillWidth + gap from the screen edge.
+      const liveWidth =
+        sideWidth > 0 ? sideWidth + pillWidth + ANCHOR_STACK_GAP_PX : !dockHidden ? pillWidth : 0;
+      const liveHeight = Math.max(sideHeight, !dockHidden ? pillHeight : 0);
       const baseWidth = liveWidth > 0 ? liveWidth : (measuredAnchor?.width ?? 0);
       const baseHeight = liveHeight > 0 ? liveHeight : (measuredAnchor?.height ?? 0);
       if (baseWidth > 0 && baseHeight > 0) {
-        extent = {
+        desiredExtent = {
           width: Math.ceil(baseWidth) + EXTENT_PAD_X,
           height: Math.ceil(baseHeight) + EXTENT_PAD_Y,
         };
       }
     }
-    onOverlayPointerPolicy({
+
+    const currentExtent = sentExtentRef.current;
+    const change = classifyOverlayExtentChange(currentExtent, desiredExtent);
+    let extentToSend: AgentDockOverlayExtent | null | undefined = currentExtent;
+
+    if (change === "grow") {
+      clearShrinkTimer();
+      extentToSend = mergeGrownOverlayExtent(currentExtent, desiredExtent);
+      sentExtentRef.current = extentToSend;
+    } else if (change === "keep") {
+      clearShrinkTimer();
+      extentToSend = currentExtent ?? desiredExtent;
+    } else {
+      // Hold the current window bounds across animations/panel close, then shrink once at rest.
+      if (isDragging || previewQuickChatScale !== null) {
+        clearShrinkTimer();
+      } else {
+        pendingShrinkRef.current = {
+          ignoreMouseEvents: !interactive,
+          keyboardInteractive: hasInteractivePanel,
+          extent: desiredExtent,
+        };
+        if (shrinkTimerRef.current === null) {
+          shrinkTimerRef.current = window.setTimeout(() => {
+            shrinkTimerRef.current = null;
+            const pending = pendingShrinkRef.current;
+            pendingShrinkRef.current = null;
+            if (!pending) return;
+            sentExtentRef.current = pending.extent;
+            emitOverlayPolicy({
+              ignoreMouseEvents: pending.ignoreMouseEvents,
+              keyboardInteractive: pending.keyboardInteractive,
+              extent: pending.extent,
+            });
+          }, EXTENT_SETTLE_MS);
+        }
+      }
+    }
+
+    emitOverlayPolicy({
       ignoreMouseEvents: !interactive,
+      keyboardInteractive: hasInteractivePanel,
       ...(shouldFocusWindow ? { focusWindow: true } : {}),
-      extent,
+      ...(extentToSend !== undefined ? { extent: extentToSend } : {}),
       ...(dragRatio !== null ? { verticalRatio: dragRatio } : {}),
     });
   }, [
     overlay,
     onOverlayPointerPolicy,
+    emitOverlayPolicy,
+    clearShrinkTimer,
     pointerOverSurface,
     pointerPressed,
     hasInteractivePanel,
-    activeAssistant,
+    activeItem,
     pickerOpen,
     dockHidden,
     showStrip,
@@ -276,12 +462,16 @@ export function AgentDockSurface({
     syncPointerFromTarget,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clears pending auto-hide timeout on unmount.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clears pending auto-hide and shrink timeouts on unmount.
   useEffect(() => {
     return () => {
       if (hideTimerRef.current !== null) {
         window.clearTimeout(hideTimerRef.current);
         hideTimerRef.current = null;
+      }
+      if (shrinkTimerRef.current !== null) {
+        window.clearTimeout(shrinkTimerRef.current);
+        shrinkTimerRef.current = null;
       }
     };
   }, []);
@@ -330,24 +520,42 @@ export function AgentDockSurface({
     setDragRatio(null);
   };
 
-  const handleAssistantClick = (item: AgentDockAssistantItem) => {
+  const maybeAwaitWindowGrowth = (neededWidth: number, neededHeight: number) => {
+    if (!overlay) return;
+    if (window.innerWidth < neededWidth - 2 || window.innerHeight < neededHeight - 2) {
+      setAwaitingWindowGrowth(true);
+    }
+  };
+
+  const handleItemClick = (item: AgentDockItem) => {
     if (suppressClickRef.current) return;
+    const itemKey = agentDockItemKey(item);
     setPickerOpen(false);
     setPreviewQuickChatScale(null);
-    if (activeAssistantId === item.id) {
-      setActiveAssistantId(null);
+    if (activeItemKey === itemKey) {
+      setActiveItemKey(null);
+      setAwaitingWindowGrowth(false);
       return;
     }
-    setActiveAssistantId(item.id);
-    if (item.dmChannelId && item.recentMessages.length > 0 && item.unreadCount > 0) {
+    const pillWidth = Math.ceil(48 * effectiveScale);
+    const neededWidth = Math.min(
+      AGENT_DOCK_OVERLAY_WIDTH,
+      Math.ceil(420 * settings.quickChatScale) + pillWidth + CHAT_EXTENT_PAD_X,
+    );
+    const neededHeight = Math.ceil(560 * settings.quickChatScale) + CHAT_EXTENT_PAD_Y;
+    maybeAwaitWindowGrowth(neededWidth, neededHeight);
+    setActiveItemKey(itemKey);
+    if (item.channelId && item.recentMessages.length > 0 && item.unreadCount > 0) {
       const lastSeq = item.recentMessages[item.recentMessages.length - 1]?.seq;
       if (lastSeq !== undefined) {
-        onAction({ type: "markRead", channelId: item.dmChannelId, seq: lastSeq });
+        onAction({ type: "markRead", channelId: item.channelId, seq: lastSeq });
       }
     }
   };
 
   const pillReservePx = Math.ceil(48 * effectiveScale) + CHAT_EXTENT_PAD_X;
+  const overlayMaxHeightPx =
+    overlay && window.screen.availHeight > 0 ? window.screen.availHeight : undefined;
 
   return (
     <div
@@ -355,7 +563,15 @@ export function AgentDockSurface({
       data-edge={settings.edge}
       data-overlay={overlay ? "true" : "false"}
       data-theme={theme}
-      style={{ "--adock-pill-reserve": `${pillReservePx}px` } as CSSProperties}
+      style={
+        {
+          "--adock-pill-reserve": `${pillReservePx}px`,
+          "--adock-overlay-max-width": `${AGENT_DOCK_OVERLAY_WIDTH}px`,
+          ...(overlayMaxHeightPx !== undefined
+            ? { "--adock-overlay-max-height": `${overlayMaxHeightPx}px` }
+            : {}),
+        } as CSSProperties
+      }
     >
       {/* Invisible edge trigger zone so auto-hidden dock reveals on pointer approach */}
       {settings.autoHide ? (
@@ -405,18 +621,32 @@ export function AgentDockSurface({
             onPointerCancel={finishDrag}
           >
             {items.map((item) => {
+              const itemKey = agentDockItemKey(item);
               const botState = item.waiting ? "waiting" : item.working ? "working" : "idle";
               return (
                 <button
-                  key={item.id}
+                  key={itemKey}
                   type="button"
                   className="adock-agent-btn"
-                  data-active={activeAssistantId === item.id ? "true" : "false"}
+                  data-active={activeItemKey === itemKey ? "true" : "false"}
                   data-transient={!item.pinned ? "true" : "false"}
                   aria-label={item.tagline ? `${item.name}: ${item.tagline}` : item.name}
-                  onClick={() => handleAssistantClick(item)}
+                  onClick={() => handleItemClick(item)}
                 >
-                  <BotFace seed={item.id} size={26} state={botState} />
+                  {item.kind === "channel" ? (
+                    <RoomFace
+                      size={26}
+                      room={toRoomFaceRoom(
+                        item.id,
+                        item.name,
+                        rawChannelById.get(item.id),
+                        allAssistantIds,
+                      )}
+                      assistants={mxAssistants}
+                    />
+                  ) : (
+                    renderBotFace(item.id, mxAssistantById.get(item.id), 26, botState)
+                  )}
                   {item.waiting ? (
                     <span className="adock-status-dot" data-kind="waiting" />
                   ) : item.working ? (
@@ -437,11 +667,24 @@ export function AgentDockSurface({
               type="button"
               className="adock-add-btn"
               data-active={pickerOpen ? "true" : "false"}
-              aria-label={gt`Add agents to dock`}
+              aria-label={gt`Add agents or channels to dock`}
               onClick={() => {
-                setActiveAssistantId(null);
+                setActiveItemKey(null);
                 setPreviewQuickChatScale(null);
-                setPickerOpen((open) => !open);
+                const nextOpen = !pickerOpen;
+                if (nextOpen) {
+                  const neededWidth = Math.min(
+                    AGENT_DOCK_OVERLAY_WIDTH,
+                    PICKER_PANEL_WIDTH +
+                      Math.ceil(48 * effectiveScale) +
+                      ANCHOR_STACK_GAP_PX +
+                      EXTENT_PAD_X,
+                  );
+                  maybeAwaitWindowGrowth(neededWidth, 260 + EXTENT_PAD_Y);
+                } else {
+                  setAwaitingWindowGrowth(false);
+                }
+                setPickerOpen(nextOpen);
               }}
             >
               <PlusIcon className="size-4" />
@@ -450,12 +693,18 @@ export function AgentDockSurface({
           <EdgeFilletSvg flipVertical />
         </div>
 
-        <div className="adock-side-stack" onMouseEnter={revealDock} onMouseLeave={scheduleHideDock}>
-          {/* Full Mira Bot quick chat popover for selected assistant */}
-          {activeAssistant ? (
+        <div
+          ref={sideStackRef}
+          className="adock-side-stack"
+          data-awaiting-window={awaitingWindowGrowth ? "true" : "false"}
+          onMouseEnter={revealDock}
+          onMouseLeave={scheduleHideDock}
+        >
+          {/* Full Mira Bot quick chat popover for selected assistant or channel */}
+          {activeItem ? (
             <AgentDockQuickChat
-              key={activeAssistant.id}
-              assistant={activeAssistant}
+              key={agentDockItemKey(activeItem)}
+              item={activeItem}
               now={now}
               quickChatScale={settings.quickChatScale}
               environmentId={projection.environmentId}
@@ -463,19 +712,20 @@ export function AgentDockSurface({
               onAction={onAction}
               onPreviewScaleChange={setPreviewQuickChatScale}
               onClose={() => {
-                setActiveAssistantId(null);
+                setActiveItemKey(null);
                 setPreviewQuickChatScale(null);
+                setAwaitingWindowGrowth(false);
               }}
             />
           ) : null}
 
-          {/* Add / pin agents picker */}
+          {/* Add / pin agents and channels picker */}
           {pickerOpen ? (
-            <div className="adock-panel" role="dialog" aria-label={gt`Agents in Dock`}>
+            <div className="adock-panel" role="dialog" aria-label={gt`Agents & Channels`}>
               <div className="adock-panel-header">
                 <div className="min-w-0 flex-1">
                   <div className="adock-panel-title">
-                    <T>Agents in Dock</T>
+                    <T>Agents & Channels</T>
                   </div>
                 </div>
                 <button
@@ -484,6 +734,7 @@ export function AgentDockSurface({
                   aria-label={gt`Agent Dock settings`}
                   onClick={() => {
                     setPickerOpen(false);
+                    setAwaitingWindowGrowth(false);
                     onAction({ type: "openSettings" });
                   }}
                 >
@@ -493,44 +744,106 @@ export function AgentDockSurface({
                   type="button"
                   className="adock-icon-btn"
                   aria-label={gt`Close`}
-                  onClick={() => setPickerOpen(false)}
+                  onClick={() => {
+                    setPickerOpen(false);
+                    setAwaitingWindowGrowth(false);
+                  }}
                 >
                   <XIcon className="size-3.5" />
                 </button>
               </div>
 
               <div className="adock-picker-list">
-                {allAssistants.length === 0 ? (
+                {allAssistants.length === 0 && allChannels.length === 0 ? (
                   <div className="adock-chat-empty">
-                    <T>This server has no agents yet.</T>
+                    <T>This server has no agents or channels yet.</T>
                   </div>
                 ) : (
-                  allAssistants.map((assistant) => {
-                    const isPinned = pinnedIdSet.has(assistant.id);
-                    return (
-                      <button
-                        key={assistant.id}
-                        type="button"
-                        className="adock-picker-row"
-                        onClick={() =>
-                          onAction(
-                            isPinned
-                              ? { type: "unpinAssistant", assistantId: assistant.id }
-                              : { type: "pinAssistant", assistantId: assistant.id },
-                          )
-                        }
-                      >
-                        <BotFace seed={assistant.id} size={22} />
-                        <div className="min-w-0 flex-1">
-                          <div className="adock-panel-title">{assistant.name}</div>
-                          {assistant.tagline ? (
-                            <div className="adock-panel-subtitle">{assistant.tagline}</div>
-                          ) : null}
+                  <>
+                    {allAssistants.length > 0 ? (
+                      <>
+                        <div className="adock-picker-section">
+                          <T>Agents</T>
                         </div>
-                        {isPinned ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
-                      </button>
-                    );
-                  })
+                        {allAssistants.map((assistant) => {
+                          const pinKey = encodeAgentDockPinKey("assistant", assistant.id);
+                          const isPinned = pinnedKeySet.has(pinKey);
+                          return (
+                            <button
+                              key={pinKey}
+                              type="button"
+                              className="adock-picker-row"
+                              onClick={() =>
+                                onAction(
+                                  isPinned
+                                    ? { type: "unpinAssistant", assistantId: assistant.id }
+                                    : { type: "pinAssistant", assistantId: assistant.id },
+                                )
+                              }
+                            >
+                              {renderBotFace(assistant.id, mxAssistantById.get(assistant.id), 22)}
+                              <div className="min-w-0 flex-1">
+                                <div className="adock-panel-title">{assistant.name}</div>
+                                {assistant.tagline ? (
+                                  <div className="adock-panel-subtitle">{assistant.tagline}</div>
+                                ) : null}
+                              </div>
+                              {isPinned ? (
+                                <CheckIcon className="size-3.5 shrink-0 text-primary" />
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </>
+                    ) : null}
+
+                    {allChannels.length > 0 ? (
+                      <>
+                        <div className="adock-picker-section">
+                          <T>Channels</T>
+                        </div>
+                        {allChannels.map((channel) => {
+                          const pinKey = encodeAgentDockPinKey("channel", channel.id);
+                          const isPinned = pinnedKeySet.has(pinKey);
+                          const count = channel.memberCount;
+                          return (
+                            <button
+                              key={pinKey}
+                              type="button"
+                              className="adock-picker-row"
+                              onClick={() =>
+                                onAction(
+                                  isPinned
+                                    ? { type: "unpinChannel", channelId: channel.id }
+                                    : { type: "pinChannel", channelId: channel.id },
+                                )
+                              }
+                            >
+                              <RoomFace
+                                size={22}
+                                room={toRoomFaceRoom(
+                                  channel.id,
+                                  channel.name,
+                                  rawChannelById.get(channel.id),
+                                  allAssistantIds,
+                                )}
+                                assistants={mxAssistants}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="adock-panel-title">{channel.name}</div>
+                                <div className="adock-panel-subtitle">
+                                  {gt`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`}
+                                </div>
+                              </div>
+                              {isPinned ? (
+                                <CheckIcon className="size-3.5 shrink-0 text-primary" />
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </>
+                    ) : null}
+                  </>
                 )}
               </div>
             </div>

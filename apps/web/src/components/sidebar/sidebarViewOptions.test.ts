@@ -1,9 +1,7 @@
-import type { BotAssistant } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { DEFAULT_SIDEBAR_ROW_LAYOUT } from "./sidebarRowLayout";
 import {
-  collectSidebarBotAssistants,
   filterSidebarBotThreads,
   isSidebarRowItemVisible,
   parseSidebarBotFilter,
@@ -19,7 +17,7 @@ describe("sidebarViewOptions", () => {
   it("parses persisted filter values safely", () => {
     expect(parseSidebarBotFilter("all")).toBe("all");
     expect(parseSidebarBotFilter("hide-bot")).toBe("hide-bot");
-    expect(parseSidebarBotFilter("assistant:dev")).toBe("assistant:dev");
+    expect(parseSidebarBotFilter("assistant:dev")).toBe("all");
     expect(parseSidebarBotFilter("assistant:")).toBe("all");
     expect(parseSidebarBotFilter("unknown")).toBe("all");
   });
@@ -33,48 +31,10 @@ describe("sidebarViewOptions", () => {
     expect(resolveThreadBotAssistantId({ id: "thread-normal" })).toBeNull();
   });
 
-  it("keeps every thread unfiltered, the plain ones under hide-bot, and one assistant's under its filter", () => {
+  it("keeps every thread unfiltered and only the plain ones under hide-bot", () => {
     const threads = [userThread, miraThread, devThread];
     expect(filterSidebarBotThreads(threads, "all")).toBe(threads);
     expect(filterSidebarBotThreads(threads, "hide-bot")).toEqual([userThread]);
-    expect(filterSidebarBotThreads(threads, "assistant:mira")).toEqual([miraThread]);
-    expect(filterSidebarBotThreads(threads, "assistant:nobody")).toEqual([]);
-  });
-
-  it("lists the space's assistants first, then ones known only from a thread or the active filter", () => {
-    const snapshotAssistants: BotAssistant[] = [
-      {
-        id: "mira",
-        name: "Mira Bot",
-        tagline: "",
-        avatarInk: "#3b82f6",
-        avatarShape: "squircle",
-        job: "",
-        canDispatch: true,
-        workspaceRoot: "",
-        modelSelection: null,
-        runtimeMode: "full-access",
-      },
-    ];
-    expect(
-      collectSidebarBotAssistants(
-        snapshotAssistants,
-        [miraThread, { id: "bot:task:3", botOrigin: { assistantId: "dev" } }],
-        "assistant:archived-bot",
-      ),
-    ).toEqual([
-      {
-        id: "mira",
-        name: "Mira Bot",
-        avatarInk: "#3b82f6",
-        avatarShape: "squircle",
-        avatarEyes: undefined,
-        avatarEmoji: undefined,
-        avatarImage: undefined,
-      },
-      { id: "dev", name: "dev" },
-      { id: "archived-bot", name: "archived-bot" },
-    ]);
   });
 
   it("hides a row item and shows it again in its default place", () => {

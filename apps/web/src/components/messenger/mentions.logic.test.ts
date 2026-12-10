@@ -170,7 +170,7 @@ describe("mention items", () => {
     });
   });
 
-  it("offers documents from the current channel and (in DM) from the current bot across rooms", () => {
+  it("offers only curated channel docs and uploaded markdown attachments for the current room", () => {
     const channelRoom: MxRoom = {
       id: "ch-fde",
       kind: "channel",
@@ -192,60 +192,93 @@ describe("mention items", () => {
       now: 100,
       assistants,
       rooms: [channelRoom, dmRoom],
+      docs: [
+        {
+          channelId: "ch-fde",
+          name: "report.md",
+          relativePath: "report.md",
+          path: "/Users/wcl/.t3/userdata/bot/docs/ch-fde/report.md",
+          sizeBytes: 2048,
+          updatedAt: 50,
+        },
+        {
+          channelId: "ch-fde",
+          name: "api.md",
+          relativePath: "specs/api.md",
+          path: "/Users/wcl/.t3/userdata/bot/docs/ch-fde/specs/api.md",
+          sizeBytes: 1024,
+          updatedAt: 40,
+        },
+        {
+          channelId: "dm-dev",
+          name: "notes.md",
+          relativePath: "notes.md",
+          path: "/Users/wcl/.t3/userdata/bot/docs/dm-dev/notes.md",
+          sizeBytes: 512,
+          updatedAt: 60,
+        },
+      ],
       messages: [
         {
           seq: 1,
           roomId: "ch-fde",
-          by: "dev",
+          by: ME,
           at: 10,
-          text: "交付物",
-          kind: "answer",
-          fileRefs: [{ path: "/Users/wcl/fde/report.md", name: "report.md" }],
+          text: "这是我上传的参考文档",
+          kind: "text",
+          files: [
+            {
+              attachment: {
+                type: "file",
+                id: "att-md-1",
+                name: "uploaded-brief.md",
+                mimeType: "text/markdown",
+                sizeBytes: 1024,
+              },
+            },
+            {
+              attachment: {
+                type: "file",
+                id: "att-pdf-1",
+                name: "deck.pdf",
+                mimeType: "application/pdf",
+                sizeBytes: 4096,
+              },
+            },
+          ],
         },
         {
           seq: 2,
-          roomId: "dm-dev",
-          by: "dev",
-          at: 20,
-          text: "私信里的文档",
-          kind: "answer",
-          fileRefs: [{ path: "/Users/wcl/dm/notes.md", name: "notes.md" }],
-        },
-        {
-          seq: 3,
           roomId: "ch-fde",
-          by: "lead",
+          by: "dev",
           at: 15,
-          text: "主管的文档",
+          text: "更新了记忆 `/Users/wcl/.t3/userdata/bot/assistant-memory/dev.md` 和 `/Users/wcl/repo/README.md`",
           kind: "answer",
-          fileRefs: [{ path: "/Users/wcl/fde/lead.md", name: "lead.md" }],
-        },
-        {
-          seq: 4,
-          roomId: "ch-fde",
-          by: "dev",
-          at: 16,
-          text: "源码文件",
-          kind: "answer",
-          fileRefs: [{ path: "/Users/wcl/fde/AppSidebarLayout.tsx", name: "AppSidebarLayout.tsx" }],
+          fileRefs: [
+            { path: "/Users/wcl/.t3/userdata/bot/assistant-memory/dev.md", name: "dev.md" },
+            { path: "/Users/wcl/repo/README.md", name: "README.md" },
+            { path: "/Users/wcl/fde/AppSidebarLayout.tsx", name: "AppSidebarLayout.tsx" },
+          ],
         },
       ],
     };
 
     const channelDocs = fileMentions(space, channelRoom);
     expect(channelDocs.map((item) => item.insert)).toStrictEqual([
-      "@文件[/Users/wcl/fde/lead.md]",
-      "@文件[/Users/wcl/fde/report.md]",
+      "@文件[report.md]",
+      "@文件[specs/api.md]",
+      "@文件[uploaded-brief.md]",
     ]);
+    expect(channelDocs.some((item) => item.title === "dev.md")).toBe(false);
+    expect(channelDocs.some((item) => item.title === "README.md")).toBe(false);
+    expect(channelDocs.some((item) => item.title === "deck.pdf")).toBe(false);
     expect(channelDocs.some((item) => item.title === "AppSidebarLayout.tsx")).toBe(false);
 
     const dmDocs = fileMentions(space, dmRoom);
     expect(dmDocs.map((item) => [item.title, item.insert])).toStrictEqual([
-      ["notes.md", "@文件[/Users/wcl/dm/notes.md]"],
-      ["report.md", "@文件[/Users/wcl/fde/report.md]"],
+      ["notes.md", "@文件[notes.md]"],
     ]);
-    expect(dmDocs[1]?.note).toContain("FDE 企业提效");
-    expect(matchMentions(dmDocs, "文档").length).toBe(2);
-    expect(matchMentions(dmDocs, "report").map((item) => item.title)).toStrictEqual(["report.md"]);
+    expect(matchMentions(channelDocs, "文档").length).toBe(3);
+    expect(matchMentions(channelDocs, "specs").map((item) => item.title)).toStrictEqual(["api.md"]);
   });
 });

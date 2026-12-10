@@ -1,5 +1,6 @@
 import type { ChatFileAttachment, EnvironmentId } from "@t3tools/contracts";
 import {
+  ChevronLeftIcon,
   CopyIcon,
   ExternalLinkIcon,
   FileTextIcon,
@@ -127,10 +128,15 @@ function FileRow(props: {
   readonly sender: string;
   readonly onOpen: () => void;
   readonly onCopyPath?: () => void;
-  readonly onJump: () => void;
+  readonly onJump?: () => void;
 }) {
   const { item, sender } = props;
-  const metaLead = item.kind === "attachment" ? formatBytes(item.sizeBytes) : item.displayPath;
+  const metaLead =
+    item.kind === "attachment"
+      ? formatBytes(item.sizeBytes)
+      : item.displayPath !== item.name
+        ? item.displayPath
+        : formatBytes(item.sizeBytes);
   const showExtBadge = item.kind === "attachment" || item.extension !== null;
 
   return (
@@ -169,15 +175,17 @@ function FileRow(props: {
             <CopyIcon className="size-3.5" />
           </button>
         )}
-        <button
-          type="button"
-          className="mx-media-act-btn"
-          aria-label="定位到消息"
-          data-tip={item.thread !== undefined ? "在话题中查看" : "定位到消息"}
-          onClick={props.onJump}
-        >
-          <LocateFixedIcon className="size-3.5" />
-        </button>
+        {props.onJump !== undefined && (
+          <button
+            type="button"
+            className="mx-media-act-btn"
+            aria-label="定位到消息"
+            data-tip={item.thread !== undefined ? "在话题中查看" : "定位到消息"}
+            onClick={props.onJump}
+          >
+            <LocateFixedIcon className="size-3.5" />
+          </button>
+        )}
       </div>
     </div>
   );
@@ -227,15 +235,17 @@ function LinkRow(props: {
         >
           <CopyIcon className="size-3.5" />
         </button>
-        <button
-          type="button"
-          className="mx-media-act-btn"
-          aria-label="定位到消息"
-          data-tip={item.thread !== undefined ? "在话题中查看" : "定位到消息"}
-          onClick={props.onJump}
-        >
-          <LocateFixedIcon className="size-3.5" />
-        </button>
+        {props.onJump !== undefined && (
+          <button
+            type="button"
+            className="mx-media-act-btn"
+            aria-label="定位到消息"
+            data-tip={item.thread !== undefined ? "在话题中查看" : "定位到消息"}
+            onClick={props.onJump}
+          >
+            <LocateFixedIcon className="size-3.5" />
+          </button>
+        )}
       </div>
     </div>
   );
@@ -298,6 +308,14 @@ export function ChannelMediaDrawer(props: {
   return (
     <aside className="mx-drawer mx-media-drawer" data-kind="media" aria-label="图片、文件和链接">
       <div className="mx-media-head">
+        <button
+          type="button"
+          className="mx-icon-btn mx-mobile-only-btn mx-mobile-back-btn"
+          aria-label="返回"
+          onClick={props.onClose}
+        >
+          <ChevronLeftIcon />
+        </button>
         <div className="mx-media-head-titles">
           <strong className="mx-media-head-title">图片、文件和链接</strong>
           <span className="mx-media-head-sub">{room.title}</span>
@@ -341,7 +359,7 @@ export function ChannelMediaDrawer(props: {
               <FileTextIcon className="size-6 opacity-40" />
               <span>这里还没有文件</span>
               <span className="mx-media-empty-hint">
-                上传的附件、助手创建或提及的文档会自动汇集到这里
+                上传的附件和助手写入本频道文档空间的文档会汇集到这里
               </span>
             </div>
           ) : (
@@ -353,12 +371,18 @@ export function ChannelMediaDrawer(props: {
                     <FileRow
                       key={item.key}
                       item={item}
-                      sender={speakerName(space, item.by, userName)}
+                      sender={
+                        item.kind === "local" && item.source === "doc"
+                          ? "频道文档"
+                          : speakerName(space, item.by, userName)
+                      }
                       onOpen={() => openFileItem(item)}
                       {...(item.kind === "local"
                         ? { onCopyPath: () => copyText(item.path, "文件路径") }
                         : {})}
-                      onJump={() => props.onJumpToMessage(item.seq, item.thread)}
+                      {...(item.seq > 0
+                        ? { onJump: () => props.onJumpToMessage(item.seq, item.thread) }
+                        : {})}
                     />
                   ))}
                 </div>

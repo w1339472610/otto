@@ -1050,6 +1050,7 @@ export default function Sidebar({
     },
   });
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
+  const compactSidebarEnabled = useClientSettings((settings) => settings.compactSidebarEnabled);
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
   const newThreadContext = useHandleNewThread();
@@ -1783,7 +1784,7 @@ export default function Sidebar({
       });
       if (nextRef) navigateToThread(nextRef);
       else if (shell) void handleNewThread(scopeProjectRef(shell.environmentId, shell.projectId));
-      else void router.navigate({ to: "/" });
+      else void router.navigate({ to: "/", search: { mode: "sessions" } });
     };
   };
 
@@ -3506,11 +3507,7 @@ export default function Sidebar({
                 </Combobox>
               }
               viewOptions={
-                <SidebarViewOptionsMenu
-                  botFilter={botFilter}
-                  onBotFilterChange={setBotFilter}
-                  threads={listedThreads}
-                />
+                <SidebarViewOptionsMenu botFilter={botFilter} onBotFilterChange={setBotFilter} />
               }
               onNewThread={handleNewThreadClick}
               newThreadDisabled={projects.length === 0}
@@ -3711,9 +3708,10 @@ export default function Sidebar({
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
                       const isCard =
-                        section === "active" || section === "pinned" || section === "working";
+                        !compactSidebarEnabled &&
+                        (section === "active" || section === "pinned" || section === "working");
                       const rowVariant = folderRow
-                        ? folderRowsMultiline
+                        ? folderRowsMultiline && !compactSidebarEnabled
                           ? "folder-multiline"
                           : "folder"
                         : isCard

@@ -14,7 +14,7 @@ import { isActiveRun } from "../orchestration-v2/ThreadManagementService.ts";
 import { brief } from "./prompt.ts";
 
 const MAX_TRAIL_STEPS = 30;
-const INTERNAL_CHAT_TOOLS = new Set(["chat_reply", "chat_tasks", "chat_history"]);
+const INTERNAL_CHAT_TOOLS = new Set(["chat_reply", "chat_tasks", "chat_history", "chat_channels"]);
 const WAITING_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "approval_request",
   "user_input_request",

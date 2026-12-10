@@ -91,15 +91,54 @@ export const make = (
   };
   return McpToolExposure.of({
     search: Effect.fn("McpToolExposure.search")(function* (providerSessionId, query, options) {
-      const terms = query
-        .toLowerCase()
-        .split(/[^a-z0-9_]+/u)
-        .filter(Boolean);
+      const loweredQuery = query.toLowerCase();
+      const terms = loweredQuery.split(/[^a-z0-9_]+/u).filter(Boolean);
       if (
         options?.mode === "deferred-proxy" &&
         terms.some((term) => term === "remind" || term === "reminder" || term === "reminders")
       ) {
         terms.push("schedule_task");
+      }
+      if (
+        terms.some((term) => term === "memory" || term === "memories" || term === "remember") ||
+        loweredQuery.includes("记忆") ||
+        loweredQuery.includes("笔记") ||
+        loweredQuery.includes("备忘")
+      ) {
+        terms.push("notes_read", "notes_add", "notes_fix", "notes_consolidate");
+      }
+      if (
+        terms.some((term) => term === "consolidate" || term === "tidy" || term === "cleanup") ||
+        loweredQuery.includes("整理") ||
+        loweredQuery.includes("清理")
+      ) {
+        terms.push("notes_read", "notes_consolidate", "notes_fix");
+      }
+      if (loweredQuery.includes("规矩") || loweredQuery.includes("规则")) {
+        terms.push("rules_add", "rules_remove");
+      }
+      if (loweredQuery.includes("提醒") || loweredQuery.includes("定时")) {
+        terms.push("schedule_task", "chat_save_routine", "chat_routines");
+      }
+      if (loweredQuery.includes("频道")) {
+        terms.push("chat_channels", "chat_post", "chat_create_channel", "chat_history");
+      }
+      if (loweredQuery.includes("发消息") || loweredQuery.includes("通知")) {
+        terms.push("chat_post", "chat_channels");
+      }
+      if (loweredQuery.includes("派活") || loweredQuery.includes("派发")) {
+        terms.push("chat_start_task", "chat_tasks", "chat_tell_task");
+      }
+      if (
+        terms.some((term) => term === "archive" || term === "settle" || term === "inbox") ||
+        loweredQuery.includes("收尾") ||
+        loweredQuery.includes("归档") ||
+        loweredQuery.includes("事项") ||
+        loweredQuery.includes("待办") ||
+        loweredQuery.includes("收件箱") ||
+        loweredQuery.includes("重新打开")
+      ) {
+        terms.push("chat_archive_task", "chat_tasks");
       }
       const found = tools()
         .filter(

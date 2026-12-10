@@ -48,7 +48,8 @@ export function useRemoveClonedProject() {
     const projectDraft = draftStore.getDraftThreadByProjectRef(projectRef);
     if (projectDraft) draftStore.clearDraftThread(projectDraft.draftId);
     draftStore.clearProjectDraftThreadId(projectRef);
-    if (viewingThisProject) void router.navigate({ to: "/", replace: true });
+    if (viewingThisProject)
+      void router.navigate({ to: "/", search: { mode: "sessions" }, replace: true });
     return true;
   };
 }

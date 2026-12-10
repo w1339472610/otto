@@ -2,12 +2,26 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { BotCommand, BotSnapshot } from "@t3tools/contracts";
+import type {
+  BotCommand,
+  BotEarlierMessagesInput,
+  BotEarlierMessagesResult,
+  BotMessage,
+  BotSearchMessagesInput,
+  BotSearchMessagesResult,
+  BotSnapshot,
+} from "@t3tools/contracts";
+import { useState } from "react";
 
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
+
+interface CachedEarlierMessages {
+  readonly messages: ReadonlyArray<BotMessage>;
+  readonly remaining: number;
+}
 
 export interface BotSpaceConnection {
   /** The space as the server has it now; null before the first snapshot arrives. */
@@ -16,11 +30,68 @@ export interface BotSpaceConnection {
   readonly error: string | null;
   /** Sends a change to the server; resolves to an error message or null. */
   readonly command: (input: BotCommand) => Promise<string | null>;
+  /** Loads an older page of messages for a channel from the server beyond the live snapshot cap. */
+  readonly loadEarlierMessages?: (
+    input: BotEarlierMessagesInput,
+  ) => Promise<BotEarlierMessagesResult | null>;
+  /** Searches chat history across all stored messages on the server (including beyond the snapshot cap). */
+  readonly searchMessages?: (
+    input: BotSearchMessagesInput,
+  ) => Promise<BotSearchMessagesResult | null>;
+  /** Channel id currently fetching an older page from the server, if any. */
+  readonly loadingEarlierChannelId?: string | null;
+}
+
+function mergeSnapshotWithEarlier(
+  snapshot: BotSnapshot,
+  environmentId: string | null,
+  earlierByKey: Readonly<Record<string, CachedEarlierMessages>>,
+): BotSnapshot {
+  if (environmentId === null) return snapshot;
+  const prefix = `${environmentId}:`;
+  const entries = Object.entries(earlierByKey).filter(([key]) => key.startsWith(prefix));
+  if (entries.length === 0) return snapshot;
+
+  const seen = new Set<string>();
+  const merged: BotMessage[] = [];
+  for (const [, entry] of entries) {
+    for (const msg of entry.messages) {
+      const id = `${msg.channelId}:${msg.seq}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      merged.push(msg);
+    }
+  }
+  for (const msg of snapshot.messages) {
+    const id = `${msg.channelId}:${msg.seq}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    merged.push(msg);
+  }
+  merged.sort((a, b) => a.seq - b.seq);
+
+  const nextCounts: Record<string, number> = { ...snapshot.olderMessageCounts };
+  for (const [key, entry] of entries) {
+    const channelId = key.slice(prefix.length);
+    if (entry.remaining > 0) {
+      nextCounts[channelId] = entry.remaining;
+    } else {
+      delete nextCounts[channelId];
+    }
+  }
+
+  return {
+    ...snapshot,
+    messages: merged,
+    ...(Object.keys(nextCounts).length > 0 ? { olderMessageCounts: nextCounts } : {}),
+  };
 }
 
 /** Subscribes to the live bot snapshot and dispatches bot commands on the primary environment. */
 export function useBotSpace(enabled: boolean): BotSpaceConnection {
   const environmentId = usePrimaryEnvironmentId();
+  const [earlierByKey, setEarlierByKey] = useState<Record<string, CachedEarlierMessages>>({});
+  const [loadingEarlierChannelId, setLoadingEarlierChannelId] = useState<string | null>(null);
   const live = useEnvironmentQuery(
     environmentId === null || !enabled
       ? null
@@ -28,6 +99,14 @@ export function useBotSpace(enabled: boolean): BotSpaceConnection {
   );
   const run = useAtomCommand(serverEnvironment.botCommand, {
     label: "bot space change",
+    reportFailure: false,
+  });
+  const runEarlier = useAtomCommand(serverEnvironment.botEarlierMessages, {
+    label: "load earlier bot messages",
+    reportFailure: false,
+  });
+  const runSearch = useAtomCommand(serverEnvironment.botSearchMessages, {
+    label: "search bot messages",
     reportFailure: false,
   });
 
@@ -39,9 +118,58 @@ export function useBotSpace(enabled: boolean): BotSpaceConnection {
     return failure instanceof Error ? failure.message : "没有改成，再试一次。";
   };
 
+  const loadEarlierMessages = async (
+    input: BotEarlierMessagesInput,
+  ): Promise<BotEarlierMessagesResult | null> => {
+    if (environmentId === null) return null;
+    setLoadingEarlierChannelId(input.channelId);
+    try {
+      const result = await runEarlier({ environmentId, input });
+      if (result._tag !== "Success") return null;
+      const fetched = result.value;
+      const cacheKey = `${environmentId}:${input.channelId}`;
+      setEarlierByKey((prev) => {
+        const existing = prev[cacheKey]?.messages ?? [];
+        const seen = new Set<number>();
+        const merged: BotMessage[] = [];
+        for (const msg of [...fetched.messages, ...existing]) {
+          if (seen.has(msg.seq)) continue;
+          seen.add(msg.seq);
+          merged.push(msg);
+        }
+        merged.sort((a, b) => a.seq - b.seq);
+        return {
+          ...prev,
+          [cacheKey]: {
+            messages: merged,
+            remaining: fetched.remaining,
+          },
+        };
+      });
+      return fetched;
+    } finally {
+      setLoadingEarlierChannelId((current) => (current === input.channelId ? null : current));
+    }
+  };
+
+  const searchMessages = async (
+    input: BotSearchMessagesInput,
+  ): Promise<BotSearchMessagesResult | null> => {
+    if (environmentId === null) return null;
+    const result = await runSearch({ environmentId, input });
+    if (result._tag !== "Success") return null;
+    return result.value;
+  };
+
+  const snapshot =
+    live.data === null ? null : mergeSnapshotWithEarlier(live.data, environmentId, earlierByKey);
+
   return {
-    snapshot: live.data,
+    snapshot,
     error: live.error,
     command,
+    loadEarlierMessages,
+    searchMessages,
+    loadingEarlierChannelId,
   };
 }

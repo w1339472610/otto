@@ -163,7 +163,7 @@ export function ThreadRouteView({
       clearPendingFileDropsForThread(target.threadRef);
       // A navigation under way, such as archive opening the project's draft, is not replaced.
       if (environmentHasAnyThreads && !background && !navigating) {
-        void navigate({ to: "/", replace: true });
+        void navigate({ to: "/", search: { mode: "sessions" }, replace: true });
       }
     }
   }, [

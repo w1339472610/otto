@@ -973,6 +973,7 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
         updatedAt: "2026-11-23T14:02:17.000Z",
       },
     ]);
+    assert.isUndefined(input.botInstructions);
   }).pipe(
     Effect.provide(
       RunExecutionService.layer.pipe(
@@ -1007,6 +1008,77 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
       ),
     ),
   ),
+);
+
+it.effect("passes botInstructions to the provider only for bot threads", () =>
+  Effect.gen(function* () {
+    const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
+    const channelStarted = yield* Deferred.make<ProviderAdapter.ProviderAdapterV2TurnInput>();
+    const taskStarted = yield* Deferred.make<ProviderAdapter.ProviderAdapterV2TurnInput>();
+    const providerInstanceId = ProviderInstanceId.make("antigravity");
+
+    const launchFor = (
+      threadId: ThreadId,
+      runId: RunId,
+      attemptId: RunAttemptId,
+      started: Deferred.Deferred<ProviderAdapter.ProviderAdapterV2TurnInput>,
+    ) =>
+      runExecution.startRootRun({
+        commandId: CommandId.make(`command:${runId}`),
+        appThread: rootAppThread(threadId),
+        providerSessionId: ProviderSessionId.make(`session:${runId}`),
+        session: {
+          events: Stream.never,
+          startTurn: (input: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+            Deferred.succeed(started, input),
+        } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        run: { id: runId, threadId, ordinal: 1, providerInstanceId } as OrchestrationV2Run,
+        rootNode: { id: NodeId.make(`node:${runId}`) } as OrchestrationV2ExecutionNode,
+        checkpointScope: {
+          id: CheckpointScopeId.make(`checkpoint-scope:${runId}`),
+        } as OrchestrationV2CheckpointScope,
+        providerThread: {
+          id: ProviderThreadId.make(`provider-thread:${runId}`),
+          driver,
+        } as OrchestrationV2ProviderThread,
+        attempt: { id: attemptId, providerTurnId: null } as OrchestrationV2RunAttempt,
+        attemptId,
+        providerTurnOrdinal: 1,
+        message: {
+          messageId: MessageId.make(`message:${runId}`),
+          text: "记住我用 pnpm",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+        modelSelection: { instanceId: providerInstanceId, model: "gemini-4-hydrogen" },
+        runtimePolicy: {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        },
+      });
+
+    yield* launchFor(
+      ThreadId.make("bot:dm-lead:lead"),
+      RunId.make("run:bot-channel"),
+      RunAttemptId.make("attempt:bot-channel"),
+      channelStarted,
+    );
+    yield* launchFor(
+      ThreadId.make("bot:task:t-1"),
+      RunId.make("run:bot-task"),
+      RunAttemptId.make("attempt:bot-task"),
+      taskStarted,
+    );
+
+    const channelInput = yield* Deferred.await(channelStarted);
+    const taskInput = yield* Deferred.await(taskStarted);
+    assert.include(channelInput.botInstructions, "notes_add");
+    assert.include(channelInput.botInstructions, "频道/私信");
+    assert.include(taskInput.botInstructions, "notes_add");
+    assert.include(taskInput.botInstructions, "任务会话");
+  }).pipe(Effect.provide(layerRunExecutionTest)),
 );
 
 it.effect("fails the run when its ownership check cannot be read before calling the provider", () =>

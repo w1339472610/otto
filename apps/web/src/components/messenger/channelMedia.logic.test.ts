@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  collectChannelMedia,
-  fileExtensionBadge,
-  groupChannelMediaByMonth,
-  shortenDisplayPath,
-} from "./channelMedia";
+import { collectChannelMedia, fileExtensionBadge, groupChannelMediaByMonth } from "./channelMedia";
 import { ME, type MxSpace } from "./messengerModel";
 
 const baseSpace: MxSpace = {
@@ -28,6 +23,32 @@ const baseSpace: MxSpace = {
       members: [ME, "researcher"],
       lastAt: Date.parse("2026-12-06T08:48:00+08:00"),
       unread: 0,
+    },
+  ],
+  docs: [
+    {
+      channelId: "ch-fde",
+      name: "plan.md",
+      relativePath: "plan.md",
+      path: "/Users/wcl/.t3/userdata/bot/docs/ch-fde/plan.md",
+      sizeBytes: 512,
+      updatedAt: Date.parse("2026-12-07T09:00:00+08:00"),
+    },
+    {
+      channelId: "ch-fde",
+      name: "api.md",
+      relativePath: "specs/api.md",
+      path: "/Users/wcl/.t3/userdata/bot/docs/ch-fde/specs/api.md",
+      sizeBytes: 1024,
+      updatedAt: Date.parse("2026-12-06T08:48:00+08:00"),
+    },
+    {
+      channelId: "other-room",
+      name: "secret.md",
+      relativePath: "secret.md",
+      path: "/Users/wcl/.t3/userdata/bot/docs/other-room/secret.md",
+      sizeBytes: 256,
+      updatedAt: Date.parse("2026-12-07T10:00:00+08:00"),
     },
   ],
   messages: [
@@ -57,13 +78,21 @@ const baseSpace: MxSpace = {
       thread: 10,
       by: "researcher",
       at: Date.parse("2026-12-06T08:48:00+08:00"),
-      text: "已生成 [询盘小样_素材与指令.md](file:///Users/wcl/.mirasim/assistants/fde-kit/out/询盘小样_素材与指令.md#L1-L20) 和 `/Users/wcl/.mirasim/assistants/fde-kit/out/询盘小样_前后对照.png`。",
+      text: "已修改 [AppSidebarLayout.tsx](file:///Volumes/work/t3code-src/apps/web/src/components/AppSidebarLayout.tsx#L1-L20) 和 `/Users/wcl/.t3/bot/workspaces/dev/index.html`，以及 `/Users/wcl/.t3/userdata/bot/assistant-memory/researcher.md`。",
       kind: "answer",
       fileRefs: [
         {
-          path: "fde-kit/out/询盘小样_素材与指令.md",
-          workspace: "/Users/wcl/.mirasim/assistants",
-          name: "询盘小样_素材与指令.md",
+          path: "index.html",
+          workspace: "/Users/wcl/.t3/bot/workspaces/dev",
+          name: "index.html",
+        },
+        {
+          path: "/Volumes/work/t3code-src/apps/web/src/components/AppSidebarLayout.tsx",
+          name: "AppSidebarLayout.tsx",
+        },
+        {
+          path: "/Users/wcl/.t3/userdata/bot/docs/ch-fde/plan.md",
+          name: "plan.md",
         },
       ],
     },
@@ -79,28 +108,27 @@ const baseSpace: MxSpace = {
 };
 
 describe("collectChannelMedia", () => {
-  it("aggregates files from main channel and sub-threads, deduplicating turn refs vs markdown links", () => {
+  it("lists only curated channel docs and uploaded attachments, excluding arbitrary turn fileRefs and path mentions", () => {
     const media = collectChannelMedia(baseSpace, "ch-fde");
 
     expect(media.files).toHaveLength(3);
-    // Newest first (seq 22 before seq 10)
     expect(media.files[0]).toMatchObject({
       kind: "local",
-      seq: 22,
-      thread: 10,
-      name: "询盘小样_素材与指令.md",
+      name: "plan.md",
       extension: "MD",
-      path: "/Users/wcl/.mirasim/assistants/fde-kit/out/询盘小样_素材与指令.md",
-      displayPath: "~/.mirasim/assistants/fde-kit/out/询盘小样_素材与指令.md",
-      source: "turn",
+      path: "/Users/wcl/.t3/userdata/bot/docs/ch-fde/plan.md",
+      displayPath: "plan.md",
+      sizeBytes: 512,
+      source: "doc",
     });
     expect(media.files[1]).toMatchObject({
       kind: "local",
-      seq: 22,
-      thread: 10,
-      name: "询盘小样_前后对照.png",
-      extension: "PNG",
-      source: "markdown",
+      name: "api.md",
+      extension: "MD",
+      path: "/Users/wcl/.t3/userdata/bot/docs/ch-fde/specs/api.md",
+      displayPath: "specs/api.md",
+      sizeBytes: 1024,
+      source: "doc",
     });
     expect(media.files[2]).toMatchObject({
       kind: "attachment",
@@ -109,6 +137,10 @@ describe("collectChannelMedia", () => {
       extension: "PDF",
       sizeBytes: 144_719,
     });
+    expect(media.files.some((file) => file.name === "index.html")).toBe(false);
+    expect(media.files.some((file) => file.name === "AppSidebarLayout.tsx")).toBe(false);
+    expect(media.files.some((file) => file.name === "researcher.md")).toBe(false);
+    expect(media.files.some((file) => file.name === "secret.md")).toBe(false);
   });
 
   it("collects images and external links without leaking other rooms", () => {
@@ -129,7 +161,7 @@ describe("collectChannelMedia", () => {
     });
   });
 
-  it("groups items by month and formats paths/extensions", () => {
+  it("groups items by month in newest-first order and formats extensions", () => {
     const media = collectChannelMedia(baseSpace, "ch-fde");
     const groups = groupChannelMediaByMonth(media.files, "zh-CN");
 
@@ -139,7 +171,6 @@ describe("collectChannelMedia", () => {
     expect(groups[1]?.key).toBe("2026-11");
     expect(groups[1]?.items).toHaveLength(1);
 
-    expect(shortenDisplayPath("/Users/alice/work/doc.md")).toBe("~/work/doc.md");
     expect(fileExtensionBadge("report.docx")).toBe("DOCX");
     expect(fileExtensionBadge("README")).toBeNull();
   });

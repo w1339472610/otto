@@ -30,7 +30,7 @@ import { SidebarInput } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarSearchField } from "../sidebar/SidebarSearchField";
 import { CreateChannelDialog } from "./CreateChannelDialog";
-import { AssistantFace, RoomFace } from "./Faces";
+import { AssistantFace, isLobbyRoom, RoomFace } from "./Faces";
 import {
   TASK_WORDS,
   assistantOf,
@@ -245,12 +245,21 @@ export function MessengerList(props: {
   const attentionItems = allTasks.filter(({ task }) => {
     if (task.archived === true) return false;
     if (isSnoozedActive(task)) return false;
-    if (task.status === "running" || task.status === "queued") return false;
+    if (
+      task.status === "running" ||
+      task.status === "queued" ||
+      task.status === "waiting_dependency"
+    )
+      return false;
     return matches(task.title) || matches(task.brief);
   });
 
   const runningItems = allTasks.filter(
-    ({ task }) => task.archived !== true && (task.status === "running" || task.status === "queued"),
+    ({ task }) =>
+      task.archived !== true &&
+      (task.status === "running" ||
+        task.status === "queued" ||
+        task.status === "waiting_dependency"),
   );
 
   const snoozedItems = allTasks.filter(
@@ -264,7 +273,8 @@ export function MessengerList(props: {
       task.archived !== true &&
       !isSnoozedActive(task) &&
       task.status !== "running" &&
-      task.status !== "queued",
+      task.status !== "queued" &&
+      task.status !== "waiting_dependency",
   ).length;
 
   const openRoomContextMenu = (event: ReactMouseEvent, room: MxRoom) => {
@@ -356,7 +366,7 @@ export function MessengerList(props: {
                     aria-label="收尾会话"
                     onClick={(event) => {
                       event.stopPropagation();
-                      solveRoom(room.id, room.title);
+                      solveRoom(room.id);
                     }}
                   >
                     <CheckIcon className="size-3.5" />
@@ -871,24 +881,36 @@ export function MessengerList(props: {
                       <div className="mx-v2-dock-body">
                         {runningItems.map(({ task, recordSeq }) => {
                           const doer = assistantOf(space, task.doerId);
+                          const room = space.rooms.find((r) => r.id === task.roomId);
                           return (
                             <button
                               key={task.id}
                               type="button"
-                              className="mx-v2-running-card"
+                              className="mx-v2-att-card"
                               onClick={() => props.onOpenThread(task.roomId, recordSeq)}
                             >
-                              <div className="mx-v2-running-top">
-                                <span className="mx-v2-running-who">{doer?.name ?? "助手"}</span>
+                              <div className="mx-v2-att-top">
+                                <span className="mx-v2-att-source">
+                                  <AssistantFace
+                                    assistant={doer}
+                                    size={16}
+                                    working={task.status === "running"}
+                                  />
+                                  <span className="mx-v2-att-who">{doer?.name ?? "助手"}</span>
+                                </span>
                                 <span className="mx-v2-running-status">
                                   <CircleDashedIcon aria-hidden className="size-3.5" />
-                                  {task.status === "running" ? "工作中" : TASK_WORDS.queued}
+                                  {task.status === "running" ? "工作中" : TASK_WORDS[task.status]}
                                   <span aria-hidden="true">
                                     {formatWorkingDurationLabel(now - task.startedAt, messages)}
                                   </span>
                                 </span>
                               </div>
-                              <div className="mx-v2-running-title">{task.title}</div>
+                              <div className="mx-v2-att-title">{task.title}</div>
+                              <div className="mx-v2-att-foot">
+                                <span>{listTime(task.startedAt, now)}</span>
+                                {room && <span className="mx-v2-att-room">{room.title}</span>}
+                              </div>
                             </button>
                           );
                         })}
@@ -1056,7 +1078,7 @@ export function MessengerList(props: {
                     className="mx-v2-ctx-item"
                     onClick={() => {
                       if (isSolved) unsolveRoom(r.id);
-                      else solveRoom(r.id, r.title);
+                      else solveRoom(r.id);
                       setContextMenu(null);
                     }}
                   >
@@ -1105,7 +1127,7 @@ export function MessengerList(props: {
                     <PencilIcon className="size-3.5" />
                     <span>编辑</span>
                   </button>
-                  {r.kind === "dm" && (
+                  {(r.kind === "dm" || (r.kind === "channel" && !isLobbyRoom(r))) && (
                     <button
                       type="button"
                       className="mx-v2-ctx-item danger"

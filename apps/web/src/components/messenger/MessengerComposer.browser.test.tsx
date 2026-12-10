@@ -97,6 +97,7 @@ async function mount(
   send: MxActions["send"] = vi.fn(),
   onQuoteRef?: (quote: (text: string) => boolean) => void,
   onAssistantMentionRef?: (mention: (assistantId: string) => boolean) => void,
+  onRestoreDraftRef?: (restore: (text: string) => boolean) => void,
 ) {
   const screen = await render(
     <div className="mx-root">
@@ -108,6 +109,7 @@ async function mount(
         userName="你"
         {...(onQuoteRef === undefined ? {} : { onQuoteRef })}
         {...(onAssistantMentionRef === undefined ? {} : { onAssistantMentionRef })}
+        {...(onRestoreDraftRef === undefined ? {} : { onRestoreDraftRef })}
       />
     </div>,
     { router: "/" },
@@ -409,6 +411,15 @@ it("shows a single attachment entry point", async () => {
   await expect.element(screen.getByRole("button", { name: "表情" })).not.toBeInTheDocument();
 });
 
+it("updates the channel placeholder when an auto-reply assistant is enabled", async () => {
+  const { screen: offScreen } = await mount(channel);
+  await expect.element(offScreen.getByText("发消息到 大厅，@ 助手让它接活")).toBeVisible();
+
+  const autoRoom: MxRoom = { ...channel, autoReplyAssistantId: "dev" };
+  const { screen: onScreen } = await mount(autoRoom);
+  await expect.element(onScreen.getByText("发消息到 大厅，开发助手 会自动应答")).toBeVisible();
+});
+
 it("overlays the conversation bottom without clipping the scroll area or covering the jump-to-bottom button", async () => {
   await using screen = await render(
     <div className="mx-root" style={{ height: 480, width: 720 }}>
@@ -455,4 +466,62 @@ it("overlays the conversation bottom without clipping the scroll area or coverin
   expect(getComputedStyle(shell).pointerEvents).toBe("auto");
   // Jump-to-bottom pill sits cleanly above the floating composer tray.
   expect(toBottomRect.bottom).toBeLessThanOrEqual(trayRect.top);
+});
+
+it("restores recalled message text into the composer for editing and preserves existing drafts", async () => {
+  const send = vi.fn();
+  let restore: ((text: string) => boolean) | undefined;
+  const { input } = await mount(channel, send, undefined, undefined, (registered) => {
+    restore = registered;
+  });
+
+  expect(restore!("   ")).toBe(false);
+  expect(restore!("@开发助手 先看下这个")).toBe(true);
+  await expect.element(input).toHaveTextContent("@开发助手 先看下这个");
+
+  await userEvent.keyboard(" 再补一句");
+  await userEvent.keyboard("{Enter}");
+  expect(send).toHaveBeenCalledWith(
+    channel.id,
+    "@开发助手 先看下这个 再补一句",
+    undefined,
+    undefined,
+  );
+  await expect.element(input).toHaveTextContent("");
+
+  await userEvent.keyboard("草稿");
+  expect(restore!("撤回的内容")).toBe(true);
+  await expect.element(input).toHaveTextContent("草稿撤回的内容");
+  await userEvent.keyboard("{Enter}");
+  expect(send).toHaveBeenLastCalledWith(channel.id, "草稿\n\n撤回的内容", undefined, undefined);
+});
+
+it("sends normally on Enter and steers on Mod+Enter when sessionBusy is true", async () => {
+  const send = vi.fn().mockResolvedValue(null);
+  await using screen = await render(
+    <div className="mx-root">
+      <MessengerComposer
+        space={space}
+        room={channel}
+        sessions={sessions}
+        actions={actions(send)}
+        userName="你"
+        thread={8}
+        sessionBusy
+      />
+    </div>,
+    { router: "/" },
+  );
+
+  const input = screen.getByRole("combobox").first();
+  await userEvent.click(input);
+  await userEvent.keyboard("排队发一条{Enter}");
+  expect(send).toHaveBeenCalledWith(channel.id, "排队发一条", 8, undefined);
+
+  await userEvent.keyboard("插进会话发一条");
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  if (send.mock.calls.length < 2) {
+    await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+  }
+  expect(send).toHaveBeenLastCalledWith(channel.id, "插进会话发一条", 8, undefined, "steer");
 });

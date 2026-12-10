@@ -1769,7 +1769,7 @@ function codexStdioMcpServerNames(mcpServers: unknown): ReadonlyArray<string> {
     .map(([name]) => name);
 }
 
-function codexThreadRuntimeParams(input: {
+export function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly stdioMcpServers?: ReadonlyArray<string>;
@@ -8465,9 +8465,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
-              ...(isBotThread(turnInput.threadId)
-                ? { botInstructions: botSystemInstructions(isBotTaskThread(turnInput.threadId)) }
-                : {}),
+              ...(turnInput.botInstructions !== undefined
+                ? { botInstructions: turnInput.botInstructions }
+                : isBotThread(turnInput.threadId)
+                  ? { botInstructions: botSystemInstructions(isBotTaskThread(turnInput.threadId)) }
+                  : {}),
             });
             const pendingTurn = { turnInput, hasPrompt: codexInput.length > 0 };
             yield* Ref.update(pendingRootTurns, (current) => {

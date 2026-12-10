@@ -141,3 +141,147 @@ export function useNow(loadedAt: number, ticking: boolean): number {
   }, [loadedAt, ticking]);
   return loadedAt + offset;
 }
+
+const INITIAL_VISIBLE_MESSAGES = 75;
+const LOAD_EARLIER_STEP = 200;
+
+/**
+ * Windows a chronological message list from the newest end and expands backward in batches on
+ * demand, keeping the scroll viewport anchored on the previously visible top when earlier
+ * messages are prepended.
+ */
+export function useVisibleMessages<T extends { readonly seq: number }>(
+  scopeKey: string,
+  messages: ReadonlyArray<T>,
+  options: {
+    readonly scrollElement: HTMLDivElement | null;
+    readonly onBeforeLoadEarlier?: () => void;
+    readonly serverHiddenCount?: number;
+    readonly onFetchEarlier?: (
+      beforeSeq: number,
+      limit: number,
+    ) => Promise<{ readonly oldestSeq: number | undefined; readonly remaining?: number } | null>;
+    readonly initialCount?: number;
+    readonly step?: number;
+  },
+): {
+  readonly visible: ReadonlyArray<T>;
+  readonly hiddenCount: number;
+  readonly step: number;
+  readonly loadEarlier: () => void;
+  readonly revealSeq: (seq: number) => Promise<boolean>;
+} {
+  const initialCount = options.initialCount ?? INITIAL_VISIBLE_MESSAGES;
+  const step = options.step ?? LOAD_EARLIER_STEP;
+  const serverHiddenCount = Math.max(0, options.serverHiddenCount ?? 0);
+  const [anchor, setAnchor] = useState<{
+    readonly scopeKey: string;
+    readonly seq: number;
+  } | null>(null);
+  const pendingRestore = useRef<{
+    readonly scopeKey: string;
+    readonly expectedAnchorSeq: number;
+    readonly scrollHeight: number;
+    readonly scrollTop: number;
+  } | null>(null);
+
+  const activeAnchorSeq = anchor?.scopeKey === scopeKey ? anchor.seq : null;
+  let startIndex = Math.max(0, messages.length - initialCount);
+  if (activeAnchorSeq !== null) {
+    const found = messages.findIndex((message) => message.seq >= activeAnchorSeq);
+    if (found !== -1) {
+      startIndex = found;
+    }
+  }
+
+  const visible = startIndex === 0 ? messages : messages.slice(startIndex);
+  const hiddenCount = startIndex + serverHiddenCount;
+
+  const loadEarlier = () => {
+    if (startIndex > 0) {
+      options.onBeforeLoadEarlier?.();
+      const nextStart = Math.max(0, startIndex - step);
+      const nextAnchor = messages[nextStart];
+      if (nextAnchor === undefined) return;
+      const el = options.scrollElement;
+      if (el !== null) {
+        pendingRestore.current = {
+          scopeKey,
+          expectedAnchorSeq: nextAnchor.seq,
+          scrollHeight: el.scrollHeight,
+          scrollTop: el.scrollTop,
+        };
+      }
+      setAnchor({ scopeKey, seq: nextAnchor.seq });
+      return;
+    }
+
+    if (serverHiddenCount <= 0 || options.onFetchEarlier === undefined) return;
+    const oldest = messages[0];
+    if (oldest === undefined) return;
+    options.onBeforeLoadEarlier?.();
+    if (activeAnchorSeq === null) {
+      setAnchor({ scopeKey, seq: oldest.seq });
+    }
+    void options.onFetchEarlier(oldest.seq, step).then((fetched) => {
+      if (fetched === null || fetched.oldestSeq === undefined) return;
+      const el = options.scrollElement;
+      if (el !== null) {
+        pendingRestore.current = {
+          scopeKey,
+          expectedAnchorSeq: fetched.oldestSeq,
+          scrollHeight: el.scrollHeight,
+          scrollTop: el.scrollTop,
+        };
+      }
+      setAnchor({ scopeKey, seq: fetched.oldestSeq });
+    });
+  };
+
+  const revealSeq = async (seq: number): Promise<boolean> => {
+    const foundIndex = messages.findIndex((message) => message.seq === seq);
+    if (foundIndex !== -1) {
+      if (foundIndex < startIndex) {
+        options.onBeforeLoadEarlier?.();
+        const contextIndex = Math.max(0, foundIndex - 5);
+        const anchorMsg = messages[contextIndex];
+        if (anchorMsg !== undefined) {
+          setAnchor({ scopeKey, seq: anchorMsg.seq });
+        }
+      }
+      return true;
+    }
+
+    if (serverHiddenCount <= 0 || options.onFetchEarlier === undefined) return false;
+    let cursor = messages[0]?.seq;
+    if (cursor === undefined || cursor <= seq) return false;
+
+    options.onBeforeLoadEarlier?.();
+    let oldestLoaded = cursor;
+    for (let page = 0; page < 10; page += 1) {
+      const fetched = await options.onFetchEarlier(cursor, step);
+      if (fetched === null || fetched.oldestSeq === undefined) break;
+      oldestLoaded = fetched.oldestSeq;
+      if (oldestLoaded <= seq || fetched.remaining === 0) break;
+      cursor = oldestLoaded;
+    }
+
+    setAnchor({ scopeKey, seq: Math.min(seq, oldestLoaded) });
+    return oldestLoaded <= seq;
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preserves scroll viewport position after prepending earlier messages
+  useLayoutEffect(() => {
+    const pending = pendingRestore.current;
+    const el = options.scrollElement;
+    if (pending === null || el === null) return;
+    if (pending.scopeKey !== scopeKey || pending.expectedAnchorSeq !== activeAnchorSeq) return;
+    pendingRestore.current = null;
+    const delta = el.scrollHeight - pending.scrollHeight;
+    if (delta > 0) {
+      el.scrollTo({ top: pending.scrollTop + delta });
+    }
+  }, [options.scrollElement, scopeKey, activeAnchorSeq]);
+
+  return { visible, hiddenCount, step, loadEarlier, revealSeq };
+}

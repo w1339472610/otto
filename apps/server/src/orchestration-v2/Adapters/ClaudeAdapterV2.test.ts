@@ -548,6 +548,33 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     });
   });
 
+  it("keeps native memory intact and guides ToolSearch for bot threads", () => {
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-bot-memory",
+      resume: false,
+      cwd: "/workspace",
+      mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1/mcp" } },
+      botInstructions: "## Otto bot instructions",
+    });
+    const settings = options.settings as
+      | {
+          autoMemoryEnabled?: boolean;
+          env?: Record<string, string>;
+        }
+      | undefined;
+    assert.isUndefined(settings?.autoMemoryEnabled);
+    assert.isUndefined(settings?.env?.CLAUDE_CODE_DISABLE_AUTO_MEMORY);
+    const append =
+      typeof options.systemPrompt === "object" && "append" in options.systemPrompt
+        ? options.systemPrompt.append
+        : "";
+    assert.include(append, "## Otto bot instructions");
+    assert.include(append, "mcp__t3-code__notes_read");
+    assert.include(append, "mcp__t3-code__notes_add");
+    assert.include(append, "mcp__t3-code__notes_consolidate");
+  });
+
   it("sends the auto-compact window as the env var Claude Code prefers", () => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,

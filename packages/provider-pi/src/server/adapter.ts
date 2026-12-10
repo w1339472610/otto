@@ -454,6 +454,7 @@ interface PiThreadState {
   activeTurn: ActivePiTurn | null;
   /** Files an extension moved this thread off (ctx.newSession); queued turns may still name them. */
   readonly supersededSessionFiles: Set<string>;
+  deliveredBotInstructions?: string | undefined;
 }
 
 const isLiveSessionOf = (state: PiThreadState, nativeId: string | null | undefined) =>
@@ -2100,6 +2101,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         if (turn.activeCompaction !== null) {
           const status = interrupted ? "cancelled" : turn.failure === null ? "completed" : "failed";
           yield* emitCompaction(turn, turn.activeCompaction, status);
+          if (status === "completed") {
+            state.deliveredBotInstructions = undefined;
+          }
           turn.activeCompaction = null;
         }
         if (turn.activeProviderRetry !== null) {
@@ -3625,16 +3629,26 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     kind: "turn_start",
                   });
                 } else if (payload !== null) {
+                  const needsBotInstructions =
+                    !payload.message.trimStart().startsWith("/") &&
+                    turnInput.botInstructions !== undefined &&
+                    state.deliveredBotInstructions !== turnInput.botInstructions;
+                  const message = needsBotInstructions
+                    ? `<t3_code_bot_instructions>\n${turnInput.botInstructions}\n</t3_code_bot_instructions>\n\n${payload.message}`
+                    : payload.message;
                   yield* sendPrompt({
                     providerTurnId: providerTurn.id,
                     kind: "turn_start",
                     record: {
                       type: "prompt",
-                      message: payload.message,
+                      message,
                       streamingBehavior: "steer",
                       ...(payload.images.length === 0 ? {} : { images: payload.images }),
                     },
                   });
+                  if (needsBotInstructions) {
+                    state.deliveredBotInstructions = turnInput.botInstructions;
+                  }
                 }
                 yield* emit({
                   type: "provider_turn.updated",

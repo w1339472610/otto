@@ -1,10 +1,13 @@
-import { defaultParseSearch, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { getAppModalReturnSearchStr, isAppModalPage } from "../sidebar/mainAppLocation";
 import { SidebarChromeFooter } from "../sidebar/SidebarChrome";
+import { useSidebarMobile } from "../ui/sidebar";
 import { adaptBotSnapshot } from "./adaptBotSnapshot";
 import { ConnectedAppsLauncher } from "./ConnectedAppsLauncher";
+import { DeleteChannelDialog } from "./DeleteChannelDialog";
+import { isLobbyRoom } from "./Faces";
 import { MessengerList } from "./MessengerList";
 import { useNow } from "./messengerHooks";
 import { ME, type MxRoom, type MxSpace } from "./messengerModel";
@@ -28,10 +31,10 @@ function parseSpaceSearch(searchStr: string): {
 } {
   const params = new URLSearchParams(searchStr);
   const channel = params.get("channel") ?? undefined;
-  const { mock } = defaultParseSearch(searchStr);
+  const mock = params.get("mock");
   return {
     ...(channel ? { channel } : {}),
-    ...(mock === "1" || mock === 1 ? { mock: "1" } : {}),
+    ...(mock === "1" ? { mock: "1" } : {}),
   };
 }
 
@@ -39,6 +42,7 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
   const hidden = props.hidden === true;
   const navigate = useNavigate();
   const router = useRouter();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
   const location = useLocation({
     select: (loc) => ({ pathname: loc.pathname, searchStr: loc.searchStr }),
   });
@@ -111,10 +115,14 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
         event.preventDefault();
         const currentUi = getMessengerUiState();
         triggerModeSlide("to-sessions");
-        if (currentUi.lastSessionPath && !currentUi.lastSessionPath.startsWith("/space")) {
+        if (
+          currentUi.lastSessionPath &&
+          currentUi.lastSessionPath !== "/" &&
+          !currentUi.lastSessionPath.startsWith("/space")
+        ) {
           void router.navigate({ href: currentUi.lastSessionPath });
         } else {
-          void navigate({ to: "/" });
+          void navigate({ to: "/", search: { mode: "sessions" } });
         }
       }
     };
@@ -132,6 +140,9 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
     if (next.channel) {
       setLastRoomId(next.channel);
       clearMarkUnreadRoom(next.channel);
+    }
+    if (isMobile) {
+      setOpenMobile(false);
     }
     void navigate({
       to: "/space",
@@ -229,23 +240,25 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
             : message,
         ),
       }));
-      showUndoToast(archived ? "已收尾" : "已恢复到收件箱", () => {
-        updateMockSpace((current) => ({
-          ...current,
-          messages: current.messages.map((message) =>
-            message.task?.id === taskId
-              ? { ...message, task: { ...message.task, archived: !archived } }
-              : message,
-          ),
-        }));
-      });
+      if (!archived) {
+        showUndoToast("已恢复到收件箱", () => {
+          updateMockSpace((current) => ({
+            ...current,
+            messages: current.messages.map((message) =>
+              message.task?.id === taskId
+                ? { ...message, task: { ...message.task, archived: true } }
+                : message,
+            ),
+          }));
+        });
+      }
       return;
     }
     void botSpace.command({ type: "archiveTask", taskId, archived }).then((err) => {
       if (err !== null) showUndoToast(err);
-      else {
-        showUndoToast(archived ? "已收尾" : "已恢复到收件箱", () => {
-          void botSpace.command({ type: "archiveTask", taskId, archived: !archived });
+      else if (!archived) {
+        showUndoToast("已恢复到收件箱", () => {
+          void botSpace.command({ type: "archiveTask", taskId, archived: true });
         });
       }
     });
@@ -268,7 +281,36 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
       });
       return;
     }
-    showUndoToast("频道暂不支持删除");
+    if (room.kind === "channel" && !isLobbyRoom(room)) {
+      setDeletingChannel(room);
+      return;
+    }
+    showUndoToast("默认大厅不能删除");
+  };
+
+  const [deletingChannel, setDeletingChannel] = useState<MxRoom | null>(null);
+
+  const confirmDeleteChannel = () => {
+    if (deletingChannel === null) return;
+    const target = deletingChannel;
+    if (isMock) {
+      updateMockSpace((current) => ({
+        ...current,
+        rooms: current.rooms.filter((r) => r.id !== target.id),
+        messages: current.messages.filter((m) => m.roomId !== target.id),
+      }));
+      showUndoToast(`已删除「${target.title}」`);
+      if (activeRoom?.id === target.id) navigateSpace({ channel: "general" });
+      return;
+    }
+    void botSpace.command({ type: "deleteChannel", channelId: target.id }).then((err) => {
+      if (err !== null) {
+        showUndoToast(err);
+        return;
+      }
+      showUndoToast(`已删除「${target.title}」`);
+      if (activeRoom?.id === target.id) navigateSpace({ channel: "general" });
+    });
   };
 
   return (
@@ -293,6 +335,12 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
       )}
       <SidebarChromeFooter
         extraUtility={hidden ? null : <ConnectedAppsLauncher isMock={isMock} />}
+      />
+      <DeleteChannelDialog
+        open={deletingChannel !== null}
+        channelName={deletingChannel?.title ?? ""}
+        onClose={() => setDeletingChannel(null)}
+        onConfirm={confirmDeleteChannel}
       />
       {ui.undoToast !== null && (
         <div className="mx-undo-toast" key={ui.undoToast.at} role="status">
