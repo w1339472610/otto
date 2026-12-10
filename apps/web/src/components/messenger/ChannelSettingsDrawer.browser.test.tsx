@@ -1,0 +1,146 @@
+import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+
+import { render } from "../../../test/render";
+import { ChannelSettingsDrawer } from "./ChannelSettingsDrawer";
+import { ME, type MxAssistant, type MxRoom, type MxSpace } from "./messengerModel";
+
+const lead: MxAssistant = {
+  id: "lead",
+  name: "Mira Bot",
+  tagline: "总助理",
+  canDispatch: true,
+  ink: "#3b82f6",
+  shape: "orb",
+};
+
+const dev: MxAssistant = {
+  id: "dev",
+  name: "产品研发",
+  tagline: "写代码",
+  canDispatch: false,
+  ink: "#f59e0b",
+  shape: "star",
+};
+
+const ops: MxAssistant = {
+  id: "ops",
+  name: "问题排查",
+  tagline: "排障",
+  canDispatch: false,
+  ink: "#10b981",
+  shape: "capsule",
+};
+
+const room: MxRoom = {
+  id: "c-growth",
+  kind: "channel",
+  title: "增长项目",
+  members: [ME, lead.id, dev.id],
+  lastAt: 0,
+  unread: 0,
+};
+
+const space: MxSpace = {
+  assistants: [lead, dev, ops],
+  rooms: [room],
+  messages: [],
+  now: 0,
+};
+
+it("adds and removes assistants in channel settings", async () => {
+  const onUpdateMembers = vi.fn();
+
+  await using screen = await render(
+    <ChannelSettingsDrawer
+      space={space}
+      room={room}
+      onUpdateMembers={onUpdateMembers}
+      onClose={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  await expect.element(screen.getByText("2 个助手在频道中")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "加入 问题排查" }));
+  expect(onUpdateMembers).toHaveBeenCalledWith("c-growth", ["lead", "dev", "ops"]);
+
+  await userEvent.click(screen.getByRole("button", { name: "移除 产品研发" }));
+  expect(onUpdateMembers).toHaveBeenCalledWith("c-growth", ["lead"]);
+});
+
+it("edits channel avatar modes and renames the channel", async () => {
+  const onUpdateChannel = vi.fn();
+
+  await using screen = await render(
+    <ChannelSettingsDrawer
+      space={space}
+      room={room}
+      onUpdateMembers={vi.fn()}
+      onUpdateChannel={onUpdateChannel}
+      onClose={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  // Switch to assistant cluster avatar and rename
+  await userEvent.click(screen.getByRole("button", { name: "更换头像与名称" }));
+  await userEvent.click(screen.getByRole("button", { name: "助手" }));
+  const nameInput = screen.getByRole("textbox", { name: "频道名称" });
+  await userEvent.clear(nameInput);
+  await userEvent.type(nameInput, "增长核心组");
+  await userEvent.click(screen.getByRole("button", { name: "保存" }));
+
+  expect(onUpdateChannel).toHaveBeenCalledWith("c-growth", {
+    name: "增长核心组",
+    avatar: { kind: "cluster" },
+  });
+
+  // Switch to custom text + color avatar
+  await userEvent.click(screen.getByRole("button", { name: "更换头像与名称" }));
+  await userEvent.click(screen.getByRole("button", { name: "文字" }));
+  await userEvent.type(screen.getByRole("textbox", { name: "头像文字" }), "增长");
+  await userEvent.click(screen.getByRole("button", { name: "头像颜色 #36c78c" }));
+  await userEvent.click(screen.getByRole("button", { name: "保存" }));
+
+  expect(onUpdateChannel).toHaveBeenCalledWith("c-growth", {
+    avatar: { kind: "text", text: "增长", ink: "#36c78c" },
+  });
+
+  // Switch to emoji avatar
+  await userEvent.click(screen.getByRole("button", { name: "更换头像与名称" }));
+  await userEvent.click(screen.getByRole("button", { name: "Emoji" }));
+  await userEvent.click(screen.getByRole("button", { name: "选择表情 🚀" }));
+  await userEvent.click(screen.getByRole("button", { name: "保存" }));
+
+  expect(onUpdateChannel).toHaveBeenCalledWith("c-growth", {
+    avatar: { kind: "emoji", emoji: "🚀" },
+  });
+});
+
+it("resets a custom channel avatar back to default", async () => {
+  const onUpdateChannel = vi.fn();
+  const customRoom: MxRoom = {
+    ...room,
+    avatar: { kind: "emoji", emoji: "🚀", ink: "#9a74f7" },
+  };
+
+  await using screen = await render(
+    <ChannelSettingsDrawer
+      space={{ ...space, rooms: [customRoom] }}
+      room={customRoom}
+      onUpdateMembers={vi.fn()}
+      onUpdateChannel={onUpdateChannel}
+      onClose={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  await expect.element(screen.getByText("🚀")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "更换头像与名称" }));
+  await userEvent.click(screen.getByRole("button", { name: "恢复默认头像" }));
+  await userEvent.click(screen.getByRole("button", { name: "保存" }));
+
+  expect(onUpdateChannel).toHaveBeenCalledWith("c-growth", { avatar: null });
+});

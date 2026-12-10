@@ -1,0 +1,686 @@
+/* Agent Dock — edge-anchored pill, auto-hide strip, waiting wave, quick chat & completed toast */
+
+.adock-root {
+  --adock-bg: #111214;
+  --adock-surface: #181a1f;
+  --adock-border: rgba(255, 255, 255, 0.1);
+  --adock-fg: #f3f4f6;
+  --adock-muted: #9ca3af;
+  --adock-hover: rgba(255, 255, 255, 0.08);
+  --adock-active: rgba(255, 255, 255, 0.14);
+  --adock-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --adock-edge-strip: rgba(255, 255, 255, 0.32);
+
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+  font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+  color: var(--adock-fg);
+  user-select: none;
+}
+
+.adock-root[data-theme="light"] {
+  --adock-bg: #141518;
+  --adock-surface: #ffffff;
+  --adock-border: rgba(15, 23, 42, 0.12);
+  --adock-fg: #111827;
+  --adock-muted: #6b7280;
+  --adock-hover: rgba(15, 23, 42, 0.06);
+  --adock-active: rgba(15, 23, 42, 0.1);
+  --adock-shadow: 0 12px 32px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.08);
+  --adock-edge-strip: rgba(17, 24, 39, 0.32);
+}
+
+.adock-root[data-overlay="true"] {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  background: transparent;
+}
+
+/* Edge hover trigger zone when auto-hidden */
+.adock-edge-sensor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  pointer-events: auto;
+  z-index: 2;
+}
+
+.adock-root[data-edge="right"] .adock-edge-sensor {
+  right: 0;
+}
+
+.adock-root[data-edge="left"] .adock-edge-sensor {
+  left: 0;
+}
+
+/* Thin edge strip shown while auto-hidden */
+.adock-edge-strip {
+  position: absolute;
+  width: 4px;
+  height: 76px;
+  border-radius: 999px;
+  background: var(--adock-edge-strip);
+  transform: translateY(-50%);
+  transition:
+    opacity 180ms ease,
+    width 140ms ease,
+    background-color 180ms ease;
+  pointer-events: auto;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.adock-root[data-edge="right"] .adock-edge-strip {
+  right: 2px;
+}
+
+.adock-root[data-edge="left"] .adock-edge-strip {
+  left: 2px;
+}
+
+.adock-edge-strip:hover {
+  width: 6px;
+}
+
+/* Colorful wave runs only while an agent is actively waiting for a reply */
+.adock-edge-strip[data-waiting="true"] {
+  width: 5px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.adock-edge-strip[data-waiting="true"]::after {
+  content: "";
+  position: absolute;
+  inset: -40% 0;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    #38bdf8 25%,
+    #a855f7 50%,
+    #f472b6 75%,
+    transparent 100%
+  );
+  animation: adock-strip-wave 2.2s ease-in-out infinite;
+}
+
+@keyframes adock-strip-wave {
+  0% {
+    transform: translateY(-65%);
+  }
+  50% {
+    transform: translateY(65%);
+  }
+  100% {
+    transform: translateY(-65%);
+  }
+}
+
+/* Anchor container positioned at verticalRatio */
+.adock-anchor {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transform: translateY(-50%);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.adock-root[data-edge="right"] .adock-anchor {
+  right: 0;
+  flex-direction: row-reverse;
+}
+
+.adock-root[data-edge="left"] .adock-anchor {
+  left: 0;
+  flex-direction: row;
+}
+
+/* Curved edge-docked pill */
+.adock-pill-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  pointer-events: auto;
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
+}
+
+.adock-root[data-edge="right"] .adock-pill-wrap {
+  transform-origin: right center;
+}
+
+.adock-root[data-edge="left"] .adock-pill-wrap {
+  transform-origin: left center;
+}
+
+.adock-root[data-edge="right"] .adock-pill-wrap[data-hidden="true"] {
+  transform: translateX(calc(100% + 4px));
+  opacity: 0;
+  pointer-events: none;
+}
+
+.adock-root[data-edge="left"] .adock-pill-wrap[data-hidden="true"] {
+  transform: translateX(calc(-100% - 4px));
+  opacity: 0;
+  pointer-events: none;
+}
+
+.adock-fillet {
+  display: block;
+  width: 16px;
+  height: 16px;
+  color: var(--adock-bg);
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+.adock-root[data-edge="right"] .adock-fillet {
+  align-self: flex-end;
+}
+
+.adock-root[data-edge="left"] .adock-fillet {
+  align-self: flex-start;
+  transform: scaleX(-1);
+}
+
+.adock-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 7px;
+  min-width: 48px;
+  background: var(--adock-bg);
+  color: #f3f4f6;
+  cursor: grab;
+  touch-action: none;
+}
+
+.adock-pill[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.adock-root[data-edge="right"] .adock-pill {
+  border-radius: 18px 0 0 18px;
+  box-shadow: -4px 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+.adock-root[data-edge="left"] .adock-pill {
+  border-radius: 0 18px 18px 0;
+  box-shadow: 4px 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+.adock-agent-btn,
+.adock-add-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.78);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 120ms ease;
+}
+
+.adock-agent-btn:hover,
+.adock-add-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.adock-agent-btn[data-active="true"],
+.adock-add-btn[data-active="true"] {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.adock-agent-btn[data-transient="true"] {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+.adock-status-dot {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  border: 1.5px solid var(--adock-bg);
+}
+
+.adock-status-dot[data-kind="working"] {
+  background: #38bdf8;
+}
+
+.adock-status-dot[data-kind="waiting"] {
+  background: #f59e0b;
+}
+
+.adock-unread-badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+  text-align: center;
+  border: 1.5px solid var(--adock-bg);
+}
+
+.adock-divider {
+  width: 20px;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.12);
+  margin: 1px 0;
+}
+
+/* Floating side stack (quick chat popover, add-agent picker, completed work toast) */
+.adock-side-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+  max-width: 440px;
+}
+
+.adock-panel {
+  pointer-events: auto;
+  width: 320px;
+  border-radius: 14px;
+  background: var(--adock-surface);
+  border: 1px solid var(--adock-border);
+  box-shadow: var(--adock-shadow);
+  color: var(--adock-fg);
+  overflow: hidden;
+}
+
+.adock-chat-panel {
+  flex: 0 0 auto;
+  position: relative;
+  width: min(calc(420px * var(--adock-chat-scale, 1)), calc(100vw - 72px));
+  max-width: calc(100vw - 72px);
+  height: min(calc(560px * var(--adock-chat-scale, 1)), calc(100vh - 48px));
+  display: flex;
+  flex-direction: column;
+  user-select: text;
+}
+
+.adock-root[data-overlay="true"] .adock-chat-panel {
+  box-shadow: none;
+  width: min(
+    calc(420px * var(--adock-chat-scale, 1)),
+    calc(100vw - var(--adock-pill-reserve, 66px))
+  );
+  max-width: calc(100vw - var(--adock-pill-reserve, 66px));
+  height: min(calc(560px * var(--adock-chat-scale, 1)), calc(100vh - 16px));
+}
+
+.adock-chat-stream {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.adock-mx-stream {
+  padding: 8px 10px 12px !important;
+  max-width: none !important;
+  margin: 0 !important;
+}
+
+.adock-compact .mx-day {
+  margin: 8px 0;
+}
+
+.adock-compact .mx-msg {
+  gap: 8px;
+  padding: 8px 8px 1px;
+}
+
+.adock-compact .mx-msg[data-grouped] {
+  padding-top: 3px;
+}
+
+.adock-compact .mx-gutter {
+  width: 22px;
+}
+
+.adock-compact .mx-meta {
+  gap: 5px;
+  margin-bottom: 2px;
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.adock-compact .mx-rowline,
+.adock-compact .mx-msg[data-own] .mx-rowline {
+  max-width: 100%;
+}
+
+.adock-compact .mx-bubble {
+  padding: 7px 9px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.adock-chat-empty-rich {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 28px 20px;
+}
+
+.adock-composer-shell {
+  padding: 8px 10px 10px;
+  display: flex;
+  flex-direction: column;
+}
+
+.adock-reply-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px 0;
+  font-size: 11.5px;
+  color: var(--adock-muted);
+}
+
+.adock-chat-header {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 6px 10px;
+  text-align: left;
+}
+
+.adock-chat-header .adock-icon-btn {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+}
+
+.adock-chat-main-button {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.adock-chat-main-button:hover {
+  background: color-mix(in oklab, var(--adock-hover) 54%, transparent);
+}
+
+.adock-chat-main-button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--adock-border);
+}
+
+.adock-chat-heading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.adock-chat-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.adock-live-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 190px;
+  color: var(--adock-muted);
+  font-size: 11px;
+}
+
+.adock-panel-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.adock-panel-subtitle {
+  font-size: 11px;
+  color: var(--adock-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.adock-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--adock-muted);
+  cursor: pointer;
+}
+
+.adock-icon-btn:hover {
+  background: var(--adock-hover);
+  color: var(--adock-fg);
+}
+
+/* Quick chat body */
+.adock-chat-messages {
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.adock-chat-empty {
+  padding: 18px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--adock-muted);
+}
+
+.adock-msg {
+  max-width: 88%;
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.adock-msg[data-by="user"] {
+  align-self: flex-end;
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.adock-msg[data-by="assistant"] {
+  align-self: flex-start;
+  background: var(--adock-hover);
+  color: var(--adock-fg);
+}
+
+.adock-chat-composer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--adock-border);
+  border-radius: 16px;
+  background: color-mix(in oklab, var(--adock-hover) 58%, transparent);
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease;
+}
+
+.adock-chat-composer:focus-within {
+  border-color: rgba(59, 130, 246, 0.72);
+  background: color-mix(in oklab, var(--adock-hover) 34%, transparent);
+}
+
+.adock-resize-handle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: linear-gradient(
+    135deg,
+    transparent 0%,
+    transparent 52%,
+    color-mix(in oklab, var(--adock-muted) 70%, transparent) 52%
+  );
+  cursor: nwse-resize;
+  opacity: 0.48;
+  touch-action: none;
+}
+
+.adock-resize-handle:hover,
+.adock-resize-handle:focus-visible {
+  opacity: 0.9;
+}
+
+.adock-resize-handle:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--adock-border);
+}
+
+.adock-chat-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  max-height: 96px;
+  resize: none;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--adock-fg);
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 2px 0;
+  outline: none;
+}
+
+.adock-chat-input::placeholder {
+  color: var(--adock-muted);
+}
+
+/* Add / manage agents picker */
+.adock-picker-list {
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.adock-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--adock-fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.adock-picker-row:hover {
+  background: var(--adock-hover);
+}
+
+/* Completed work toast */
+.adock-toast {
+  pointer-events: auto;
+  width: 280px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--adock-surface);
+  border: 1px solid var(--adock-border);
+  box-shadow: var(--adock-shadow);
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.adock-toast:hover {
+  border-color: rgba(59, 130, 246, 0.45);
+}
+
+.adock-toast-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--adock-fg);
+  line-height: 1.3;
+}
+
+.adock-toast-excerpt {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--adock-muted);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

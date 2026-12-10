@@ -1,0 +1,374 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  ArrowDownIcon,
+  ChevronRightIcon,
+  CircleCheckIcon,
+  FileTextIcon,
+  Maximize2Icon,
+  Minimize2Icon,
+  MoreHorizontalIcon,
+  RotateCcwIcon,
+  Share2Icon,
+  SquarePenIcon,
+  XIcon,
+} from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+
+import {
+  Menu,
+  MenuItem,
+  MenuItemLabel,
+  MenuPopup,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "~/components/ui/menu";
+
+import { MessageItem, Star, TASK_WORDS } from "./MessageItem";
+import { MessengerComposer } from "./MessengerComposer";
+import { useAutoScroll } from "./messengerHooks";
+import { useFlash } from "./messengerContext";
+import { BotSelectionToolbar } from "./BotSelectionToolbar";
+
+import {
+  assistantOf,
+  oneLine,
+  speakerName,
+  threadReplies,
+  type MxActions,
+  type MxMessage,
+  type MxRoom,
+  type MxSession,
+  type MxSpace,
+} from "./messengerModel";
+
+/** A topic beside the conversation: the work handed to an assistant, and what came of it. */
+export function ThreadPanel(props: {
+  readonly space: MxSpace;
+  readonly room: MxRoom;
+  readonly environmentId?: EnvironmentId | null | undefined;
+  /** The T3 sessions someone can `@` in a message. */
+  readonly sessions: ReadonlyArray<MxSession>;
+  readonly root: MxMessage;
+  readonly now: number;
+  readonly userName: string;
+  readonly actions: MxActions;
+  readonly expanded?: boolean;
+  readonly onToggleExpand?: () => void;
+  /** The page runs on made-up content; nothing is uploaded. */
+  readonly demo?: boolean;
+}) {
+  const { space, root, now, actions } = props;
+  const flash = useFlash();
+  const [briefOpen, setBriefOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [draftTitle, setDraftTitle] = useState("");
+  const task = root.task;
+  const replies = threadReplies(space, root.seq, props.room.id);
+  const {
+    attach: scrollRef,
+    isAway,
+    pauseFollowing,
+    scrollToBottom,
+    element: scrollElement,
+  } = useAutoScroll();
+  const doer = task === undefined ? undefined : assistantOf(space, task.doerId);
+  const topicRecipient =
+    doer ??
+    assistantOf(
+      space,
+      replies.findLast((reply) => assistantOf(space, reply.by) !== undefined)?.by ?? root.by,
+    );
+  const requester = task === undefined ? undefined : assistantOf(space, task.requesterId);
+  const working = replies.some((reply) => reply.state === "working" && reply.queued !== true);
+  const pending =
+    task !== undefined &&
+    (task.status === "running" || task.status === "queued" || task.status === "waiting");
+  const waiting = task?.status === "waiting";
+  const origin =
+    root.replyTo === undefined
+      ? undefined
+      : space.messages.find(
+          (message) => message.seq === root.replyTo && message.roomId === root.roomId,
+        );
+  const name = doer?.name ?? replies.at(-1)?.by ?? "";
+  const title = task?.title ?? (oneLine(root.text) || speakerName(space, root.by, props.userName));
+  const archived = task?.archived === true;
+  const finished = task?.status === "done" || task?.status === "failed";
+  const showArchiveButton = task !== undefined && (finished || archived);
+  const archiveLabel = archived ? "重新打开" : "收尾";
+  const expanded = props.expanded === true;
+  const expandLabel = expanded ? "还原宽度" : "展开面板";
+  const toggleArchive = () => {
+    if (task === undefined) return;
+    actions.archiveTask(task.id, !archived);
+    flash(archived ? "已重新打开" : "已收尾");
+  };
+  const quoteRef = useRef<(text: string) => boolean>(() => false);
+  const startRename = () => {
+    if (task === undefined || actions.renameTask === undefined) return;
+    setDraftTitle(title);
+    setRenaming(true);
+  };
+  const commitRename = () => {
+    setRenaming(false);
+    if (task === undefined || actions.renameTask === undefined) return;
+    const next = draftTitle.trim();
+    if (!next || next === title) return;
+    actions.renameTask(task.id, next);
+  };
+  const shareToRoom = (target: MxRoom) => {
+    const latestReply = [...replies].reverse().find((reply) => oneLine(reply.text) !== "");
+    const summary = latestReply
+      ? oneLine(latestReply.text).slice(0, 140)
+      : oneLine(root.text).slice(0, 140);
+    const body = summary ? `分享话题「${title}」\n${summary}` : `分享话题「${title}」`;
+    void actions.send(target.id, body);
+    flash(`已分享到「${target.title}」`);
+  };
+
+  let status: ReactNode = null;
+  if (working || (pending && !waiting)) {
+    status = (
+      <span className="mx-thread-live" role="img" aria-label="进行中">
+        <Star />
+      </span>
+    );
+  } else if (task !== undefined) {
+    status = (
+      <span className="mx-state-pill" data-s={archived ? undefined : task.status}>
+        {archived ? "已收尾" : TASK_WORDS[task.status]}
+      </span>
+    );
+  }
+
+  return (
+    <aside className="mx-drawer" data-kind="thread" aria-label="话题">
+      <div className="mx-drawer-head">
+        <div className="mx-thread-head-main">
+          {renaming && (
+            <input
+              type="text"
+              className="mx-thread-rename-input"
+              aria-label="重命名话题"
+              value={draftTitle}
+              autoFocus
+              onChange={(event) => setDraftTitle(event.target.value)}
+              onBlur={commitRename}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  commitRename();
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  setRenaming(false);
+                }
+              }}
+            />
+          )}
+          {!renaming && (
+            <div className="mx-thread-crumb">
+              {props.room.title} › {title}
+            </div>
+          )}
+        </div>
+        <div className="mx-thread-head-acts">
+          {status}
+          {showArchiveButton && (
+            <button
+              type="button"
+              className="mx-icon-btn"
+              aria-label={archiveLabel}
+              data-tip={archiveLabel}
+              data-tip-pos="below"
+              onClick={toggleArchive}
+            >
+              {archived ? <RotateCcwIcon /> : <CircleCheckIcon />}
+            </button>
+          )}
+          <Menu>
+            <MenuTrigger
+              render={
+                <button
+                  type="button"
+                  className="mx-icon-btn"
+                  aria-label="更多"
+                  data-tip="更多"
+                  data-tip-pos="below"
+                />
+              }
+            >
+              <MoreHorizontalIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuSub>
+                <MenuSubTrigger>
+                  <Share2Icon className="size-4" />
+                  <span>分享到聊天…</span>
+                </MenuSubTrigger>
+                <MenuSubPopup>
+                  {space.rooms.map((target) => (
+                    <MenuItem key={target.id} onClick={() => shareToRoom(target)}>
+                      <MenuItemLabel>
+                        {target.kind === "channel" ? `# ${target.title}` : target.title}
+                      </MenuItemLabel>
+                    </MenuItem>
+                  ))}
+                </MenuSubPopup>
+              </MenuSub>
+              {task !== undefined && actions.renameTask !== undefined && (
+                <MenuItem onClick={startRename}>
+                  <SquarePenIcon className="size-4" />
+                  <MenuItemLabel>重命名</MenuItemLabel>
+                </MenuItem>
+              )}
+              {task !== undefined && !showArchiveButton && (
+                <MenuItem onClick={toggleArchive}>
+                  {archived ? (
+                    <RotateCcwIcon className="size-4" />
+                  ) : (
+                    <CircleCheckIcon className="size-4" />
+                  )}
+                  <MenuItemLabel>{archiveLabel}</MenuItemLabel>
+                </MenuItem>
+              )}
+            </MenuPopup>
+          </Menu>
+          {props.onToggleExpand !== undefined && (
+            <button
+              type="button"
+              className="mx-icon-btn"
+              aria-label={expandLabel}
+              data-tip={expandLabel}
+              data-tip-pos="below"
+              data-on={expanded || undefined}
+              onClick={props.onToggleExpand}
+            >
+              {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
+            </button>
+          )}
+          <button
+            type="button"
+            className="mx-icon-btn"
+            aria-label="关闭"
+            data-tip="关闭"
+            data-tip-pos="below"
+            onClick={actions.closePanel}
+          >
+            <XIcon />
+          </button>
+        </div>
+      </div>
+      {task !== undefined && (
+        <div className="mx-brief" data-open={briefOpen || undefined}>
+          <button
+            type="button"
+            aria-expanded={briefOpen}
+            onClick={() => setBriefOpen((value) => !value)}
+          >
+            <FileTextIcon />
+            <span>
+              {requester?.name ?? "你"} 交给 {doer?.name ?? "助手"} 的说明
+            </span>
+            <span className="mx-chev">
+              <ChevronRightIcon />
+            </span>
+          </button>
+          {briefOpen && (
+            <div className="mx-brief-body">
+              <div className="mx-brief-said">{requester?.name ?? "你"}：</div>
+              {task.brief}
+            </div>
+          )}
+        </div>
+      )}
+      <div className="mx-scroll-wrap">
+        <div className="mx-scroll" key={`scroll-${props.room.id}-${root.seq}`} ref={scrollRef}>
+          <div className="mx-scroll-inner">
+            {origin !== undefined ? (
+              <MessageItem
+                space={space}
+                environmentId={props.environmentId}
+                sessions={props.sessions}
+                message={origin}
+                now={now}
+                userName={props.userName}
+                actions={actions}
+                inThread
+                onExpandBody={pauseFollowing}
+                onOpenThread={(seq) => actions.openThread(props.room.id, seq)}
+              />
+            ) : task === undefined ? (
+              <MessageItem
+                space={space}
+                environmentId={props.environmentId}
+                sessions={props.sessions}
+                message={root}
+                now={now}
+                userName={props.userName}
+                actions={actions}
+                inThread
+                onExpandBody={pauseFollowing}
+                onOpenThread={() => {}}
+              />
+            ) : null}
+            {(pending || replies.length > 0) && (
+              <div className="mx-new">
+                <span>新消息</span>
+              </div>
+            )}
+            {replies.length === 0 && (
+              <div className="mx-empty">
+                <span>{pending ? `${name} 正在做` : "还没有回复"}</span>
+              </div>
+            )}
+            {replies.map((reply) => (
+              <MessageItem
+                key={reply.seq}
+                space={space}
+                environmentId={props.environmentId}
+                sessions={props.sessions}
+                message={reply}
+                now={now}
+                userName={props.userName}
+                actions={actions}
+                inThread
+                rootTask={task}
+                onExpandBody={pauseFollowing}
+                onOpenThread={(seq) => actions.openThread(props.room.id, seq)}
+              />
+            ))}
+          </div>
+        </div>
+        {isAway && (
+          <button
+            type="button"
+            className="mx-to-bottom"
+            onClick={scrollToBottom}
+            aria-label="回到最新消息"
+          >
+            <ArrowDownIcon className="size-3.5" />
+            <span>回到最新</span>
+          </button>
+        )}
+      </div>
+      <MessengerComposer
+        key={`composer-${props.room.id}-${root.seq}`}
+        space={space}
+        room={props.room}
+        environmentId={props.environmentId}
+        demo={props.demo ?? false}
+        sessions={props.sessions}
+        actions={actions}
+        userName={props.userName}
+        thread={root.seq}
+        {...(topicRecipient === undefined ? {} : { topicRecipient: topicRecipient.name })}
+        onQuoteRef={(quote) => {
+          quoteRef.current = quote;
+        }}
+      />
+      <BotSelectionToolbar viewport={scrollElement} onQuote={(text) => quoteRef.current(text)} />
+    </aside>
+  );
+}

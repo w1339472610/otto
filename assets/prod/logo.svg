@@ -1,0 +1,19 @@
+<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="otto-bg" x1="64" y1="0" x2="64" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1B1C22"/>
+      <stop offset="100%" stop-color="#09090B"/>
+    </linearGradient>
+    <linearGradient id="otto-back" x1="22" y1="25" x2="85" y2="73" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6B7280"/>
+      <stop offset="100%" stop-color="#3F3F46"/>
+    </linearGradient>
+    <linearGradient id="otto-front" x1="43" y1="55" x2="106" y2="103" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#D4D4D8"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#otto-bg)"/>
+  <rect x="22" y="25" width="63" height="48" rx="24" fill="url(#otto-back)"/>
+  <path fill-rule="evenodd" clip-rule="evenodd" d="M67 55H82A24 24 0 0 1 82 103H67A24 24 0 0 1 67 55ZM82 71.8A7.2 7.2 0 1 0 82 86.2A7.2 7.2 0 1 0 82 71.8Z" fill="url(#otto-front)"/>
+</svg>
