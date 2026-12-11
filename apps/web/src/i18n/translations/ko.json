@@ -12201,23 +12201,25 @@
   "851baffcc240a968": [["assistant"], "에게 계속 메시지 보내기…"],
   "1e60649e3a99ef9f": "Send (⌘↵ / Ctrl+↵ to steer)",
   "4bae9208d6dde128": "사이드 패널 너비 조절",
+  "5f8a3e7eb86b1879": "검색 닫기",
   "30c41e21bd8c338b": "Search chats",
   "7396d44bd1e6a2d7": "Clear search",
-  "02206dff5b9da6d6": "Active chats",
-  "cec6896ba887bea2": "Recent chats",
-  "2bb7bdedcbc8d3c8": "now",
-  "d0af065480b04e24": [["count"], "h"],
-  "cea9408a178e3019": [["count"], "d"],
+  "c4664e872a13bbbb": "환경별 스레드 필터",
+  "51bac5d7ec223674": "모든 환경",
+  "52df2c66071357de": "프로젝트별 스레드 필터",
+  "e0b74d6b4e32d3af": "스레드 필터 재설정",
+  "d5b0e09ba936e07b": "작업 중",
+  "0cf13c0cce4c25bc": "다시 알림 설정됨",
+  "f8d9f7cd7fdae259": "정리됨",
   "8c832a04815bdfdd": "Chats",
-  "a65ad03dda72be9a": "All",
+  "fbf8df684f17b0ee": "스레드 메시지 검색 중…",
   "db6e0c7c9317f35e": "No matching chats",
+  "eea4aa3ebd134fa3": "Try a different keyword.",
   "80ebb57165c81367": "Loading chats…",
   "99890f143826286c": "No chats yet",
-  "eea4aa3ebd134fa3": "Try a different keyword.",
+  "570e90da1229dfb7": "다른 필터를 선택하거나 새 스레드를 시작하세요.",
   "cc55d0eb9c1405d0": "Tap the compose button below to start a new thread.",
   "22b8758fd72c90ad": "Add a project on desktop to start coding threads.",
-  "d253c334a4c485bf": "In progress",
-  "37e8aca9f358a91f": "Recent",
   "776b57ff6b80a04d": "설정 검색",
   "efdbd4ccb92477cc": "Space",
   "a115bf5a143bb058": "No matching settings",
@@ -12236,11 +12238,86 @@
   "2956c85cef5fd938": "No matching conversations",
   "68746032a9b8718f": "No conversations yet",
   "ace75af4746e4155": "Start a channel or talk to an assistant to get going.",
+  "d253c334a4c485bf": "In progress",
+  "a65ad03dda72be9a": "All",
   "3fb851200d2ccffe": "Assistants",
   "0948637be483c4fc": "Space",
   "2e33ce953ed01343": "Chats",
   "826c3921b66b871d": "Settings",
   "f51ea479ad6cc23b": "Primary navigation",
+  "e91952ce5869d80c": "지금",
+  "9440a93941cd8f94": "설정 중",
+  "9d97a7f9e1151ede": "목표",
+  "a64bf8a49e0b84ca": "작업 중",
+  "9842880493c5d4b3": "대기 중",
+  "4e36ecfa529e06a6": "승인",
+  "853f8ef3cf7eddc8": "입력",
+  "6a2627f2d443b9d1": "요청",
+  "4e2cda7e59c8b279": "한도 도달",
+  "f2c2d92538d121a6": "실패",
+  "615d2fdc0a93bb24": "깨어남",
+  "3289313a9cc92802": "완료",
+  "9a51a5f0242574c1": "깨우기",
+  "15261d0bfcaedaa1": ["지금 ", ["title"], " 깨우기"],
+  "d49a2e7210b8429e": "보관",
+  "b824dc7196e552ef": [["title"], " 보관"],
+  "a3f19ba5f71bb931": "정리 취소",
+  "a7795d3f8e482c38": [["title"], " 정리 취소"],
+  "aad5a5d9845ece1b": [["title"], " 정리"],
+  "ac0e7f48d9a9bd7e": "다시 알림",
+  "b457763e63509c34": [["title"], "을(를) 미룰 시점 선택"],
+  "9b51a3499fc09585": "사용자 지정…",
+  "4eee0e126aaba815": "깨어남 알림 닫기",
+  "461f5f91e2743581": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "스레드 정리됨",
+        "other": ["스레드 ", ["count"], "개 정리됨"]
+      }
+    ]
+  ],
+  "be97d60880aa49a6": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "스레드 다시 알림 설정됨",
+        "other": ["스레드 ", ["count"], "개 다시 알림 설정됨"]
+      }
+    ]
+  ],
+  "666cb305cfb9fb66": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "스레드 고정 해제됨",
+        "other": ["스레드 ", ["count"], "개 고정 해제됨"]
+      }
+    ]
+  ],
+  "2a568ad882bcd352": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "스레드 보관됨",
+        "other": ["스레드 ", ["count"], "개 보관됨"]
+      }
+    ]
+  ],
+  "9cd5c094c28e232a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "임시 저장 삭제됨",
+        "other": ["임시 저장 ", ["count"], "개 삭제됨"]
+      }
+    ]
+  ],
   "4c55f95d7bf70897": "설정을 읽을 수 없습니다",
   "a88b5d1676f9a308": "아직 연결하는 중",
   "a57764994115b134": "저장된 설정을 불러올 수 없습니다.",
@@ -12372,7 +12449,6 @@
       }
     ]
   ],
-  "e91952ce5869d80c": "지금",
   "8ca369d52099c11f": "Welcome to Otto",
   "85e54785ad23f0a9": [
     {
@@ -18117,7 +18193,6 @@
   "d797fbfe831c7e34": "모든 환경 열기",
   "f8b3f2e302dc515d": "환경 범위",
   "6cecf6b05caea42f": "환경 없음",
-  "51bac5d7ec223674": "모든 환경",
   "6a89b55580e58502": "환경 검색",
   "70443e30b2fc80c8": "체크아웃 범위",
   "123cfce37039602e": "사용할 수 없는 체크아웃",
@@ -20178,17 +20253,6 @@
   ],
   "5b43574dce682f85": "오류가 발생했습니다",
   "f923e3ed6cf7fd31": "스레드 다시 알림",
-  "9440a93941cd8f94": "설정 중",
-  "9d97a7f9e1151ede": "목표",
-  "a64bf8a49e0b84ca": "작업 중",
-  "9842880493c5d4b3": "대기 중",
-  "4e36ecfa529e06a6": "승인",
-  "853f8ef3cf7eddc8": "입력",
-  "6a2627f2d443b9d1": "요청",
-  "4e2cda7e59c8b279": "한도 도달",
-  "f2c2d92538d121a6": "실패",
-  "615d2fdc0a93bb24": "깨어남",
-  "3289313a9cc92802": "완료",
   "915c92ecde05b381": "대기 중",
   "231c9f85d96ddef0": ["이슈 ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -20210,7 +20274,6 @@
       }
     ]
   ],
-  "4eee0e126aaba815": "깨어남 알림 닫기",
   "2e39e8c8279662d7": "지금 스레드 깨우기",
   "a8f30f631e2b010e": "환경과의 동기화를 기다리는 중",
   "374dac09151d4578": "대기 중",

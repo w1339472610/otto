@@ -68,11 +68,12 @@ export function MobileTabDock(props: {
   return (
     <div
       data-mobile-tab-dock=""
-      className="mobile-dock-bar pointer-events-none fixed inset-x-0 bottom-0 z-50 flex items-center justify-center gap-2.5 px-4 md:hidden"
+      className="mobile-dock-bar pointer-events-none fixed inset-x-0 bottom-0 z-50 grid grid-cols-[minmax(3.25rem,1fr)_auto_minmax(3.25rem,1fr)] items-center gap-2.5 px-3 md:hidden"
     >
+      <div aria-hidden="true" />
       <nav
         aria-label={gt`Primary navigation`}
-        className="mobile-glass-dock-pill pointer-events-auto flex h-13 items-center gap-1 rounded-full p-1"
+        className="mobile-glass-dock-pill pointer-events-auto flex h-13 items-center gap-1 justify-self-center rounded-full p-1"
       >
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -85,7 +86,7 @@ export function MobileTabDock(props: {
               aria-label={tab.label}
               onClick={() => selectTab(tab.id)}
               className={cn(
-                "relative flex h-11 min-w-[74px] flex-col items-center justify-center gap-0.5 rounded-full px-3 transition-colors active:scale-[0.97]",
+                "relative flex h-11 min-w-16 flex-col items-center justify-center gap-0.5 rounded-full px-2.5 transition-colors active:scale-[0.97]",
                 active
                   ? "mobile-glass-active-pill text-foreground"
                   : "text-muted-foreground hover:text-foreground",
@@ -110,16 +111,18 @@ export function MobileTabDock(props: {
           );
         })}
       </nav>
-      {showCompose ? (
-        <button
-          type="button"
-          aria-label={gt`New thread`}
-          onClick={props.onCompose}
-          className="mobile-glass-dock-pill pointer-events-auto flex size-13 shrink-0 items-center justify-center rounded-full text-foreground transition-transform active:scale-95"
-        >
-          <SquarePenIcon className="size-[19px]" strokeWidth={1.9} />
-        </button>
-      ) : null}
+      <div className="flex items-center justify-start">
+        {showCompose ? (
+          <button
+            type="button"
+            aria-label={gt`New thread`}
+            onClick={props.onCompose}
+            className="mobile-glass-dock-pill pointer-events-auto flex size-13 shrink-0 items-center justify-center rounded-full text-foreground transition-transform active:scale-95"
+          >
+            <SquarePenIcon className="size-[19px]" strokeWidth={1.9} />
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }

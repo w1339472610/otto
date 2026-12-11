@@ -108,11 +108,14 @@ it("partitions active and idle rooms, filters by search, and opens a room on tap
   expect(onOpenRoom).toHaveBeenCalledWith("ch-active");
 });
 
-it("shows the compose button only on the chats tab", async () => {
+it("shows the compose button only on the chats tab without shifting the nav pill", async () => {
   await using _viewport = await withViewport(390, 844);
   const onCompose = vi.fn();
 
   await using screen = await render(<MobileTabDock activeTab="sessions" onCompose={onCompose} />);
+
+  const nav = screen.getByRole("navigation", { name: "Primary navigation" });
+  const sessionsRect = nav.element().getBoundingClientRect();
 
   const composeButton = screen.getByRole("button", { name: "New thread" });
   await expect.element(composeButton).toBeVisible();
@@ -121,7 +124,13 @@ it("shows the compose button only on the chats tab", async () => {
 
   await screen.rerender(<MobileTabDock activeTab="space" onCompose={onCompose} />);
   await expect.element(screen.getByRole("button", { name: "New thread" })).not.toBeInTheDocument();
+  const spaceRect = nav.element().getBoundingClientRect();
+  expect(spaceRect.left).toBe(sessionsRect.left);
+  expect(spaceRect.width).toBe(sessionsRect.width);
 
   await screen.rerender(<MobileTabDock activeTab="settings" onCompose={onCompose} />);
   await expect.element(screen.getByRole("button", { name: "New thread" })).not.toBeInTheDocument();
+  const settingsRect = nav.element().getBoundingClientRect();
+  expect(settingsRect.left).toBe(sessionsRect.left);
+  expect(settingsRect.width).toBe(sessionsRect.width);
 });

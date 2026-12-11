@@ -12829,23 +12829,25 @@
   "851baffcc240a968": ["Fortsätt skriva, ", ["assistant"], " får ditt meddelande…"],
   "1e60649e3a99ef9f": "Send (⌘↵ / Ctrl+↵ to steer)",
   "4bae9208d6dde128": "Ändra bredd på sidopanelen",
+  "5f8a3e7eb86b1879": "Stäng sökning",
   "30c41e21bd8c338b": "Search chats",
   "7396d44bd1e6a2d7": "Clear search",
-  "02206dff5b9da6d6": "Active chats",
-  "cec6896ba887bea2": "Recent chats",
-  "2bb7bdedcbc8d3c8": "now",
-  "d0af065480b04e24": [["count"], "h"],
-  "cea9408a178e3019": [["count"], "d"],
+  "c4664e872a13bbbb": "Filtrera trådar efter miljö",
+  "51bac5d7ec223674": "Alla miljöer",
+  "52df2c66071357de": "Filtrera trådar efter projekt",
+  "e0b74d6b4e32d3af": "Återställ trådfilter",
+  "d5b0e09ba936e07b": "Arbetar",
+  "0cf13c0cce4c25bc": "Snoozade",
+  "f8d9f7cd7fdae259": "Klara",
   "8c832a04815bdfdd": "Chats",
-  "a65ad03dda72be9a": "All",
+  "fbf8df684f17b0ee": "Söker i trådmeddelanden…",
   "db6e0c7c9317f35e": "No matching chats",
+  "eea4aa3ebd134fa3": "Try a different keyword.",
   "80ebb57165c81367": "Loading chats…",
   "99890f143826286c": "No chats yet",
-  "eea4aa3ebd134fa3": "Try a different keyword.",
+  "570e90da1229dfb7": "Välj ett annat filter eller starta en ny tråd.",
   "cc55d0eb9c1405d0": "Tap the compose button below to start a new thread.",
   "22b8758fd72c90ad": "Add a project on desktop to start coding threads.",
-  "d253c334a4c485bf": "In progress",
-  "37e8aca9f358a91f": "Recent",
   "776b57ff6b80a04d": "Sök i inställningar",
   "efdbd4ccb92477cc": "Space",
   "a115bf5a143bb058": "No matching settings",
@@ -12864,11 +12866,86 @@
   "2956c85cef5fd938": "No matching conversations",
   "68746032a9b8718f": "No conversations yet",
   "ace75af4746e4155": "Start a channel or talk to an assistant to get going.",
+  "d253c334a4c485bf": "In progress",
+  "a65ad03dda72be9a": "All",
   "3fb851200d2ccffe": "Assistants",
   "0948637be483c4fc": "Space",
   "2e33ce953ed01343": "Chats",
   "826c3921b66b871d": "Settings",
   "f51ea479ad6cc23b": "Primary navigation",
+  "e91952ce5869d80c": "nu",
+  "9440a93941cd8f94": "Konfigurerar",
+  "9d97a7f9e1151ede": "Mål",
+  "a64bf8a49e0b84ca": "Arbetar",
+  "9842880493c5d4b3": "Väntar",
+  "4e36ecfa529e06a6": "Godkännande",
+  "853f8ef3cf7eddc8": "Indata",
+  "6a2627f2d443b9d1": "Förfrågan",
+  "4e2cda7e59c8b279": "Begränsad",
+  "f2c2d92538d121a6": "Misslyckades",
+  "615d2fdc0a93bb24": "Väckt",
+  "3289313a9cc92802": "Klar",
+  "9a51a5f0242574c1": "Väck",
+  "15261d0bfcaedaa1": ["Väck ", ["title"], " nu"],
+  "d49a2e7210b8429e": "Arkivera",
+  "b824dc7196e552ef": ["Arkivera ", ["title"]],
+  "a3f19ba5f71bb931": "Markera som ej klar",
+  "a7795d3f8e482c38": ["Markera ", ["title"], " som ej klar"],
+  "aad5a5d9845ece1b": ["Markera ", ["title"], " som klar"],
+  "ac0e7f48d9a9bd7e": "Snooza",
+  "b457763e63509c34": ["Välj när ", ["title"], " ska snoozas"],
+  "9b51a3499fc09585": "Anpassat…",
+  "4eee0e126aaba815": "Stäng aviseringen Väckt",
+  "461f5f91e2743581": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Tråd avklarad",
+        "other": [["count"], " trådar avklarade"]
+      }
+    ]
+  ],
+  "be97d60880aa49a6": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Tråd snoozad",
+        "other": [["count"], " trådar snoozade"]
+      }
+    ]
+  ],
+  "666cb305cfb9fb66": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Tråd avnålad",
+        "other": [["count"], " trådar avnålade"]
+      }
+    ]
+  ],
+  "2a568ad882bcd352": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Tråd arkiverad",
+        "other": [["count"], " trådar arkiverade"]
+      }
+    ]
+  ],
+  "9cd5c094c28e232a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Utkast kasserat",
+        "other": [["count"], " utkast kasserade"]
+      }
+    ]
+  ],
   "4c55f95d7bf70897": "Kunde inte läsa inställningarna",
   "a88b5d1676f9a308": "Ansluter fortfarande",
   "a57764994115b134": "Dina sparade inställningar kunde inte läsas in.",
@@ -13005,7 +13082,6 @@
       }
     ]
   ],
-  "e91952ce5869d80c": "nu",
   "8ca369d52099c11f": "Welcome to Otto",
   "85e54785ad23f0a9": [
     "Konfigurerar",
@@ -18992,7 +19068,6 @@
   "d797fbfe831c7e34": "Öppna alla miljöer",
   "f8b3f2e302dc515d": "Miljöomfång",
   "6cecf6b05caea42f": "Inga miljöer",
-  "51bac5d7ec223674": "Alla miljöer",
   "6a89b55580e58502": "Sök miljöer",
   "70443e30b2fc80c8": "Utcheckningsomfång",
   "123cfce37039602e": "Utcheckningen är inte tillgänglig",
@@ -21115,17 +21190,6 @@
   ],
   "5b43574dce682f85": "Ett fel uppstod",
   "f923e3ed6cf7fd31": "Snooza tråd",
-  "9440a93941cd8f94": "Konfigurerar",
-  "9d97a7f9e1151ede": "Mål",
-  "a64bf8a49e0b84ca": "Arbetar",
-  "9842880493c5d4b3": "Väntar",
-  "4e36ecfa529e06a6": "Godkännande",
-  "853f8ef3cf7eddc8": "Indata",
-  "6a2627f2d443b9d1": "Förfrågan",
-  "4e2cda7e59c8b279": "Begränsad",
-  "f2c2d92538d121a6": "Misslyckades",
-  "615d2fdc0a93bb24": "Väckt",
-  "3289313a9cc92802": "Klar",
   "915c92ecde05b381": "Väntar",
   "231c9f85d96ddef0": ["Ärende ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -21149,7 +21213,6 @@
       }
     ]
   ],
-  "4eee0e126aaba815": "Stäng aviseringen Väckt",
   "2e39e8c8279662d7": "Väck tråden nu",
   "a8f30f631e2b010e": "Väntar på synkronisering med sin miljö",
   "374dac09151d4578": "Väntar",
