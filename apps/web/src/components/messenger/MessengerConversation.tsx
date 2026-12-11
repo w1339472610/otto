@@ -1,10 +1,18 @@
 import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
+import { T, useGT } from "gt-react";
 import {
   ArrowDownIcon,
   ChevronLeftIcon,
+  EllipsisIcon,
+  FileTextIcon,
+  GitBranchIcon,
+  ImageIcon,
   MessageSquareIcon,
   PanelRightIcon,
+  PinIcon,
+  PinOffIcon,
   SearchIcon,
+  SlidersHorizontalIcon,
   SquareMenuIcon,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -38,6 +46,12 @@ import { toggleFocusRailOpen, togglePinMessage, useMessengerUiState } from "./me
 import { THREAD_DETAILS_CARD_GAP } from "../chat/threadDetailsCardLayout";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Toggle } from "../ui/toggle";
+import {
+  MobileBottomSheet,
+  MobileBottomSheetItem,
+  MobileBottomSheetSeparator,
+} from "../mobile/MobileBottomSheet";
+import { toggleMobilePinnedRoom, useMobilePinnedRoomIds } from "../mobile/mobileNavStore";
 import type { BotSpaceConnection } from "./useBotSpace";
 
 /**
@@ -104,7 +118,13 @@ export function MessengerConversation(props: {
   readonly demo: boolean;
 }) {
   const { space, room, now, actions } = props;
+  const gt = useGT();
   const ui = useMessengerUiState();
+  const isMobileView = props.onBackToList !== undefined;
+  const pinnedRoomIds = useMobilePinnedRoomIds();
+  const isRoomPinned = pinnedRoomIds.includes(room.id);
+  const [roomSheetOpen, setRoomSheetOpen] = useState(false);
+  const [focusSheetOpen, setFocusSheetOpen] = useState(false);
   const [focusPopoverOpen, setFocusPopoverOpen] = useState(false);
   const [focusPopoverHandle] = useState(PopoverCreateHandle);
   const [convWidth, setConvWidth] = useState(0);
@@ -459,141 +479,201 @@ export function MessengerConversation(props: {
       ref={convMainRef}
       data-focus-inline={focusInlineVisible ? "true" : undefined}
     >
-      <header
-        ref={headerRef}
-        className={isElectron ? "mx-head drag-region" : "mx-head"}
-        data-mobile-back={props.onBackToList !== undefined ? "true" : undefined}
-      >
-        {props.onBackToList !== undefined ? (
-          <button
-            type="button"
-            className="mx-icon-btn mx-mobile-back-btn"
-            aria-label="返回列表"
-            onClick={props.onBackToList}
-          >
-            <ChevronLeftIcon className="size-5" />
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className="mx-head-agent-btn"
-          data-on={props.settingsOpen || undefined}
-          data-tip={sub || "点击展开 / 收起助手或频道设置"}
-          data-tip-pos="below"
-          onClick={props.onToggleSettings}
+      {isMobileView ? (
+        <header
+          ref={headerRef}
+          className="mobile-floating-top pointer-events-none sticky top-0 z-20 shrink-0 px-3.5 pb-2.5"
+          data-mobile-back="true"
         >
-          {room.kind === "channel" ? (
-            <RoomFace size={28} room={room} assistants={space.assistants} />
-          ) : (
-            <AssistantFace assistant={assistant} size={28} working={live !== undefined} />
-          )}
-          <span className="mx-head-name">{room.title}</span>
-          {note !== null && <span className="mx-tag">演示</span>}
-        </button>
-
-        <div className="mx-head-actions">
-          <div className="mx-v2-popover-anchor">
-            {(() => {
-              const focusTrigger =
-                focusPill !== null ? (
-                  <button
-                    type="button"
-                    className="mx-head-pill"
-                    aria-label="展开对话事项"
-                    aria-pressed={false}
-                    data-focus-card-toggle=""
-                    data-tone={focusPill.tone}
-                    data-has-faces={focusPill.faces.length > 0 || undefined}
-                    data-compact={focusPillCompact || undefined}
-                    data-tip={focusSummaryTip}
-                    data-tip-pos="below"
-                    onClick={focusMode === "popover" ? undefined : toggleFocusCard}
-                  >
-                    {focusPill.faces.length > 0 && (
-                      <span className="mx-head-pill-faces" aria-hidden="true">
-                        {focusPill.faces.map((face) => (
-                          <span key={face.id} className="mx-head-pill-face">
-                            <AssistantFace
-                              assistant={face}
-                              size={18}
-                              working={focusPill.tone === "run"}
-                            />
-                          </span>
-                        ))}
-                      </span>
-                    )}
-                    {focusPill.tone === "run" && (
-                      <span className="mx-head-dots" aria-hidden="true">
-                        <i />
-                        <i />
-                        <i />
-                      </span>
-                    )}
-                    {focusPill.tone === "warn" && (
-                      <span className="mx-head-pill-dot" data-tone="warn" aria-hidden="true" />
-                    )}
-                    <span className="mx-head-pill-label">{focusPill.label}</span>
-                  </button>
-                ) : (
-                  <Toggle
-                    className="relative"
-                    variant="ghost"
-                    size="sm"
-                    pressed={focusTogglePressed}
-                    onPressedChange={focusMode === "popover" ? undefined : toggleFocusCard}
-                    aria-label="展开 / 收起对话事项"
-                    data-focus-card-toggle=""
-                    data-tip={focusPopoverVisible ? undefined : focusSummaryTip}
-                    data-tip-pos="below"
-                  >
-                    <SquareMenuIcon className="size-4" />
-                    {pinnedMessages.length > 0 && !focusTogglePressed && (
-                      <span className="mx-pin-active-dot" />
-                    )}
-                  </Toggle>
-                );
-              return focusMode === "popover" ? (
-                <PopoverTrigger handle={focusPopoverHandle} render={focusTrigger} />
-              ) : (
-                focusTrigger
-              );
-            })()}
-          </div>
-
-          {props.onToggleSearch !== undefined && (
+          <div className="pointer-events-auto grid grid-cols-[1fr_auto_1fr] items-center gap-2">
             <button
               type="button"
-              className="mx-icon-btn"
-              aria-label="搜索聊天记录"
-              data-tip={props.searchOpen ? "收起搜索聊天记录" : "搜索聊天记录"}
-              data-tip-pos="below"
-              data-on={props.searchOpen || undefined}
-              data-search-drawer-toggle=""
-              onClick={props.onToggleSearch}
+              className="mobile-glass-circle flex size-11 items-center justify-center justify-self-start rounded-full text-foreground transition-transform active:scale-95"
+              aria-label={gt`Back to messages`}
+              onClick={props.onBackToList}
             >
-              <SearchIcon className="size-4" />
+              <ChevronLeftIcon className="size-5.5" strokeWidth={2} />
             </button>
-          )}
 
-          {props.showRightPanelToggle && (
-            <Toggle
-              size="sm"
-              pressed={props.rightPanelOpen}
-              onPressedChange={props.onToggleRightPanel}
-              aria-label="展开 / 收起右侧面板"
-              data-right-panel-toggle=""
-              data-tip={
-                props.rightPanelShortcutLabel
-                  ? `展开 / 收起右侧面板 (${props.rightPanelShortcutLabel})`
-                  : "展开 / 收起右侧面板"
-              }
-              data-tip-pos="below"
+            <button
+              type="button"
+              className="mobile-glass-capsule flex h-11 max-w-[196px] min-w-0 items-center gap-2 justify-self-center rounded-full pr-3.5 pl-1.5 text-foreground transition-transform active:scale-95"
+              aria-label={gt`Room actions`}
+              onClick={() => setRoomSheetOpen(true)}
             >
-              <PanelRightIcon className="size-4" />
-            </Toggle>
-          )}
-        </div>
-      </header>
+              <span className="shrink-0">
+                {room.kind === "channel" ? (
+                  <RoomFace size={28} room={room} assistants={space.assistants} />
+                ) : (
+                  <AssistantFace assistant={assistant} size={28} working={live !== undefined} />
+                )}
+              </span>
+              <span className="truncate text-sm font-semibold tracking-tight">{room.title}</span>
+              {note !== null ? <span className="mx-tag">演示</span> : null}
+            </button>
+
+            <div className="mobile-glass-capsule flex h-11 items-center gap-0.5 justify-self-end rounded-full px-1">
+              {urgentCount > 0 || runningTopics.length > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    aria-label={gt`Room tasks`}
+                    onClick={() => setFocusSheetOpen(true)}
+                    className="flex h-9 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold text-foreground transition-colors active:bg-foreground/[0.06]"
+                  >
+                    <span
+                      className={
+                        urgentCount > 0
+                          ? "size-2 rounded-full bg-warning-foreground"
+                          : "size-2 rounded-full bg-primary"
+                      }
+                      aria-hidden="true"
+                    />
+                    <span className="tabular-nums">
+                      {urgentCount > 0 ? urgentCount : runningTopics.length}
+                    </span>
+                  </button>
+                  <span className="h-4 w-px bg-border/70" aria-hidden="true" />
+                </>
+              ) : null}
+              <button
+                type="button"
+                aria-label={gt`More room actions`}
+                onClick={() => setRoomSheetOpen(true)}
+                className="flex size-9 items-center justify-center rounded-full text-foreground transition-colors active:bg-foreground/[0.06]"
+              >
+                <EllipsisIcon className="size-5" />
+              </button>
+            </div>
+          </div>
+        </header>
+      ) : (
+        <header
+          ref={headerRef}
+          className={isElectron ? "mx-head drag-region" : "mx-head"}
+          data-mobile-back={undefined}
+        >
+          <button
+            type="button"
+            className="mx-head-agent-btn"
+            data-on={props.settingsOpen || undefined}
+            data-tip={sub || "点击展开 / 收起助手或频道设置"}
+            data-tip-pos="below"
+            onClick={props.onToggleSettings}
+          >
+            {room.kind === "channel" ? (
+              <RoomFace size={28} room={room} assistants={space.assistants} />
+            ) : (
+              <AssistantFace assistant={assistant} size={28} working={live !== undefined} />
+            )}
+            <span className="mx-head-name">{room.title}</span>
+            {note !== null && <span className="mx-tag">演示</span>}
+          </button>
+
+          <div className="mx-head-actions">
+            <div className="mx-v2-popover-anchor">
+              {(() => {
+                const focusTrigger =
+                  focusPill !== null ? (
+                    <button
+                      type="button"
+                      className="mx-head-pill"
+                      aria-label="展开对话事项"
+                      aria-pressed={false}
+                      data-focus-card-toggle=""
+                      data-tone={focusPill.tone}
+                      data-has-faces={focusPill.faces.length > 0 || undefined}
+                      data-compact={focusPillCompact || undefined}
+                      data-tip={focusSummaryTip}
+                      data-tip-pos="below"
+                      onClick={focusMode === "popover" ? undefined : toggleFocusCard}
+                    >
+                      {focusPill.faces.length > 0 && (
+                        <span className="mx-head-pill-faces" aria-hidden="true">
+                          {focusPill.faces.map((face) => (
+                            <span key={face.id} className="mx-head-pill-face">
+                              <AssistantFace
+                                assistant={face}
+                                size={18}
+                                working={focusPill.tone === "run"}
+                              />
+                            </span>
+                          ))}
+                        </span>
+                      )}
+                      {focusPill.tone === "run" && (
+                        <span className="mx-head-dots" aria-hidden="true">
+                          <i />
+                          <i />
+                          <i />
+                        </span>
+                      )}
+                      {focusPill.tone === "warn" && (
+                        <span className="mx-head-pill-dot" data-tone="warn" aria-hidden="true" />
+                      )}
+                      <span className="mx-head-pill-label">{focusPill.label}</span>
+                    </button>
+                  ) : (
+                    <Toggle
+                      className="relative"
+                      variant="ghost"
+                      size="sm"
+                      pressed={focusTogglePressed}
+                      onPressedChange={focusMode === "popover" ? undefined : toggleFocusCard}
+                      aria-label="展开 / 收起对话事项"
+                      data-focus-card-toggle=""
+                      data-tip={focusPopoverVisible ? undefined : focusSummaryTip}
+                      data-tip-pos="below"
+                    >
+                      <SquareMenuIcon className="size-4" />
+                      {pinnedMessages.length > 0 && !focusTogglePressed && (
+                        <span className="mx-pin-active-dot" />
+                      )}
+                    </Toggle>
+                  );
+                return focusMode === "popover" ? (
+                  <PopoverTrigger handle={focusPopoverHandle} render={focusTrigger} />
+                ) : (
+                  focusTrigger
+                );
+              })()}
+            </div>
+
+            {props.onToggleSearch !== undefined && (
+              <button
+                type="button"
+                className="mx-icon-btn"
+                aria-label="搜索聊天记录"
+                data-tip={props.searchOpen ? "收起搜索聊天记录" : "搜索聊天记录"}
+                data-tip-pos="below"
+                data-on={props.searchOpen || undefined}
+                data-search-drawer-toggle=""
+                onClick={props.onToggleSearch}
+              >
+                <SearchIcon className="size-4" />
+              </button>
+            )}
+
+            {props.showRightPanelToggle && (
+              <Toggle
+                size="sm"
+                pressed={props.rightPanelOpen}
+                onPressedChange={props.onToggleRightPanel}
+                aria-label="展开 / 收起右侧面板"
+                data-right-panel-toggle=""
+                data-tip={
+                  props.rightPanelShortcutLabel
+                    ? `展开 / 收起右侧面板 (${props.rightPanelShortcutLabel})`
+                    : "展开 / 收起右侧面板"
+                }
+                data-tip-pos="below"
+              >
+                <PanelRightIcon className="size-4" />
+              </Toggle>
+            )}
+          </div>
+        </header>
+      )}
       <div className="mx-scroll-wrap">
         <div className="mx-scroll" key={`scroll-${room.id}`} ref={scrollRef}>
           <div className="mx-scroll-inner">
@@ -725,7 +805,110 @@ export function MessengerConversation(props: {
           ? {}
           : { onRestoreDraftRef: props.onRestoreDraftRef })}
       />
-      <BotSelectionToolbar viewport={scrollElement} onQuote={(text) => quoteRef.current(text)} />
+      {!isMobileView ? (
+        <BotSelectionToolbar viewport={scrollElement} onQuote={(text) => quoteRef.current(text)} />
+      ) : null}
+
+      {isMobileView ? (
+        <>
+          <MobileBottomSheet
+            open={roomSheetOpen}
+            onOpenChange={setRoomSheetOpen}
+            title={room.title}
+          >
+            <MobileBottomSheetItem
+              icon={
+                isRoomPinned ? <PinOffIcon className="size-5" /> : <PinIcon className="size-5" />
+              }
+              label={isRoomPinned ? <T>Unpin conversation</T> : <T>Pin conversation</T>}
+              onClick={() => {
+                toggleMobilePinnedRoom(room.id);
+                setRoomSheetOpen(false);
+              }}
+            />
+            {props.onToggleSearch ? (
+              <MobileBottomSheetItem
+                icon={<SearchIcon className="size-5" />}
+                label={<T>Search chat history</T>}
+                onClick={() => {
+                  setRoomSheetOpen(false);
+                  props.onToggleSearch?.();
+                }}
+              />
+            ) : null}
+            {channelSummaryToggle ? (
+              <MobileBottomSheetItem
+                icon={<FileTextIcon className="size-5" />}
+                label={<T>Channel summary</T>}
+                onClick={() => {
+                  setRoomSheetOpen(false);
+                  channelSummaryToggle();
+                }}
+              />
+            ) : null}
+            {props.onToggleTimeline ? (
+              <MobileBottomSheetItem
+                icon={<GitBranchIcon className="size-5" />}
+                label={<T>Topic timeline</T>}
+                onClick={() => {
+                  setRoomSheetOpen(false);
+                  props.onToggleTimeline?.();
+                }}
+              />
+            ) : null}
+            <MobileBottomSheetItem
+              icon={<ImageIcon className="size-5" />}
+              label={<T>Media & files</T>}
+              onClick={() => {
+                setRoomSheetOpen(false);
+                props.onToggleMedia();
+              }}
+            />
+            <MobileBottomSheetSeparator />
+            <MobileBottomSheetItem
+              icon={<SlidersHorizontalIcon className="size-5" />}
+              label={room.kind === "channel" ? <T>Channel settings</T> : <T>Assistant settings</T>}
+              onClick={() => {
+                setRoomSheetOpen(false);
+                props.onToggleSettings();
+              }}
+            />
+          </MobileBottomSheet>
+
+          <MobileBottomSheet
+            open={focusSheetOpen}
+            onOpenChange={setFocusSheetOpen}
+            title={gt`Room tasks`}
+          >
+            <div className="mx-popover-portal -mx-1 pb-2">
+              <ConversationFocusCard
+                key={`mobile-focus-${room.id}`}
+                space={space}
+                waitingTopics={waitingTopics}
+                unansweredChoices={unansweredChoices}
+                runningTopics={runningTopics}
+                queuedTopics={queuedTopics}
+                completedTopics={completedTopics}
+                settledTopics={settledTopics}
+                pinnedMessages={pinnedMessages}
+                userName={props.userName}
+                mode="popover"
+                actions={actions}
+                onFocusMessage={focusMessage}
+                onUnpinMessage={(seq) => togglePinMessage(room.id, seq)}
+                onDismissPopover={() => setFocusSheetOpen(false)}
+                timelineOpen={props.timelineOpen}
+                summaryOpen={props.summaryOpen}
+                mediaOpen={props.mediaOpen}
+                hasSummary={hasSummary}
+                onToggleTimeline={props.onToggleTimeline}
+                onToggleSummary={channelSummaryToggle}
+                onToggleMedia={props.onToggleMedia}
+              />
+            </div>
+          </MobileBottomSheet>
+        </>
+      ) : null}
     </div>
   );
 }

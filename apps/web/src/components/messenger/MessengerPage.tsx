@@ -24,6 +24,7 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { SidebarInset, useSidebar } from "../ui/sidebar";
 import { MobileSpaceList } from "../mobile/MobileSpaceList";
 import { MobileTabDock } from "../mobile/MobileTabDock";
+import { MobileTasksTab } from "../mobile/MobileTasksTab";
 import { AssistantsDrawer } from "./AssistantsDrawer";
 import { ChannelMediaDrawer } from "./ChannelMediaDrawer";
 import { ChannelSearchDrawer } from "./ChannelSearchDrawer";
@@ -299,6 +300,19 @@ export function MessengerPage(props: {
     search.search !== "1" &&
     sessionTarget === null;
 
+  const mobileTasksTabMode =
+    sidebarIsMobile &&
+    search.channel === undefined &&
+    search.thread === undefined &&
+    search.chain === undefined &&
+    search.tasks === "1" &&
+    search.settings !== "1" &&
+    search.media !== "1" &&
+    search.summary !== "1" &&
+    search.timeline !== "1" &&
+    search.search !== "1" &&
+    sessionTarget === null;
+
   const lastReadRef = useRef<string>("");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- marks the open channel read on the server when unread messages are viewed
   useEffect(() => {
@@ -306,6 +320,7 @@ export function MessengerPage(props: {
       background ||
       hidden ||
       mobileListMode ||
+      mobileTasksTabMode ||
       isMock ||
       room === undefined ||
       room.unread === 0 ||
@@ -322,7 +337,16 @@ export function MessengerPage(props: {
           lastReadRef.current = "";
         }
       });
-  }, [background, hidden, mobileListMode, isMock, room, lastSeqInRoom, botSpace]);
+  }, [
+    background,
+    hidden,
+    mobileListMode,
+    mobileTasksTabMode,
+    isMock,
+    room,
+    lastSeqInRoom,
+    botSpace,
+  ]);
 
   const root =
     space !== null && search.thread !== undefined
@@ -465,7 +489,9 @@ export function MessengerPage(props: {
               {botSpace.error !== null ? `连接空间失败：${botSpace.error}` : "正在连接空间…"}
             </span>
           </div>
-          {sidebarIsMobile && !hidden ? <MobileTabDock activeTab="space" /> : null}
+          {sidebarIsMobile && !hidden ? (
+            <MobileTabDock activeTab={search.tasks === "1" ? "tasks" : "space"} />
+          ) : null}
         </div>
       </SidebarInset>
     );
@@ -1179,6 +1205,32 @@ export function MessengerPage(props: {
             onCreateChannel={handleMobileCreateChannel}
             onCreateAssistant={() => go({ settings: "1", create: "assistant" }, { replace: false })}
             onOpenAssistantsSettings={() => go({ settings: "1" }, { replace: false })}
+          />
+          {toast !== null && (
+            <div className="mx-toast" key={toast.at} role="status">
+              {toast.text}
+            </div>
+          )}
+        </SidebarInset>
+      </FlashContext.Provider>
+    );
+  }
+
+  if (mobileTasksTabMode) {
+    return (
+      <FlashContext.Provider value={flash}>
+        <SidebarInset
+          className={cn("h-dvh! min-h-0! overflow-hidden", hidden && "hidden")}
+          inert={background || hidden}
+        >
+          <MobileTasksTab
+            space={space}
+            now={now}
+            userName="你"
+            actions={actions}
+            onOpenRoom={(roomId) => actions.openRoom(roomId)}
+            onOpenAssistantsSettings={() => go({ settings: "1" }, { replace: false })}
+            onCreateChannel={() => go({}, { replace: false })}
           />
           {toast !== null && (
             <div className="mx-toast" key={toast.at} role="status">

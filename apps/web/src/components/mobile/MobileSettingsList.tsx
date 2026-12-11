@@ -1,6 +1,12 @@
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronRightIcon, MessagesSquareIcon, SearchIcon, XIcon } from "lucide-react";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  MessagesSquareIcon,
+  SearchIcon,
+  XIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { SettingsSectionIcon } from "../settings/SettingsSidebarNav";
@@ -18,7 +24,6 @@ import {
   useHasSecretProvidersEnvironment,
 } from "../settings/useAvailableSettingsSearchItems";
 import { setMobileSettingsView } from "./mobileNavStore";
-import { MobileTabDock } from "./MobileTabDock";
 
 const MOBILE_HIDDEN_SETTINGS_PATHS = new Set<SettingsPath>([
   "/settings/agent-dock",
@@ -70,18 +75,30 @@ export function MobileSettingsList() {
     });
   };
 
+  const closeSettings = () => {
+    void navigate({ to: "/space", search: {} });
+  };
+
   return (
     <div className="flex h-dvh min-h-0 flex-1 flex-col bg-background text-foreground">
       <header
         data-inset-managed="true"
-        className="mobile-glass-header sticky top-0 z-20 shrink-0 px-4 pb-2.5"
+        className="mobile-glass-header sticky top-0 z-20 shrink-0 px-4 pb-3"
       >
-        <div className="flex h-11 items-center justify-between gap-2">
+        <div className="flex h-12 items-center gap-2.5">
+          <button
+            type="button"
+            aria-label={gt`Back`}
+            onClick={closeSettings}
+            className="mobile-glass-circle flex size-10 shrink-0 items-center justify-center rounded-full text-foreground transition-transform active:scale-95"
+          >
+            <ChevronLeftIcon className="size-5" />
+          </button>
           <h1 className="truncate text-xl font-semibold tracking-tight text-foreground">
             <T>Settings</T>
           </h1>
         </div>
-        <div className="mobile-glass-search mt-1 flex h-9 items-center gap-2 rounded-xl px-3">
+        <div className="mobile-glass-search mt-2 flex h-10 items-center gap-2.5 rounded-full px-4">
           <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
           <input
             type="search"
@@ -96,15 +113,15 @@ export function MobileSettingsList() {
               type="button"
               aria-label={gt`Clear search`}
               onClick={() => setQuery("")}
-              className="flex size-5 items-center justify-center rounded-full text-muted-foreground"
+              className="flex size-6 items-center justify-center rounded-full text-muted-foreground"
             >
-              <XIcon className="size-3.5" />
+              <XIcon className="size-4" />
             </button>
           ) : null}
         </div>
       </header>
 
-      <div className="mobile-dock-spacer min-h-0 flex-1 overflow-y-auto px-4 pt-3">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-10">
         {isSearching ? (
           results.length === 0 ? (
             <div className="py-16 text-center text-sm text-muted-foreground">
@@ -194,8 +211,6 @@ export function MobileSettingsList() {
           </div>
         )}
       </div>
-
-      <MobileTabDock activeTab="settings" />
     </div>
   );
 }

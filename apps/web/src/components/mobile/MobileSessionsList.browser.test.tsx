@@ -205,12 +205,8 @@ it("aligns MobileSessionsList with the native app: filters, search toggle, swipe
 
   const main = page.getByRole("main");
   await expect.element(main.getByRole("heading", { name: "Chats" })).toBeVisible();
-  await expect
-    .element(main.getByRole("button", { name: "Filter threads by environment" }))
-    .toBeVisible();
-  await expect
-    .element(main.getByRole("button", { name: "Filter threads by project" }))
-    .toBeVisible();
+  await expect.element(main.getByRole("button", { name: "Open navigation menu" })).toBeVisible();
+  await expect.element(main.getByRole("button", { name: "Filter chats" })).toBeVisible();
   await expect.element(main.getByText("Align mobile chats")).toBeVisible();
   await expect.element(main.getByText("Verify swipe actions")).toBeVisible();
 
@@ -224,9 +220,10 @@ it("aligns MobileSessionsList with the native app: filters, search toggle, swipe
   await userEvent.click(main.getByRole("button", { name: "Close search" }));
   await expect.element(main.getByText("Align mobile chats")).toBeVisible();
 
-  // Environment filter dropdown activates and Reset clears it.
-  await userEvent.click(main.getByRole("button", { name: "Filter threads by environment" }));
-  await userEvent.click(page.getByRole("menuitem", { name: "Render scenarios" }));
+  // Filter bottom sheet activates a project filter and Reset clears it.
+  await userEvent.click(main.getByRole("button", { name: "Filter chats" }));
+  await expect.element(page.getByRole("button", { name: "All projects" })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "render" }).first());
   const resetFilters = main.getByRole("button", { name: "Reset thread filters" });
   await expect.element(resetFilters).toBeVisible();
   await userEvent.click(resetFilters);

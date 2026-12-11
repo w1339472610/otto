@@ -2,15 +2,16 @@ import { T, useGT } from "gt-react";
 import {
   BotIcon,
   HashIcon,
+  MenuIcon,
   MessageSquareIcon,
   PlusIcon,
   SearchIcon,
-  SlidersHorizontalIcon,
   XIcon,
 } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { CreateChannelDialog } from "../messenger/CreateChannelDialog";
 import { AssistantFace, RoomFace } from "../messenger/Faces";
 import {
@@ -22,8 +23,13 @@ import {
   type MxRoom,
   type MxSpace,
 } from "../messenger/messengerModel";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { MobileBottomSheet, MobileBottomSheetItem } from "./MobileBottomSheet";
+import { MobileLeftDrawer } from "./MobileLeftDrawer";
+import { useMobilePinnedRoomIds } from "./mobileNavStore";
 import { MobileTabDock } from "./MobileTabDock";
+import { countSpaceWaitingItems } from "./MobileTasksTab";
+
+type MobileSpaceFilter = "all" | "dm" | "channel" | "unread";
 
 function isRoomWorking(space: MxSpace, roomId: string): boolean {
   return space.messages.some(
@@ -68,30 +74,30 @@ function MobileSpaceRoomRow(props: {
   return (
     <div>
       {props.showSeparator ? (
-        <div className="mr-4 ml-[66px] h-px bg-border/60" aria-hidden="true" />
+        <div className="mr-4 ml-[72px] h-px bg-border/60" aria-hidden="true" />
       ) : null}
       <button
         type="button"
         onClick={props.onOpen}
-        className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors active:bg-foreground/[0.04]"
+        className="flex w-full items-center gap-3.5 px-4 py-3.5 text-left transition-colors active:bg-foreground/[0.04]"
       >
         <div className="shrink-0">
           {room.kind === "channel" ? (
-            <RoomFace size={40} room={room} assistants={space.assistants} />
+            <RoomFace size={44} room={room} assistants={space.assistants} />
           ) : (
-            <AssistantFace assistant={assistant} size={40} working={status === "working"} />
+            <AssistantFace assistant={assistant} size={44} working={status === "working"} />
           )}
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline justify-between gap-2">
-            <span className="truncate text-sm font-medium text-foreground">{room.title}</span>
+            <span className="truncate text-base font-semibold text-foreground">{room.title}</span>
             {timeLabel ? (
-              <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                 {timeLabel}
               </span>
             ) : null}
           </div>
-          <div className="mt-0.5 flex items-center justify-between gap-2">
+          <div className="mt-1 flex items-center justify-between gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               {status === "working" ? (
                 <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
@@ -101,7 +107,7 @@ function MobileSpaceRoomRow(props: {
                   aria-hidden="true"
                 />
               ) : null}
-              <span className="truncate text-xs text-muted-foreground">
+              <span className="truncate text-sm text-muted-foreground">
                 {unreadMentions > 0 ? (
                   <span className="font-semibold text-warning-foreground">
                     <T>[@me]</T>{" "}
@@ -111,7 +117,7 @@ function MobileSpaceRoomRow(props: {
               </span>
             </div>
             {room.unread > 0 ? (
-              <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-3xs font-semibold text-primary-foreground tabular-nums">
+              <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-3xs font-semibold text-primary-foreground tabular-nums">
                 {room.unread > 99 ? "99+" : room.unread}
               </span>
             ) : null}
@@ -131,21 +137,21 @@ function MobileFreshAssistantRow(props: {
   return (
     <div>
       {props.showSeparator ? (
-        <div className="mr-4 ml-[66px] h-px bg-border/60" aria-hidden="true" />
+        <div className="mr-4 ml-[72px] h-px bg-border/60" aria-hidden="true" />
       ) : null}
       <button
         type="button"
         onClick={props.onOpen}
-        className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors active:bg-foreground/[0.04]"
+        className="flex w-full items-center gap-3.5 px-4 py-3.5 text-left transition-colors active:bg-foreground/[0.04]"
       >
         <div className="shrink-0">
-          <AssistantFace assistant={assistant} size={40} />
+          <AssistantFace assistant={assistant} size={44} />
         </div>
         <div className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium text-foreground">
+          <span className="block truncate text-base font-semibold text-foreground">
             {assistant.name}
           </span>
-          <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+          <span className="mt-1 block truncate text-sm text-muted-foreground">
             {assistant.tagline}
           </span>
         </div>
@@ -165,7 +171,17 @@ export function MobileSpaceList(props: {
 }) {
   const { space, now } = props;
   const gt = useGT();
+  const { environments } = useEnvironments();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const primaryEnv =
+    environments.find((env) => env.environmentId === primaryEnvironmentId) ?? environments[0];
+  const pinnedRoomIds = useMobilePinnedRoomIds();
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<MobileSpaceFilter>("all");
+  const [createSheetOpen, setCreateSheetOpen] = useState(false);
   const [creatingChannel, setCreatingChannel] = useState(false);
 
   const needle = query.trim().toLowerCase();
@@ -174,9 +190,21 @@ export function MobileSpaceList(props: {
   const sortedRooms = [...space.rooms].toSorted(
     (left, right) => roomLatestTimestamp(space, right) - roomLatestTimestamp(space, left),
   );
-  const filteredRooms = sortedRooms.filter(
-    (room) => matches(room.title) || matches(roomPreview(space, room)),
-  );
+  const unreadRoomCount = sortedRooms.filter((room) => room.unread > 0).length;
+
+  const filteredRooms = sortedRooms.filter((room) => {
+    if (filter === "dm" && room.kind !== "dm") return false;
+    if (filter === "channel" && room.kind !== "channel") return false;
+    if (filter === "unread" && room.unread <= 0) return false;
+    return matches(room.title) || matches(roomPreview(space, room));
+  });
+
+  const explicitPinnedRooms = pinnedRoomIds
+    .map((id) => sortedRooms.find((room) => room.id === id))
+    .filter((room): room is MxRoom => room !== undefined);
+  const pinnedStripRooms =
+    explicitPinnedRooms.length > 0 ? explicitPinnedRooms.slice(0, 4) : sortedRooms.slice(0, 4);
+  const showPinnedStrip = needle === "" && filter === "all" && pinnedStripRooms.length >= 2;
 
   const activeRooms: Array<{ room: MxRoom; status: "working" | "waiting" }> = [];
   const otherRooms: MxRoom[] = [];
@@ -193,109 +221,223 @@ export function MobileSpaceList(props: {
   const dmAssistantIds = new Set(
     space.rooms.filter((room) => room.kind === "dm").map((room) => room.assistantId),
   );
-  const freshAssistants = space.assistants.filter(
-    (assistant) =>
-      !dmAssistantIds.has(assistant.id) && (matches(assistant.name) || matches(assistant.tagline)),
-  );
+  const freshAssistants =
+    filter === "channel" || filter === "unread"
+      ? []
+      : space.assistants.filter(
+          (assistant) =>
+            !dmAssistantIds.has(assistant.id) &&
+            (matches(assistant.name) || matches(assistant.tagline)),
+        );
 
   const totalUnread = space.rooms.reduce((sum, room) => sum + room.unread, 0);
+  const waitingBadge = countSpaceWaitingItems(space);
   const hasAny = activeRooms.length > 0 || otherRooms.length > 0 || freshAssistants.length > 0;
 
   return (
-    <div className="flex h-dvh min-h-0 flex-1 flex-col bg-background text-foreground">
-      <header className="mobile-glass-header sticky top-0 z-20 shrink-0 px-4 pb-2.5">
-        <div className="flex h-11 items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <h1 className="truncate text-xl font-semibold tracking-tight text-foreground">
-              <T>Space</T>
-            </h1>
-            {props.demo ? (
-              <span className="rounded-full bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground">
-                <T>Demo</T>
-              </span>
+    <div className="relative flex h-dvh min-h-0 flex-1 flex-col bg-background text-foreground">
+      <header className="mobile-floating-top pointer-events-none sticky top-0 z-20 shrink-0 px-4 pb-2">
+        <div className="pointer-events-auto flex items-center justify-between gap-2.5">
+          <div className="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              aria-label={gt`Open navigation menu`}
+              onClick={() => setDrawerOpen(true)}
+              className="mobile-glass-circle flex size-11 shrink-0 items-center justify-center rounded-full text-foreground transition-transform active:scale-95"
+            >
+              <MenuIcon className="size-5" strokeWidth={1.9} />
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="truncate text-xl font-semibold tracking-tight text-foreground">
+                  <T>Messages</T>
+                </h1>
+                {props.demo ? (
+                  <span className="rounded-full bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground">
+                    <T>Demo</T>
+                  </span>
+                ) : null}
+              </div>
+              {primaryEnv ? (
+                <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+                  <span
+                    className={
+                      primaryEnv.connection.phase === "connected"
+                        ? "size-1.5 shrink-0 rounded-full bg-success"
+                        : "size-1.5 shrink-0 rounded-full bg-muted-foreground/45"
+                    }
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{primaryEnv.label}</span>
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="mobile-glass-capsule flex h-11 shrink-0 items-center gap-0.5 rounded-full px-1">
+            <button
+              type="button"
+              aria-label={searchOpen ? gt`Close search` : gt`Search space`}
+              aria-expanded={searchOpen}
+              onClick={() => {
+                if (searchOpen) {
+                  setQuery("");
+                  setSearchOpen(false);
+                } else {
+                  setSearchOpen(true);
+                }
+              }}
+              className="flex size-9 items-center justify-center rounded-full text-foreground transition-colors active:bg-foreground/[0.06]"
+            >
+              {searchOpen ? (
+                <XIcon className="size-[19px]" strokeWidth={1.9} />
+              ) : (
+                <SearchIcon className="size-[19px]" strokeWidth={1.9} />
+              )}
+            </button>
+            <span className="h-4 w-px bg-border/70" aria-hidden="true" />
+            <button
+              type="button"
+              aria-label={gt`New channel or assistant`}
+              onClick={() => setCreateSheetOpen(true)}
+              className="flex size-9 items-center justify-center rounded-full text-foreground transition-colors active:bg-foreground/[0.06]"
+            >
+              <PlusIcon className="size-5" strokeWidth={2} />
+            </button>
+          </div>
+        </div>
+
+        {searchOpen || query.length > 0 ? (
+          <div className="mobile-glass-search pointer-events-auto mt-2.5 flex h-11 items-center gap-2.5 rounded-full px-4">
+            <SearchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <input
+              type="search"
+              autoFocus
+              value={query}
+              onChange={(event) => setQuery(event.currentTarget.value)}
+              placeholder={gt`Search space`}
+              aria-label={gt`Search space`}
+              className="min-w-0 flex-1 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-none"
+            />
+            {query.length > 0 ? (
+              <button
+                type="button"
+                aria-label={gt`Clear search`}
+                onClick={() => setQuery("")}
+                className="flex size-6 items-center justify-center rounded-full text-muted-foreground"
+              >
+                <XIcon className="size-4" />
+              </button>
             ) : null}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              aria-label={gt`Assistants & settings`}
-              onClick={props.onOpenAssistantsSettings}
-              className="flex size-9 items-center justify-center rounded-full text-muted-foreground transition-colors active:bg-foreground/[0.06] active:text-foreground"
-            >
-              <SlidersHorizontalIcon className="size-[18px]" />
-            </button>
-            <Menu>
-              <MenuTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label={gt`New channel or assistant`}
-                    className="flex size-9 items-center justify-center rounded-full text-foreground transition-colors active:bg-foreground/[0.06]"
-                  >
-                    <PlusIcon className="size-5" />
-                  </button>
-                }
-              />
-              <MenuPopup align="end" sideOffset={6}>
-                <MenuItem onClick={() => setCreatingChannel(true)}>
-                  <HashIcon className="size-4" />
-                  <span>
-                    <T>New channel</T>
-                  </span>
-                </MenuItem>
-                <MenuItem onClick={props.onCreateAssistant}>
-                  <BotIcon className="size-4" />
-                  <span>
-                    <T>New assistant</T>
-                  </span>
-                </MenuItem>
-              </MenuPopup>
-            </Menu>
-          </div>
-        </div>
-        <div className="mobile-glass-search mt-1 flex h-9 items-center gap-2 rounded-xl px-3">
-          <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.currentTarget.value)}
-            placeholder={gt`Search space`}
-            aria-label={gt`Search space`}
-            className="min-w-0 flex-1 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-none"
-          />
-          {query.length > 0 ? (
-            <button
-              type="button"
-              aria-label={gt`Clear search`}
-              onClick={() => setQuery("")}
-              className="flex size-5 items-center justify-center rounded-full text-muted-foreground"
-            >
-              <XIcon className="size-3.5" />
-            </button>
-          ) : null}
-        </div>
+        ) : null}
       </header>
 
       <div className="mobile-dock-spacer min-h-0 flex-1 overflow-y-auto">
+        <div className="flex items-center gap-2 overflow-x-auto px-4 pt-1 pb-3">
+          <button
+            type="button"
+            data-active={filter === "all" ? "true" : undefined}
+            onClick={() => setFilter("all")}
+            className="mobile-filter-pill inline-flex h-9 shrink-0 items-center rounded-full px-3.5 text-sm font-medium transition-colors"
+          >
+            <T>All</T>
+          </button>
+          <button
+            type="button"
+            data-active={filter === "dm" ? "true" : undefined}
+            onClick={() => setFilter("dm")}
+            className="mobile-filter-pill inline-flex h-9 shrink-0 items-center rounded-full px-3.5 text-sm font-medium transition-colors"
+          >
+            <T>Direct</T>
+          </button>
+          <button
+            type="button"
+            data-active={filter === "channel" ? "true" : undefined}
+            onClick={() => setFilter("channel")}
+            className="mobile-filter-pill inline-flex h-9 shrink-0 items-center rounded-full px-3.5 text-sm font-medium transition-colors"
+          >
+            <T>Channels</T>
+          </button>
+          <button
+            type="button"
+            data-active={filter === "unread" ? "true" : undefined}
+            onClick={() => setFilter("unread")}
+            className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
+          >
+            <span>
+              <T>Unread</T>
+            </span>
+            {unreadRoomCount > 0 ? (
+              <span className="tabular-nums opacity-75">{unreadRoomCount}</span>
+            ) : null}
+          </button>
+        </div>
+
+        {showPinnedStrip ? (
+          <section aria-label={gt`Pinned`} className="px-4 pb-4">
+            <div className="px-0.5 pb-2 text-xs font-semibold text-muted-foreground">
+              <T>Pinned</T>
+            </div>
+            <div className="grid grid-cols-4 gap-2.5">
+              {pinnedStripRooms.map((room) => {
+                const assistant = assistantOf(space, room.assistantId);
+                const working = isRoomWorking(space, room.id);
+                const hasMention = (room.unreadMentions ?? 0) > 0;
+                return (
+                  <button
+                    key={`pin-${room.id}`}
+                    type="button"
+                    onClick={() => props.onOpenRoom(room.id)}
+                    className="mobile-subtle-card flex flex-col items-center gap-2 rounded-3xl px-1.5 py-3 transition-transform active:scale-95"
+                  >
+                    <span className="relative flex items-center justify-center">
+                      {room.kind === "channel" ? (
+                        <RoomFace size={42} room={room} assistants={space.assistants} />
+                      ) : (
+                        <AssistantFace assistant={assistant} size={42} working={working} />
+                      )}
+                      {hasMention ? (
+                        <span className="absolute -top-1 -right-1 flex size-4 items-center justify-center rounded-full bg-primary text-3xs font-bold text-primary-foreground">
+                          @
+                        </span>
+                      ) : room.unread > 0 ? (
+                        <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-primary ring-2 ring-background" />
+                      ) : null}
+                    </span>
+                    <span className="w-full truncate text-center text-xs font-medium text-foreground">
+                      {room.title}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ) : null}
+
         {!hasAny ? (
           <div className="flex flex-col items-center justify-center gap-2 px-6 py-20 text-center">
             <MessageSquareIcon className="size-7 text-muted-foreground/60" />
             <p className="text-sm font-medium text-foreground">
-              {needle ? <T>No matching conversations</T> : <T>No conversations yet</T>}
+              {needle || filter !== "all" ? (
+                <T>No matching conversations</T>
+              ) : (
+                <T>No conversations yet</T>
+              )}
             </p>
             <p className="text-xs text-muted-foreground">
-              {needle ? (
-                <T>Try a different keyword.</T>
+              {needle || filter !== "all" ? (
+                <T>Try a different keyword or filter.</T>
               ) : (
                 <T>Start a channel or talk to an assistant to get going.</T>
               )}
             </p>
           </div>
         ) : (
-          <div className="pt-2">
+          <div>
             {activeRooms.length > 0 ? (
               <section aria-label={gt`In progress`}>
-                <div className="px-4 pt-1 pb-1 text-xs font-medium text-muted-foreground">
+                <div className="px-4 pt-1 pb-1 text-xs font-semibold text-muted-foreground">
                   <T>In progress</T>
                 </div>
                 {activeRooms.map(({ room, status }, index) => (
@@ -316,11 +458,11 @@ export function MobileSpaceList(props: {
               <section aria-label={gt`All conversations`}>
                 <div
                   className={cn(
-                    "px-4 pb-1 text-xs font-medium text-muted-foreground",
+                    "px-4 pb-1 text-xs font-semibold text-muted-foreground",
                     activeRooms.length > 0 ? "pt-4" : "pt-1",
                   )}
                 >
-                  <T>All</T>
+                  <T>Recent</T>
                 </div>
                 {otherRooms.map((room, index) => (
                   <MobileSpaceRoomRow
@@ -338,7 +480,7 @@ export function MobileSpaceList(props: {
 
             {freshAssistants.length > 0 ? (
               <section aria-label={gt`Assistants`}>
-                <div className="px-4 pt-4 pb-1 text-xs font-medium text-muted-foreground">
+                <div className="px-4 pt-4 pb-1 text-xs font-semibold text-muted-foreground">
                   <T>Assistants</T>
                 </div>
                 {freshAssistants.map((assistant, index) => (
@@ -355,6 +497,37 @@ export function MobileSpaceList(props: {
         )}
       </div>
 
+      <MobileLeftDrawer
+        open={drawerOpen}
+        onOpenChange={setDrawerOpen}
+        assistants={space.assistants}
+        onOpenAssistantRoom={(assistantId) => props.onOpenRoom(`dm-${assistantId}`)}
+        onOpenAssistantsSettings={props.onOpenAssistantsSettings}
+        onPrimaryCreate={() => setCreateSheetOpen(true)}
+        primaryCreateLabel={gt`New`}
+      />
+
+      <MobileBottomSheet open={createSheetOpen} onOpenChange={setCreateSheetOpen} title={gt`New`}>
+        <MobileBottomSheetItem
+          icon={<HashIcon className="size-5" />}
+          label={<T>New channel</T>}
+          description={<T>Group assistants around a topic</T>}
+          onClick={() => {
+            setCreateSheetOpen(false);
+            setCreatingChannel(true);
+          }}
+        />
+        <MobileBottomSheetItem
+          icon={<BotIcon className="size-5" />}
+          label={<T>New assistant</T>}
+          description={<T>Create a dedicated specialist</T>}
+          onClick={() => {
+            setCreateSheetOpen(false);
+            props.onCreateAssistant();
+          }}
+        />
+      </MobileBottomSheet>
+
       <CreateChannelDialog
         open={creatingChannel}
         assistants={space.assistants}
@@ -365,7 +538,7 @@ export function MobileSpaceList(props: {
         }}
       />
 
-      <MobileTabDock activeTab="space" spaceBadge={totalUnread} />
+      <MobileTabDock activeTab="space" spaceBadge={totalUnread} tasksBadge={waitingBadge} />
     </div>
   );
 }

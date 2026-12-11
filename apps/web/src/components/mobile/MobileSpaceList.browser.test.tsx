@@ -1,10 +1,13 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
+
 import { render } from "../../../test/render";
-import { ME, type MxAssistant, type MxSpace } from "../messenger/messengerModel";
+import { ME, type MxActions, type MxAssistant, type MxSpace } from "../messenger/messengerModel";
 import { MobileSpaceList } from "./MobileSpaceList";
 import { MobileTabDock } from "./MobileTabDock";
+import { MobileTasksTab } from "./MobileTasksTab";
 
 async function withViewport(width: number, height: number): Promise<AsyncDisposable> {
   const previous = { width: window.innerWidth, height: window.innerHeight };
@@ -19,7 +22,7 @@ const LEAD: MxAssistant = {
   name: "Otto Lead",
   tagline: "Coordinator",
   canDispatch: true,
-  ink: "#8b5cf6",
+  ink: "#9a74f7",
   shape: "orb",
 };
 
@@ -28,7 +31,7 @@ const CODER: MxAssistant = {
   name: "Coder",
   tagline: "Writes code",
   canDispatch: false,
-  ink: "#f08a2c",
+  ink: "#f08324",
   shape: "squircle",
 };
 
@@ -62,8 +65,19 @@ function makeSpace(): MxSpace {
         by: "coder",
         at: 9_000,
         text: "Compiling bundle",
-        kind: "answer",
+        kind: "dispatch",
         state: "working",
+        task: {
+          id: "task-1",
+          title: "Compile mobile bundle",
+          requesterId: "lead",
+          doerId: "coder",
+          roomId: "ch-active",
+          status: "waiting",
+          brief: "Confirm release target",
+          startedAt: 4_000,
+          recordSeq: 1,
+        },
       },
       {
         seq: 2,
@@ -78,9 +92,26 @@ function makeSpace(): MxSpace {
   };
 }
 
-it("partitions active and idle rooms, filters by search, and opens a room on tap", async () => {
+function makeActions(overrides: Partial<MxActions> = {}): MxActions {
+  return {
+    openRoom: vi.fn(),
+    openThread: vi.fn(),
+    closePanel: vi.fn(),
+    openTasks: vi.fn(),
+    send: vi.fn(async () => null),
+    replyTo: vi.fn(),
+    toggleReaction: vi.fn(),
+    answer: vi.fn(),
+    archiveTask: vi.fn(),
+    openSession: vi.fn(),
+    ...overrides,
+  };
+}
+
+it("partitions active and idle rooms, expands search, opens create sheet and left drawer, and opens a room on tap", async () => {
   await using _viewport = await withViewport(390, 844);
   const onOpenRoom = vi.fn();
+  const onCreateAssistant = vi.fn();
 
   await using screen = await render(
     <MobileSpaceList
@@ -89,16 +120,28 @@ it("partitions active and idle rooms, filters by search, and opens a room on tap
       demo={false}
       onOpenRoom={onOpenRoom}
       onCreateChannel={vi.fn()}
-      onCreateAssistant={vi.fn()}
+      onCreateAssistant={onCreateAssistant}
       onOpenAssistantsSettings={vi.fn()}
     />,
   );
 
   await expect.element(screen.getByText("In progress")).toBeVisible();
-  await expect.element(screen.getByText("Build Room")).toBeVisible();
-  await expect.element(screen.getByText("Otto Lead")).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "New thread" })).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Build Room").first()).toBeVisible();
+  await expect.element(screen.getByText("Otto Lead").first()).toBeVisible();
 
+  // Left slide-out drawer opens from the top-left menu button.
+  await userEvent.click(screen.getByRole("button", { name: "Open navigation menu" }));
+  await expect.element(page.getByRole("button", { name: "Settings" }).first()).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+
+  // Create bottom sheet opens from the top-right + button.
+  await userEvent.click(screen.getByRole("button", { name: "New channel or assistant" }));
+  await expect.element(page.getByRole("button", { name: /New assistant/ })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: /New assistant/ }));
+  expect(onCreateAssistant).toHaveBeenCalledTimes(1);
+
+  // Search button reveals search input and filters rooms.
+  await userEvent.click(screen.getByRole("button", { name: "Search space" }));
   const search = screen.getByPlaceholder("Search space");
   await userEvent.fill(search, "Build");
   await expect.element(screen.getByText("Build Room")).toBeVisible();
@@ -108,29 +151,52 @@ it("partitions active and idle rooms, filters by search, and opens a room on tap
   expect(onOpenRoom).toHaveBeenCalledWith("ch-active");
 });
 
-it("shows the compose button only on the chats tab without shifting the nav pill", async () => {
+it("keeps the 3-tab liquid glass dock centered and stable across Messages, Tasks, and Chats", async () => {
   await using _viewport = await withViewport(390, 844);
-  const onCompose = vi.fn();
 
-  await using screen = await render(<MobileTabDock activeTab="sessions" onCompose={onCompose} />);
+  await using screen = await render(
+    <MobileTabDock activeTab="space" spaceBadge={3} tasksBadge={2} />,
+  );
 
   const nav = screen.getByRole("navigation", { name: "Primary navigation" });
-  const sessionsRect = nav.element().getBoundingClientRect();
-
-  const composeButton = screen.getByRole("button", { name: "New thread" });
-  await expect.element(composeButton).toBeVisible();
-  await userEvent.click(composeButton);
-  expect(onCompose).toHaveBeenCalledTimes(1);
-
-  await screen.rerender(<MobileTabDock activeTab="space" onCompose={onCompose} />);
-  await expect.element(screen.getByRole("button", { name: "New thread" })).not.toBeInTheDocument();
   const spaceRect = nav.element().getBoundingClientRect();
-  expect(spaceRect.left).toBe(sessionsRect.left);
-  expect(spaceRect.width).toBe(sessionsRect.width);
 
-  await screen.rerender(<MobileTabDock activeTab="settings" onCompose={onCompose} />);
-  await expect.element(screen.getByRole("button", { name: "New thread" })).not.toBeInTheDocument();
-  const settingsRect = nav.element().getBoundingClientRect();
-  expect(settingsRect.left).toBe(sessionsRect.left);
-  expect(settingsRect.width).toBe(sessionsRect.width);
+  await expect.element(screen.getByRole("button", { name: "Messages" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Tasks" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Chats" })).toBeVisible();
+
+  await screen.rerender(<MobileTabDock activeTab="tasks" spaceBadge={3} tasksBadge={2} />);
+  const tasksRect = nav.element().getBoundingClientRect();
+  expect(tasksRect.left).toBe(spaceRect.left);
+  expect(tasksRect.width).toBe(spaceRect.width);
+
+  await screen.rerender(<MobileTabDock activeTab="sessions" sessionsWorking />);
+  const sessionsRect = nav.element().getBoundingClientRect();
+  expect(sessionsRect.left).toBe(spaceRect.left);
+  expect(sessionsRect.width).toBe(spaceRect.width);
+});
+
+it("renders MobileTasksTab with waiting tasks, filters, and bottom sheet actions", async () => {
+  await using _viewport = await withViewport(390, 844);
+  const actions = makeActions();
+
+  await using screen = await render(
+    <MobileTasksTab
+      space={makeSpace()}
+      now={10_000}
+      userName="You"
+      actions={actions}
+      onOpenRoom={vi.fn()}
+      onOpenAssistantsSettings={vi.fn()}
+      onCreateChannel={vi.fn()}
+    />,
+  );
+
+  await expect.element(screen.getByRole("heading", { name: "Tasks" })).toBeVisible();
+  await expect.element(screen.getByText("Compile mobile bundle")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Task actions" }));
+  await expect.element(page.getByRole("button", { name: "Archive task" })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Archive task" }));
+  expect(actions.archiveTask).toHaveBeenCalledWith("task-1", true);
 });

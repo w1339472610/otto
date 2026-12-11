@@ -1,4 +1,4 @@
-/* Apple-inspired frosted glass surfaces & touch ergonomics for mobile web (< 768px) */
+/* Modern restrained Liquid Glass surfaces & touch ergonomics for mobile web (< 768px) */
 
 @media (max-width: 767px) {
   html,
@@ -8,10 +8,10 @@
   }
 
   .mobile-glass-header {
-    background: color-mix(in srgb, var(--background) 80%, transparent);
-    backdrop-filter: blur(22px) saturate(180%);
-    -webkit-backdrop-filter: blur(22px) saturate(180%);
-    border-bottom: 0.5px solid color-mix(in srgb, var(--border) 72%, transparent);
+    background: color-mix(in srgb, var(--background) 82%, transparent);
+    backdrop-filter: blur(24px) saturate(190%);
+    -webkit-backdrop-filter: blur(24px) saturate(190%);
+    border-bottom: 0.5px solid color-mix(in srgb, var(--border) 68%, transparent);
     padding-top: env(safe-area-inset-top);
   }
 
@@ -19,47 +19,162 @@
     padding-top: 0;
   }
 
-  .mobile-glass-dock-pill {
-    background: color-mix(in srgb, var(--popover, var(--background)) 78%, transparent);
-    backdrop-filter: blur(26px) saturate(190%);
-    -webkit-backdrop-filter: blur(26px) saturate(190%);
-    border: 0.5px solid color-mix(in srgb, var(--foreground) 12%, transparent);
+  /* Floating header bar with soft top scroll fade (no harsh bottom divider) */
+  .mobile-floating-top {
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--background) 96%, transparent) 0%,
+      color-mix(in srgb, var(--background) 84%, transparent) 68%,
+      color-mix(in srgb, var(--background) 0%, transparent) 100%
+    );
+    padding-top: calc(env(safe-area-inset-top) + 8px);
+  }
+
+  .mobile-floating-bottom-fade {
+    background: linear-gradient(
+      0deg,
+      color-mix(in srgb, var(--background) 96%, transparent) 0%,
+      color-mix(in srgb, var(--background) 76%, transparent) 58%,
+      color-mix(in srgb, var(--background) 0%, transparent) 100%
+    );
+  }
+
+  /* Crystal circular & capsule floating glass controls */
+  .mobile-glass-circle,
+  .mobile-glass-capsule {
+    background: color-mix(in srgb, var(--popover, var(--background)) 72%, transparent);
+    backdrop-filter: blur(26px) saturate(195%);
+    -webkit-backdrop-filter: blur(26px) saturate(195%);
+    border: 0.5px solid color-mix(in srgb, var(--foreground) 10%, transparent);
     box-shadow:
-      0 10px 30px -10px rgb(0 0 0 / 22%),
-      0 1px 0 0 color-mix(in srgb, #ffffff 18%, transparent) inset;
+      0 6px 20px -6px rgb(0 0 0 / 12%),
+      0 1px 3px rgb(0 0 0 / 5%),
+      0 1px 0 0 rgb(255 255 255 / 80%) inset;
 
     @variant dark {
-      background: color-mix(in srgb, var(--popover, var(--background)) 68%, transparent);
-      border-color: color-mix(in srgb, #ffffff 14%, transparent);
+      background: color-mix(in srgb, var(--popover, var(--background)) 66%, transparent);
+      border-color: rgb(255 255 255 / 13%);
       box-shadow:
-        0 12px 34px -10px rgb(0 0 0 / 58%),
-        0 0.5px 0 0 color-mix(in srgb, #ffffff 14%, transparent) inset;
+        0 8px 24px -6px rgb(0 0 0 / 54%),
+        0 1px 0 0 rgb(255 255 255 / 16%) inset;
     }
   }
 
-  .mobile-glass-active-pill {
-    background: color-mix(in srgb, var(--foreground) 9%, transparent);
+  /* Floating 3-Tab Liquid Glass Dock */
+  .mobile-glass-dock-pill {
+    background: color-mix(in srgb, var(--popover, var(--background)) 72%, transparent);
+    backdrop-filter: blur(28px) saturate(200%);
+    -webkit-backdrop-filter: blur(28px) saturate(200%);
+    border: 0.5px solid color-mix(in srgb, var(--foreground) 10%, transparent);
+    box-shadow:
+      0 12px 32px -8px rgb(0 0 0 / 14%),
+      0 2px 6px -1px rgb(0 0 0 / 6%),
+      0 1px 0 0 rgb(255 255 255 / 85%) inset;
 
     @variant dark {
-      background: color-mix(in srgb, #ffffff 13%, transparent);
+      background: color-mix(in srgb, var(--popover, var(--background)) 66%, transparent);
+      border-color: rgb(255 255 255 / 14%);
+      box-shadow:
+        0 14px 36px -8px rgb(0 0 0 / 62%),
+        0 1px 0 0 rgb(255 255 255 / 16%) inset;
+    }
+  }
+
+  /* Soft theme-tinted selected pill (never solid black) */
+  .mobile-glass-active-pill {
+    background: color-mix(in srgb, var(--primary) 13%, transparent);
+    border: 0.5px solid color-mix(in srgb, var(--primary) 26%, transparent);
+
+    @variant dark {
+      background: color-mix(in srgb, var(--primary) 20%, transparent);
+      border-color: color-mix(in srgb, var(--primary) 34%, transparent);
+    }
+  }
+
+  .mobile-filter-pill {
+    background: color-mix(in srgb, var(--foreground) 4.5%, transparent);
+    border: 0.5px solid color-mix(in srgb, var(--border) 78%, transparent);
+    color: var(--muted-foreground);
+  }
+
+  .mobile-filter-pill[data-active="true"] {
+    background: color-mix(in srgb, var(--primary) 12%, transparent);
+    border-color: color-mix(in srgb, var(--primary) 28%, transparent);
+    color: var(--primary);
+
+    @variant dark {
+      background: color-mix(in srgb, var(--primary) 20%, transparent);
+      border-color: color-mix(in srgb, var(--primary) 36%, transparent);
     }
   }
 
   .mobile-glass-search {
-    background: color-mix(in srgb, var(--foreground) 6%, transparent);
-    border: 0.5px solid color-mix(in srgb, var(--border) 75%, transparent);
+    background: color-mix(in srgb, var(--popover, var(--background)) 82%, transparent);
+    backdrop-filter: blur(24px) saturate(190%);
+    -webkit-backdrop-filter: blur(24px) saturate(190%);
+    border: 0.5px solid color-mix(in srgb, var(--border) 80%, transparent);
+    box-shadow: 0 4px 16px -6px rgb(0 0 0 / 9%);
   }
 
   .mobile-glass-card {
-    background: color-mix(in srgb, var(--card, var(--background)) 82%, transparent);
+    background: color-mix(in srgb, var(--card, var(--background)) 84%, transparent);
     border: 0.5px solid color-mix(in srgb, var(--border) 75%, transparent);
   }
 
-  .mobile-dock-bar {
+  .mobile-subtle-card {
+    background: color-mix(in srgb, var(--foreground) 3.5%, var(--background));
+    border: 0.5px solid color-mix(in srgb, var(--border) 75%, transparent);
+
+    @variant dark {
+      background: color-mix(in srgb, #ffffff 4.5%, var(--background));
+    }
+  }
+
+  /* Floating Liquid Glass Bottom Sheet */
+  .mobile-bottom-sheet {
+    background: color-mix(in srgb, var(--popover, var(--background)) 86%, transparent);
+    backdrop-filter: blur(36px) saturate(200%);
+    -webkit-backdrop-filter: blur(36px) saturate(200%);
+    border: 0.5px solid color-mix(in srgb, var(--foreground) 10%, transparent);
+    box-shadow:
+      0 18px 48px -10px rgb(0 0 0 / 22%),
+      0 1px 0 0 rgb(255 255 255 / 85%) inset;
     padding-bottom: calc(env(safe-area-inset-bottom) + 12px);
+
+    @variant dark {
+      background: color-mix(in srgb, var(--popover, var(--background)) 84%, transparent);
+      border-color: rgb(255 255 255 / 14%);
+      box-shadow:
+        0 20px 54px -10px rgb(0 0 0 / 68%),
+        0 1px 0 0 rgb(255 255 255 / 16%) inset;
+    }
+  }
+
+  /* Slide-out Left Glass Drawer */
+  .mobile-left-drawer {
+    background: color-mix(in srgb, var(--popover, var(--background)) 88%, transparent);
+    backdrop-filter: blur(36px) saturate(195%);
+    -webkit-backdrop-filter: blur(36px) saturate(195%);
+    border-right: 0.5px solid color-mix(in srgb, var(--foreground) 10%, transparent);
+    box-shadow: 18px 0 48px rgb(0 0 0 / 16%);
+    padding-top: calc(env(safe-area-inset-top) + 14px);
+
+    @variant dark {
+      background: color-mix(in srgb, var(--popover, var(--background)) 86%, transparent);
+      border-right-color: rgb(255 255 255 / 13%);
+      box-shadow: 18px 0 54px rgb(0 0 0 / 60%);
+    }
+  }
+
+  .mobile-drawer-footer {
+    padding-bottom: calc(env(safe-area-inset-bottom) + 18px);
+  }
+
+  .mobile-dock-bar {
+    padding-bottom: calc(env(safe-area-inset-bottom) + 14px);
   }
 
   .mobile-dock-spacer {
-    padding-bottom: calc(env(safe-area-inset-bottom) + 86px);
+    padding-bottom: calc(env(safe-area-inset-bottom) + 96px);
   }
 }

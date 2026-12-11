@@ -1,22 +1,16 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import {
-  MessageSquareTextIcon,
-  MessagesSquareIcon,
-  SettingsIcon,
-  SquarePenIcon,
-} from "lucide-react";
+import { ListTodoIcon, MessagesSquareIcon, TerminalIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
-import { setMobileSettingsView } from "./mobileNavStore";
 
-export type MobilePrimaryTab = "space" | "sessions" | "settings";
+export type MobilePrimaryTab = "space" | "tasks" | "sessions";
 
 export function MobileTabDock(props: {
   readonly activeTab: MobilePrimaryTab;
   readonly spaceBadge?: number;
+  readonly tasksBadge?: number;
   readonly sessionsWorking?: boolean;
-  readonly onCompose?: () => void;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -27,102 +21,116 @@ export function MobileTabDock(props: {
       void navigate({ to: "/space", search: {} });
       return;
     }
-    if (tab === "sessions") {
-      if (props.activeTab === "sessions") return;
-      void navigate({ to: "/", search: { mode: "sessions" } });
+    if (tab === "tasks") {
+      if (props.activeTab === "tasks") return;
+      void navigate({ to: "/space", search: { tasks: "1" } });
       return;
     }
-    setMobileSettingsView("list");
-    if (props.activeTab === "settings") return;
-    void navigate({ to: "/settings/general" });
+    if (props.activeTab === "sessions") return;
+    void navigate({ to: "/", search: { mode: "sessions" } });
   };
 
   const tabs: ReadonlyArray<{
     readonly id: MobilePrimaryTab;
     readonly label: string;
     readonly icon: typeof MessagesSquareIcon;
+    readonly dotTone?: "primary" | "warning";
     readonly badge?: number;
-    readonly dot?: boolean;
   }> = [
     {
       id: "space",
-      label: gt({ context: "mobile bottom navigation tab for Otto Space" })`Space`,
+      label: gt({ context: "mobile bottom navigation tab for Otto Space" })`Messages`,
       icon: MessagesSquareIcon,
-      ...(props.spaceBadge && props.spaceBadge > 0 ? { badge: props.spaceBadge } : {}),
+      ...(props.spaceBadge && props.spaceBadge > 0
+        ? { badge: props.spaceBadge, dotTone: "primary" as const }
+        : {}),
+    },
+    {
+      id: "tasks",
+      label: gt({ context: "mobile bottom navigation tab for assistant tasks" })`Tasks`,
+      icon: ListTodoIcon,
+      ...(props.tasksBadge && props.tasksBadge > 0
+        ? { badge: props.tasksBadge, dotTone: "warning" as const }
+        : {}),
     },
     {
       id: "sessions",
       label: gt({ context: "mobile bottom navigation tab for coding sessions" })`Chats`,
-      icon: MessageSquareTextIcon,
-      ...(props.sessionsWorking ? { dot: true } : {}),
-    },
-    {
-      id: "settings",
-      label: gt({ context: "mobile bottom navigation tab for settings" })`Settings`,
-      icon: SettingsIcon,
+      icon: TerminalIcon,
+      ...(props.sessionsWorking ? { dotTone: "primary" as const } : {}),
     },
   ];
 
-  const showCompose = props.activeTab === "sessions" && props.onCompose !== undefined;
+  const indicatorShiftClass =
+    props.activeTab === "space"
+      ? "translate-x-0"
+      : props.activeTab === "tasks"
+        ? "translate-x-full"
+        : "translate-x-[200%]";
 
   return (
-    <div
-      data-mobile-tab-dock=""
-      className="mobile-dock-bar pointer-events-none fixed inset-x-0 bottom-0 z-50 grid grid-cols-[minmax(3.25rem,1fr)_auto_minmax(3.25rem,1fr)] items-center gap-2.5 px-3 md:hidden"
-    >
-      <div aria-hidden="true" />
-      <nav
-        aria-label={gt`Primary navigation`}
-        className="mobile-glass-dock-pill pointer-events-auto flex h-13 items-center gap-1 justify-self-center rounded-full p-1"
+    <>
+      <div
+        aria-hidden="true"
+        className="mobile-floating-bottom-fade pointer-events-none fixed inset-x-0 bottom-0 z-40 h-24 md:hidden"
+      />
+      <div
+        data-mobile-tab-dock=""
+        className="mobile-dock-bar pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center px-6 md:hidden"
       >
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = props.activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              aria-current={active ? "page" : undefined}
-              aria-label={tab.label}
-              onClick={() => selectTab(tab.id)}
-              className={cn(
-                "relative flex h-11 min-w-16 flex-col items-center justify-center gap-0.5 rounded-full px-2.5 transition-colors active:scale-[0.97]",
-                active
-                  ? "mobile-glass-active-pill text-foreground"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <span className="relative flex items-center justify-center">
-                <Icon className="size-[19px]" strokeWidth={active ? 2.1 : 1.75} />
-                {tab.badge !== undefined && tab.badge > 0 ? (
-                  <span className="absolute -top-1 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-3xs font-semibold leading-none text-primary-foreground tabular-nums">
-                    {tab.badge > 99 ? "99+" : tab.badge}
-                  </span>
-                ) : tab.dot ? (
-                  <span className="absolute -top-0.5 -right-1.5 size-2 rounded-full bg-primary" />
-                ) : null}
-              </span>
-              <span
-                className={cn("text-3xs leading-none", active ? "font-semibold" : "font-medium")}
+        <nav
+          aria-label={gt`Primary navigation`}
+          className="mobile-glass-dock-pill pointer-events-auto relative grid h-[60px] w-full max-w-[312px] grid-cols-3 items-stretch rounded-full p-1.25"
+        >
+          <span
+            aria-hidden="true"
+            className={cn(
+              "mobile-glass-active-pill pointer-events-none absolute top-1.25 bottom-1.25 left-1.25 z-0 w-[calc((100%-10px)/3)] rounded-full transition-transform duration-300 ease-out",
+              indicatorShiftClass,
+            )}
+          />
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = props.activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-current={active ? "page" : undefined}
+                aria-label={tab.label}
+                onClick={() => selectTab(tab.id)}
+                className={cn(
+                  "relative z-10 flex flex-col items-center justify-center gap-0.5 rounded-full transition-colors active:scale-[0.95]",
+                  active ? "text-primary" : "text-muted-foreground hover:text-foreground",
+                )}
               >
-                {tab.label}
-              </span>
-            </button>
-          );
-        })}
-      </nav>
-      <div className="flex items-center justify-start">
-        {showCompose ? (
-          <button
-            type="button"
-            aria-label={gt`New thread`}
-            onClick={props.onCompose}
-            className="mobile-glass-dock-pill pointer-events-auto flex size-13 shrink-0 items-center justify-center rounded-full text-foreground transition-transform active:scale-95"
-          >
-            <SquarePenIcon className="size-[19px]" strokeWidth={1.9} />
-          </button>
-        ) : null}
+                <span className="relative flex items-center justify-center">
+                  <Icon className="size-[21px]" strokeWidth={active ? 2.1 : 1.8} />
+                  {tab.badge !== undefined && tab.badge > 0 ? (
+                    <span
+                      className={cn(
+                        "absolute -top-1 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-3xs font-semibold leading-none tabular-nums",
+                        tab.dotTone === "warning"
+                          ? "bg-warning-foreground text-background"
+                          : "bg-primary text-primary-foreground",
+                      )}
+                    >
+                      {tab.badge > 99 ? "99+" : tab.badge}
+                    </span>
+                  ) : tab.dotTone !== undefined ? (
+                    <span className="absolute -top-0.5 -right-1.5 size-2 rounded-full bg-primary" />
+                  ) : null}
+                </span>
+                <span
+                  className={cn("text-3xs leading-none", active ? "font-semibold" : "font-medium")}
+                >
+                  {tab.label}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
       </div>
-    </div>
+    </>
   );
 }

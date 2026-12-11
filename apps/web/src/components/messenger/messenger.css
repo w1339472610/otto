@@ -9098,15 +9098,18 @@
 
   /* Composer: frosted glass floating card with iOS anti-zoom font size & safe-area inset */
   .mx-composer-tray {
-    padding: 6px 10px calc(env(safe-area-inset-bottom) + 10px);
+    padding: 8px 12px calc(env(safe-area-inset-bottom) + 12px);
   }
 
   .mx-composer {
-    border-radius: 22px;
-    background: color-mix(in srgb, var(--mx-surface, var(--background)) 82%, transparent);
-    backdrop-filter: blur(22px) saturate(180%);
-    -webkit-backdrop-filter: blur(22px) saturate(180%);
-    box-shadow: 0 6px 24px -6px color-mix(in srgb, #000 14%, transparent);
+    border-radius: 26px;
+    background: color-mix(in srgb, var(--popover, var(--background)) 78%, transparent);
+    backdrop-filter: blur(26px) saturate(195%);
+    -webkit-backdrop-filter: blur(26px) saturate(195%);
+    border-color: color-mix(in srgb, var(--foreground) 10%, transparent);
+    box-shadow:
+      0 10px 28px -8px rgb(0 0 0 / 13%),
+      0 1px 0 0 rgb(255 255 255 / 70%) inset;
   }
 
   .mx-composer-editor-content,
@@ -9231,9 +9234,9 @@
   }
 
   .mx-acts > button {
-    width: 34px;
-    height: 34px;
-    border-radius: 8px;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
   }
 
   .mx-v2-settled-restore {

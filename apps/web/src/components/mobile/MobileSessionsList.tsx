@@ -38,7 +38,11 @@ import { part, plural, T, useGT, useMessages } from "gt-react";
 import {
   CheckIcon,
   ChevronDownIcon,
+  FolderIcon,
+  ListFilterIcon,
+  MenuIcon,
   MessageSquareTextIcon,
+  PlusIcon,
   SearchIcon,
   WifiOffIcon,
   XIcon,
@@ -58,15 +62,24 @@ import {
   useServerConfigs,
   useVisibleThreadShells,
 } from "~/state/entities";
-import { useEnvironmentMachines, useEnvironments } from "~/state/environments";
+import {
+  useEnvironmentMachines,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "~/state/environments";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "~/state/olderSettledShelf";
 import { useThreadSearch } from "~/state/queries";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { useSnoozeWakeClock } from "../Sidebar.logic";
 import type { SidebarProviderEntry } from "../sidebar/SidebarThreadRow";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import {
+  MobileBottomSheet,
+  MobileBottomSheetItem,
+  MobileBottomSheetSeparator,
+} from "./MobileBottomSheet";
+import { MobileLeftDrawer } from "./MobileLeftDrawer";
 import { MobileTabDock } from "./MobileTabDock";
 import { MobileThreadRow } from "./MobileThreadRow";
 import { MobileThreadUndoNotice } from "./MobileThreadUndoNotice";
@@ -116,6 +129,7 @@ export function MobileSessionsList() {
   const serverConfigs = useServerConfigs();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const { environments, networkStatus } = useEnvironments();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const machineByEnvironmentId = useEnvironmentMachines();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
   const handleNewThread = useNewThreadHandler();
@@ -126,6 +140,8 @@ export function MobileSessionsList() {
   const workingShelfEnabled = useClientSettings((settings) => settings.sidebarWorkingShelfEnabled);
   const projectGroupingMode = useClientSettings((settings) => settings.sidebarProjectGroupingMode);
 
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(null);
@@ -482,54 +498,120 @@ export function MobileSessionsList() {
     shelves.settledCount > 0;
   const hasFilters = effectiveEnvironmentId !== null || selectedProjectScope !== null;
   const hasWorking = threads.some((thread) => isThreadWorking(thread));
+  const primaryEnv =
+    selectedEnvironment ??
+    enabledEnvironments.find((environment) => environment.environmentId === primaryEnvironmentId) ??
+    enabledEnvironments[0];
 
   return (
     <SidebarInset className="h-dvh! min-h-0! overflow-hidden">
-      <div className="flex h-dvh min-h-0 flex-1 flex-col bg-background text-foreground">
-        <header className="mobile-glass-header sticky top-0 z-20 shrink-0 px-4 pb-2.5">
-          <div className="flex h-12 items-center justify-between gap-2">
-            {connectionBannerLabel ? (
-              <div className="flex min-w-0 flex-1 items-center gap-2 text-muted-foreground">
-                <WifiOffIcon className="size-4 shrink-0" aria-hidden="true" />
-                <span className="truncate text-base font-semibold tracking-tight">
-                  {connectionBannerLabel}
-                </span>
+      <div className="relative flex h-dvh min-h-0 flex-1 flex-col bg-background text-foreground">
+        <header className="mobile-floating-top pointer-events-none sticky top-0 z-20 shrink-0 px-4 pb-2">
+          <div className="pointer-events-auto flex items-center justify-between gap-2.5">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <button
+                type="button"
+                aria-label={gt`Open navigation menu`}
+                onClick={() => {
+                  setOpenSwipeKey(null);
+                  setDrawerOpen(true);
+                }}
+                className="mobile-glass-circle flex size-11 shrink-0 items-center justify-center rounded-full text-foreground transition-transform active:scale-95"
+              >
+                <MenuIcon className="size-5" strokeWidth={1.9} />
+              </button>
+              <div className="min-w-0">
+                {connectionBannerLabel ? (
+                  <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                    <WifiOffIcon className="size-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate text-base font-semibold tracking-tight">
+                      {connectionBannerLabel}
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <h1 className="truncate text-xl font-semibold tracking-tight text-foreground">
+                      <T>Chats</T>
+                    </h1>
+                    {primaryEnv ? (
+                      <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+                        <span
+                          className={
+                            primaryEnv.connection.phase === "connected"
+                              ? "size-1.5 shrink-0 rounded-full bg-success"
+                              : "size-1.5 shrink-0 rounded-full bg-muted-foreground/45"
+                          }
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{primaryEnv.label}</span>
+                      </div>
+                    ) : null}
+                  </>
+                )}
               </div>
-            ) : (
-              <h1 className="truncate text-xl font-semibold tracking-tight text-foreground">
-                <T>Chats</T>
-              </h1>
-            )}
-            <button
-              type="button"
-              aria-label={searchOpen ? gt`Close search` : gt`Search chats`}
-              aria-expanded={searchOpen}
-              onClick={() => {
-                setOpenSwipeKey(null);
-                if (searchOpen) {
-                  setQuery("");
-                  setSearchOpen(false);
-                } else {
-                  setSearchOpen(true);
-                }
-              }}
-              className={cn(
-                "flex size-9 shrink-0 items-center justify-center rounded-full transition-colors active:scale-95",
-                searchOpen
-                  ? "bg-primary text-primary-foreground"
-                  : "mobile-glass-search text-foreground",
-              )}
-            >
-              {searchOpen ? (
-                <XIcon className="size-4.5" strokeWidth={2} />
-              ) : (
-                <SearchIcon className="size-4.5" strokeWidth={2} />
-              )}
-            </button>
+            </div>
+
+            <div className="mobile-glass-capsule flex h-11 shrink-0 items-center gap-0.5 rounded-full px-1">
+              <button
+                type="button"
+                aria-label={searchOpen ? gt`Close search` : gt`Search chats`}
+                aria-expanded={searchOpen}
+                onClick={() => {
+                  setOpenSwipeKey(null);
+                  if (searchOpen) {
+                    setQuery("");
+                    setSearchOpen(false);
+                  } else {
+                    setSearchOpen(true);
+                  }
+                }}
+                className="flex size-9 items-center justify-center rounded-full text-foreground transition-colors active:bg-foreground/[0.06]"
+              >
+                {searchOpen ? (
+                  <XIcon className="size-[19px]" strokeWidth={1.9} />
+                ) : (
+                  <SearchIcon className="size-[19px]" strokeWidth={1.9} />
+                )}
+              </button>
+
+              {enabledEnvironments.length > 0 || sortedProjectScopes.length > 0 ? (
+                <>
+                  <span className="h-4 w-px bg-border/70" aria-hidden="true" />
+                  <button
+                    type="button"
+                    aria-label={gt`Filter chats`}
+                    onClick={() => {
+                      setOpenSwipeKey(null);
+                      setFilterSheetOpen(true);
+                    }}
+                    className="relative flex size-9 items-center justify-center rounded-full text-foreground transition-colors active:bg-foreground/[0.06]"
+                  >
+                    <ListFilterIcon className="size-[19px]" strokeWidth={1.9} />
+                    {hasFilters ? (
+                      <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary" />
+                    ) : null}
+                  </button>
+                </>
+              ) : null}
+
+              {handleCompose !== undefined ? (
+                <>
+                  <span className="h-4 w-px bg-border/70" aria-hidden="true" />
+                  <button
+                    type="button"
+                    aria-label={gt`New thread`}
+                    onClick={handleCompose}
+                    className="flex size-9 items-center justify-center rounded-full text-foreground transition-colors active:bg-foreground/[0.06]"
+                  >
+                    <PlusIcon className="size-5" strokeWidth={2} />
+                  </button>
+                </>
+              ) : null}
+            </div>
           </div>
 
           {searchOpen || query.length > 0 ? (
-            <div className="mobile-glass-search mt-1 mb-2 flex h-9 items-center gap-2 rounded-xl px-3">
+            <div className="mobile-glass-search pointer-events-auto mt-2.5 flex h-11 items-center gap-2.5 rounded-full px-4">
               <SearchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               <input
                 type="search"
@@ -545,138 +627,50 @@ export function MobileSessionsList() {
                   type="button"
                   aria-label={gt`Clear search`}
                   onClick={() => setQuery("")}
-                  className="flex size-5 items-center justify-center rounded-full text-muted-foreground"
+                  className="flex size-6 items-center justify-center rounded-full text-muted-foreground"
                 >
-                  <XIcon className="size-3.5" />
+                  <XIcon className="size-4" />
                 </button>
               ) : null}
             </div>
           ) : null}
 
-          {enabledEnvironments.length > 0 || sortedProjectScopes.length > 0 ? (
-            <div className="-mx-4 mt-0.5 flex items-center gap-2 overflow-x-auto px-4 pb-0.5">
-              {enabledEnvironments.length > 0 ? (
-                <Menu>
-                  <MenuTrigger
-                    render={
-                      <button
-                        type="button"
-                        aria-label={gt`Filter threads by environment`}
-                        className={cn(
-                          "inline-flex h-8 max-w-48 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-medium transition-colors active:opacity-80",
-                          selectedEnvironment !== null
-                            ? "bg-primary text-primary-foreground"
-                            : "mobile-glass-search text-muted-foreground",
-                        )}
-                      >
-                        <span className="truncate">
-                          {selectedEnvironment?.label ?? gt`All environments`}
-                        </span>
-                        <ChevronDownIcon className="size-3.5 shrink-0 opacity-80" />
-                      </button>
-                    }
-                  />
-                  <MenuPopup align="start" sideOffset={6}>
-                    <MenuItem
-                      density="touch"
-                      onClick={() => {
-                        setSelectedEnvironmentId(null);
-                      }}
-                    >
-                      <span className="min-w-0 flex-1 truncate">{gt`All environments`}</span>
-                      {effectiveEnvironmentId === null ? (
-                        <CheckIcon className="size-4 shrink-0 text-foreground" />
-                      ) : null}
-                    </MenuItem>
-                    {enabledEnvironments.map((environment) => {
-                      const active = environment.environmentId === effectiveEnvironmentId;
-                      return (
-                        <MenuItem
-                          key={environment.environmentId}
-                          density="touch"
-                          onClick={() => {
-                            setSelectedEnvironmentId(environment.environmentId);
-                            setSelectedProjectKey(null);
-                          }}
-                        >
-                          <span className="min-w-0 flex-1 truncate">{environment.label}</span>
-                          {active ? (
-                            <CheckIcon className="size-4 shrink-0 text-foreground" />
-                          ) : null}
-                        </MenuItem>
-                      );
-                    })}
-                  </MenuPopup>
-                </Menu>
-              ) : null}
-
-              {sortedProjectScopes.length > 0 ? (
-                <Menu>
-                  <MenuTrigger
-                    render={
-                      <button
-                        type="button"
-                        aria-label={gt`Filter threads by project`}
-                        className={cn(
-                          "inline-flex h-8 max-w-48 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-medium transition-colors active:opacity-80",
-                          selectedProjectScope !== null
-                            ? "bg-primary text-primary-foreground"
-                            : "mobile-glass-search text-muted-foreground",
-                        )}
-                      >
-                        <span className="truncate">
-                          {selectedProjectScope?.title ?? gt`All projects`}
-                        </span>
-                        <ChevronDownIcon className="size-3.5 shrink-0 opacity-80" />
-                      </button>
-                    }
-                  />
-                  <MenuPopup align="start" sideOffset={6}>
-                    <MenuItem
-                      density="touch"
-                      onClick={() => {
-                        setSelectedProjectKey(null);
-                      }}
-                    >
-                      <span className="min-w-0 flex-1 truncate">{gt`All projects`}</span>
-                      {selectedProjectScope === null ? (
-                        <CheckIcon className="size-4 shrink-0 text-foreground" />
-                      ) : null}
-                    </MenuItem>
-                    {sortedProjectScopes.map((scope) => {
-                      const active = scope.key === selectedProjectScope?.key;
-                      return (
-                        <MenuItem
-                          key={scope.key}
-                          density="touch"
-                          onClick={() => {
-                            setSelectedProjectKey(scope.key);
-                          }}
-                        >
-                          <span className="min-w-0 flex-1 truncate">{scope.title}</span>
-                          {active ? (
-                            <CheckIcon className="size-4 shrink-0 text-foreground" />
-                          ) : null}
-                        </MenuItem>
-                      );
-                    })}
-                  </MenuPopup>
-                </Menu>
-              ) : null}
-
-              {hasFilters ? (
+          {hasFilters ? (
+            <div className="pointer-events-auto mt-2 flex items-center gap-2 overflow-x-auto">
+              {selectedEnvironment !== null ? (
                 <button
                   type="button"
-                  aria-label={gt`Reset thread filters`}
-                  onClick={() => {
-                    setSelectedEnvironmentId(null);
-                    setSelectedProjectKey(null);
-                  }}
-                  className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground transition-opacity active:opacity-65"
+                  data-active="true"
+                  onClick={() => setFilterSheetOpen(true)}
+                  className="mobile-filter-pill inline-flex h-8 max-w-44 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-medium"
                 >
-                  <XIcon className="size-3.5" />
+                  <span className="truncate">{selectedEnvironment.label}</span>
                 </button>
               ) : null}
+              {selectedProjectScope !== null ? (
+                <button
+                  type="button"
+                  data-active="true"
+                  onClick={() => setFilterSheetOpen(true)}
+                  className="mobile-filter-pill inline-flex h-8 max-w-44 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-medium"
+                >
+                  <span className="truncate">{selectedProjectScope.title}</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                aria-label={gt`Reset thread filters`}
+                onClick={() => {
+                  setSelectedEnvironmentId(null);
+                  setSelectedProjectKey(null);
+                }}
+                className="mobile-filter-pill inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-medium"
+              >
+                <XIcon className="size-3.5" />
+                <span>
+                  <T>Clear</T>
+                </span>
+              </button>
             </div>
           ) : null}
         </header>
@@ -855,17 +849,152 @@ export function MobileSessionsList() {
                   ) : null}
                 </section>
               ) : null}
+              {sortedProjectScopes.length > 0 && selectedProjectScope === null ? (
+                <section aria-label={gt`Workspaces`} className="px-4 pt-5">
+                  <div className="pb-2.5 text-xs font-semibold text-muted-foreground">
+                    <T>Workspaces</T>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    {sortedProjectScopes.slice(0, 6).map((scope) => (
+                      <div
+                        key={scope.key}
+                        className="mobile-glass-card flex min-h-[104px] flex-col justify-between rounded-3xl p-3.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedProjectKey(scope.key)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <span className="line-clamp-2 text-base font-semibold leading-snug text-foreground">
+                              {scope.title}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={gt`New thread in ${{ project: scope.title }}`}
+                            onClick={() => {
+                              void handleNewThread(
+                                scopeProjectRef(
+                                  scope.representative.environmentId,
+                                  scope.representative.id,
+                                ),
+                                { replace: false },
+                              );
+                            }}
+                            className="flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] text-foreground transition-transform active:scale-90"
+                          >
+                            <PlusIcon className="size-4" strokeWidth={2} />
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedProjectKey(scope.key)}
+                          className="flex items-center gap-1.5 text-left text-xs text-muted-foreground"
+                        >
+                          <FolderIcon className="size-4 shrink-0 text-primary/80" />
+                          <span className="truncate">{gt`Filter`}</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
             </div>
           )}
         </div>
 
         <MobileThreadUndoNotice />
 
-        <MobileTabDock
-          activeTab="sessions"
-          sessionsWorking={hasWorking}
-          {...(handleCompose !== undefined ? { onCompose: handleCompose } : {})}
+        <MobileLeftDrawer
+          open={drawerOpen}
+          onOpenChange={setDrawerOpen}
+          selectedEnvironmentId={effectiveEnvironmentId}
+          onSelectEnvironment={(environmentId) => {
+            setSelectedEnvironmentId(environmentId);
+            setSelectedProjectKey(null);
+          }}
+          {...(handleCompose !== undefined
+            ? { onPrimaryCreate: handleCompose, primaryCreateLabel: gt`New thread` }
+            : {})}
         />
+
+        <MobileBottomSheet
+          open={filterSheetOpen}
+          onOpenChange={setFilterSheetOpen}
+          title={gt`Filter chats`}
+        >
+          {enabledEnvironments.length > 1 ? (
+            <>
+              <MobileBottomSheetItem
+                label={<T>All environments</T>}
+                selected={effectiveEnvironmentId === null}
+                trailing={
+                  effectiveEnvironmentId === null ? (
+                    <CheckIcon className="size-4 text-primary" />
+                  ) : null
+                }
+                onClick={() => {
+                  setSelectedEnvironmentId(null);
+                  setFilterSheetOpen(false);
+                }}
+              />
+              {enabledEnvironments.map((environment) => {
+                const active = environment.environmentId === effectiveEnvironmentId;
+                return (
+                  <MobileBottomSheetItem
+                    key={environment.environmentId}
+                    label={environment.label}
+                    selected={active}
+                    trailing={active ? <CheckIcon className="size-4 text-primary" /> : null}
+                    onClick={() => {
+                      setSelectedEnvironmentId(environment.environmentId);
+                      setSelectedProjectKey(null);
+                      setFilterSheetOpen(false);
+                    }}
+                  />
+                );
+              })}
+              {sortedProjectScopes.length > 0 ? <MobileBottomSheetSeparator /> : null}
+            </>
+          ) : null}
+
+          {sortedProjectScopes.length > 0 ? (
+            <>
+              <MobileBottomSheetItem
+                label={<T>All projects</T>}
+                selected={selectedProjectScope === null}
+                trailing={
+                  selectedProjectScope === null ? (
+                    <CheckIcon className="size-4 text-primary" />
+                  ) : null
+                }
+                onClick={() => {
+                  setSelectedProjectKey(null);
+                  setFilterSheetOpen(false);
+                }}
+              />
+              {sortedProjectScopes.map((scope) => {
+                const active = scope.key === selectedProjectScope?.key;
+                return (
+                  <MobileBottomSheetItem
+                    key={scope.key}
+                    icon={<FolderIcon className="size-4.5" />}
+                    label={scope.title}
+                    selected={active}
+                    trailing={active ? <CheckIcon className="size-4 text-primary" /> : null}
+                    onClick={() => {
+                      setSelectedProjectKey(scope.key);
+                      setFilterSheetOpen(false);
+                    }}
+                  />
+                );
+              })}
+            </>
+          ) : null}
+        </MobileBottomSheet>
+
+        <MobileTabDock activeTab="sessions" sessionsWorking={hasWorking} />
       </div>
     </SidebarInset>
   );
