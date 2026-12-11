@@ -12137,8 +12137,6 @@
   "6a686613e1a9a6ac": "Assistants and channels from your Otto Space will appear here.",
   "5d951bbad16901a1": "Pinned",
   "ac29b0467dc525e8": "Recent",
-  "87ae928aad59a37b": ["Restore ", ["count"], " removed"],
-  "9abb8ab21fa93624": ["Removed ", ["room"]],
   "aecfa12498cf6ec4": "Open conversation",
   "214f3273d10de9f8": "Restore task",
   "de327f2d43741d3e": "Settle task",
@@ -13496,5 +13494,8 @@
   "1ab119761e56e578": "Legt helle und dunkle Darstellung fest",
   "24acaf6376f08666": ["Design ", ["theme"]],
   "fc81bc22e1922b68": ["Darstellung ", ["mode"]],
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
+  "9fe82cc5ff72fe82": "Einklappen",
+  "276d0a75e9721fe8": [["count"], " eingeklappte Unterhaltungen wiederherstellen"],
+  "e3f3b876145ce5fa": [["room"], " eingeklappt"]
 }

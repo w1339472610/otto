@@ -33,6 +33,7 @@ import {
   type ProviderInstanceEntry,
 } from "~/providerInstances";
 import { hasRuntimeModelCatalog } from "~/providerModels";
+import { useSheetDragToDismiss } from "./useSheetDragToDismiss";
 import { resolveModelPickerSelectedModel } from "../chat/ModelPickerContent";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getProviderStatusMessage, hasProviderSetup } from "../chat/ProviderStatusBanner";
@@ -250,6 +251,7 @@ export function MobileModelPickerSheet(props: {
     readonly model: string;
   } | null>(null);
   const [wasOpen, setWasOpen] = useState(props.open);
+  const drag = useSheetDragToDismiss(() => props.onOpenChange(false));
 
   if (props.open !== wasOpen) {
     setWasOpen(props.open);
@@ -469,6 +471,8 @@ export function MobileModelPickerSheet(props: {
         <Dialog.Backdrop className="fixed inset-0 z-[69] bg-black/30 backdrop-blur-xs transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 dark:bg-black/55" />
         <Dialog.Viewport className="fixed inset-0 z-[70] flex items-end justify-center">
           <Dialog.Popup
+            {...drag.props}
+            style={drag.style}
             data-mobile-model-picker-sheet=""
             data-chat-composer-floating-layer={props.isComposerOwned ? "true" : undefined}
             className="mobile-model-sheet relative flex h-[90dvh] max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-4xl text-foreground outline-none transition-transform duration-280 ease-out will-change-transform data-ending-style:translate-y-full data-starting-style:translate-y-full"

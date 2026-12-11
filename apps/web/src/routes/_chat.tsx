@@ -73,6 +73,7 @@ function ChatRouteLayout() {
   const [cachedSpaceSearch, setCachedSpaceSearch] = useState<MessengerSearch | null>(
     shownSpaceSearch,
   );
+  const [spaceSessionPresent, setSpaceSessionPresent] = useState(false);
   if (
     shownSpaceSearch !== null &&
     messengerSearchKey(shownSpaceSearch) !== messengerSearchKey(cachedSpaceSearch)
@@ -115,6 +116,7 @@ function ChatRouteLayout() {
             search={activeSpaceSearch}
             background={modalOpen || shownSpaceSearch === null}
             hidden={shownSpaceSearch === null}
+            onSessionPresentChange={setSpaceSessionPresent}
             onSearch={(next, options) =>
               void navigate({
                 to: "/space",
@@ -137,6 +139,7 @@ function ChatRouteLayout() {
       {isMobile &&
       !modalOpen &&
       shownTarget === null &&
+      !spaceSessionPresent &&
       ((location.pathname === "/" && indexSearch.mode === "sessions") || showsSpaceList) ? (
         <MobileTabDock
           activeTab={

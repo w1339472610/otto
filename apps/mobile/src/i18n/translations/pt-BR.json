@@ -12104,8 +12104,6 @@
   "6a686613e1a9a6ac": "Assistants and channels from your Otto Space will appear here.",
   "5d951bbad16901a1": "Pinned",
   "ac29b0467dc525e8": "Recent",
-  "87ae928aad59a37b": ["Restore ", ["count"], " removed"],
-  "9abb8ab21fa93624": ["Removed ", ["room"]],
   "aecfa12498cf6ec4": "Open conversation",
   "214f3273d10de9f8": "Restore task",
   "de327f2d43741d3e": "Settle task",
@@ -13455,5 +13453,8 @@
   "1ab119761e56e578": "Define as aparências clara e escura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
+  "9fe82cc5ff72fe82": "Recolher",
+  "276d0a75e9721fe8": ["Restaurar ", ["count"], " recolhidas"],
+  "e3f3b876145ce5fa": [["room"], " recolhida"]
 }

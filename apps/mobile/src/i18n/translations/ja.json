@@ -11479,8 +11479,6 @@
   "6a686613e1a9a6ac": "Assistants and channels from your Otto Space will appear here.",
   "5d951bbad16901a1": "Pinned",
   "ac29b0467dc525e8": "Recent",
-  "87ae928aad59a37b": ["Restore ", ["count"], " removed"],
-  "9abb8ab21fa93624": ["Removed ", ["room"]],
   "aecfa12498cf6ec4": "Open conversation",
   "214f3273d10de9f8": "Restore task",
   "de327f2d43741d3e": "Settle task",
@@ -12736,5 +12734,8 @@
   "1ab119761e56e578": "ライトとダークの両方の外観を設定します",
   "24acaf6376f08666": [["theme"], " テーマ"],
   "fc81bc22e1922b68": [["mode"], " の外観"],
-  "8d545d54c0a9e950": "エージェントが実行するコマンド、編集、検索を非表示にします。「成功したものを非表示」では失敗は表示されます。Zen では最終的な回答だけを表示します。承認、質問、エラーは常に表示されます。"
+  "8d545d54c0a9e950": "エージェントが実行するコマンド、編集、検索を非表示にします。「成功したものを非表示」では失敗は表示されます。Zen では最終的な回答だけを表示します。承認、質問、エラーは常に表示されます。",
+  "9fe82cc5ff72fe82": "折りたたむ",
+  "276d0a75e9721fe8": ["折りたたんだ ", ["count"], " 件を復元"],
+  "e3f3b876145ce5fa": [["room"], " を折りたたみました"]
 }

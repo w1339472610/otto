@@ -1,6 +1,7 @@
 import { T, useGT } from "gt-react";
 import {
   BotIcon,
+  ChevronsDownIcon,
   HashIcon,
   MenuIcon,
   MessageSquareIcon,
@@ -9,7 +10,6 @@ import {
   PlusIcon,
   RotateCcwIcon,
   SearchIcon,
-  Trash2Icon,
   XIcon,
 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -80,7 +80,7 @@ function MobileSpaceRoomRow(props: {
   readonly onSwipeOpenChange: (open: boolean) => void;
   readonly onSwipeStart: () => void;
   readonly onTogglePin: () => void;
-  readonly onRemove: () => void;
+  readonly onCollapse: () => void;
   readonly onOpen: () => void;
 }) {
   const { space, room, now, status } = props;
@@ -100,12 +100,12 @@ function MobileSpaceRoomRow(props: {
         onOpenChange={props.onSwipeOpenChange}
         onSwipeStart={props.onSwipeStart}
         primaryAction={{
-          key: "remove",
-          label: gt`Remove`,
-          accessibilityLabel: gt`Remove ${{ room: room.title }}`,
-          tone: "danger",
-          icon: <Trash2Icon className="size-4" />,
-          onPress: props.onRemove,
+          key: "collapse",
+          label: gt`Collapse`,
+          accessibilityLabel: gt`Collapse ${{ room: room.title }}`,
+          tone: "secondary",
+          icon: <ChevronsDownIcon className="size-4" />,
+          onPress: props.onCollapse,
         }}
         secondaryAction={{
           key: "pin",
@@ -262,7 +262,7 @@ export function MobileSpaceList(props: {
     props.onOpenRoom(roomId);
   };
 
-  const handleRemoveRoom = (room: MxRoom) => {
+  const handleCollapseRoom = (room: MxRoom) => {
     setOpenSwipeRoomId(null);
     dismissMobileRoom(room.id, roomLatestTimestamp(space, room));
     setUndoRemoved({ roomId: room.id, title: room.title });
@@ -574,7 +574,7 @@ export function MobileSpaceList(props: {
                       setOpenSwipeRoomId(null);
                       toggleMobilePinnedRoom(room.id);
                     }}
-                    onRemove={() => handleRemoveRoom(room)}
+                    onCollapse={() => handleCollapseRoom(room)}
                     onOpen={() => handleOpenRoom(room.id)}
                   />
                 ))}
@@ -615,7 +615,7 @@ export function MobileSpaceList(props: {
                       setOpenSwipeRoomId(null);
                       toggleMobilePinnedRoom(room.id);
                     }}
-                    onRemove={() => handleRemoveRoom(room)}
+                    onCollapse={() => handleCollapseRoom(room)}
                     onOpen={() => handleOpenRoom(room.id)}
                   />
                 ))}
@@ -646,7 +646,7 @@ export function MobileSpaceList(props: {
                   className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors active:bg-foreground/[0.06] active:text-foreground"
                 >
                   <RotateCcwIcon className="size-3.5" />
-                  <span>{gt`Restore ${{ count: hiddenRoomCount }} removed`}</span>
+                  <span>{gt`Restore ${{ count: hiddenRoomCount }} collapsed`}</span>
                 </button>
               </div>
             ) : null}
@@ -660,7 +660,7 @@ export function MobileSpaceList(props: {
             role="status"
             className="mobile-glass-dock-pill pointer-events-auto flex items-center gap-3 rounded-full py-2 pr-2.5 pl-4 text-sm text-foreground"
           >
-            <span className="max-w-52 truncate">{gt`Removed ${{ room: undoRemoved.title }}`}</span>
+            <span className="max-w-52 truncate">{gt`Collapsed ${{ room: undoRemoved.title }}`}</span>
             <button
               type="button"
               onClick={() => {

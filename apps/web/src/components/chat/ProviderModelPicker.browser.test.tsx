@@ -12,6 +12,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { act, fakeTimers, render } from "../../../test/render";
+import { dragTouch } from "../../../test/dragTouch";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { ProviderModelPicker } from "./ProviderModelPicker";
@@ -394,7 +395,7 @@ it("opens the next provider's tooltip at once while moving down the picker sideb
   expect(second.element()).toHaveAttribute("data-popup-open");
 });
 
-it("renders MobileModelPickerSheet on mobile viewports with favorites, providers, and bottom search", async () => {
+async function makeMobileModelPickerFixture() {
   await page.viewport(390, 844);
   const entries = deriveProviderInstanceEntries(
     ["Codex", "Claude"].map((name) => ({
@@ -430,9 +431,7 @@ it("renders MobileModelPickerSheet on mobile viewports with favorites, providers
     ...DEFAULT_CLIENT_SETTINGS,
     favorites: [{ provider: codex!.instanceId, model: "codex-pro" }],
   });
-  using _settings = {
-    [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
-  };
+  const restoreSettings = () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
 
   const options = new Map(entries.map((entry) => [entry.instanceId, entry.models]));
   function MobilePicker() {
@@ -457,7 +456,13 @@ it("renders MobileModelPickerSheet on mobile viewports with favorites, providers
     );
   }
 
+  return { MobilePicker, restoreSettings };
+}
+
+it("renders MobileModelPickerSheet on mobile viewports with favorites, providers, and bottom search", async () => {
+  const { MobilePicker, restoreSettings } = await makeMobileModelPickerFixture();
   await using screen = await render(<MobilePicker />);
+  using _settings = { [Symbol.dispose]: restoreSettings };
   await screen.getByRole("button", { name: "Choose model" }).click();
 
   await expect.element(page.getByRole("heading", { name: "Select model" })).toBeVisible();
@@ -473,4 +478,18 @@ it("renders MobileModelPickerSheet on mobile viewports with favorites, providers
     .element(screen.getByRole("status", { name: "Selected model" }))
     .toHaveTextContent("claude-pro");
   await expect.element(page.getByPlaceholder("Find a model")).not.toBeInTheDocument();
+});
+
+it("dismisses MobileModelPickerSheet with a downward drag", async () => {
+  const { MobilePicker, restoreSettings } = await makeMobileModelPickerFixture();
+  await using screen = await render(<MobilePicker />);
+  using _settings = { [Symbol.dispose]: restoreSettings };
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  await expect.element(page.getByRole("heading", { name: "Select model" })).toBeVisible();
+  const popup = page.getByRole("dialog").element();
+  await dragTouch(popup, { dx: 0, dy: 240 });
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("status", { name: "Selected model" }))
+    .toHaveTextContent("codex-default");
 });

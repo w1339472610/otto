@@ -41,7 +41,7 @@ function SpaceRoomRow(props: {
   readonly showSeparator: boolean;
   readonly onPress: () => void;
   readonly onTogglePin: () => void;
-  readonly onRemove: () => void;
+  readonly onCollapse: () => void;
   readonly onWillOpen: (methods: SwipeableMethods) => void;
 }) {
   const gt = useGT();
@@ -50,7 +50,7 @@ function SpaceRoomRow(props: {
   const { room } = props;
   const timeLabel = formatSpaceRelativeTime(room.lastAtMs);
   const pinLabel = props.pinned ? gt`Unpin` : gt`Pin`;
-  const removeLabel = gt`Remove`;
+  const collapseLabel = gt`Collapse`;
 
   const renderRightActions = () => (
     <View className="flex-row items-center pr-3">
@@ -73,16 +73,16 @@ function SpaceRoomRow(props: {
       </Pressable>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={removeLabel}
+        accessibilityLabel={collapseLabel}
         onPress={() => {
           swipeRef.current?.close();
           void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-          props.onRemove();
+          props.onCollapse();
         }}
-        className="h-14 w-[70px] items-center justify-center gap-1 rounded-r-[14px] bg-danger active:opacity-75"
+        className="h-14 w-[70px] items-center justify-center gap-1 rounded-r-[14px] bg-primary/15 active:opacity-75"
       >
-        <SymbolView name="trash" size={16} tintColor={colors["--color-danger-foreground"]} />
-        <Text className="text-[11px] font-t3-semibold text-danger-foreground">{removeLabel}</Text>
+        <SymbolView name="chevron.down" size={16} tintColor={colors["--color-primary"]} />
+        <Text className="text-[11px] font-t3-semibold text-primary">{collapseLabel}</Text>
       </Pressable>
     </View>
   );
@@ -187,8 +187,8 @@ export function SpaceScreen() {
     undoTimerRef.current = null;
   };
 
-  /** Removed rooms come back on Undo, so the offer stays only as long as someone could still tap it. */
-  const removeRoom = (room: SpaceRoomItem) => {
+  /** Collapsed rooms come back on Undo, so the offer stays only as long as someone could still tap it. */
+  const collapseRoom = (room: SpaceRoomItem) => {
     prefs.dismiss(room.id, Math.max(Date.now(), room.lastAtMs));
     setUndoBanner({ roomId: room.id, title: room.title });
     clearUndoTimer();
@@ -332,7 +332,7 @@ export function SpaceScreen() {
                   showSeparator={index > 0}
                   onPress={() => openRoom(room.id)}
                   onTogglePin={() => prefs.togglePinned(room.id)}
-                  onRemove={() => removeRoom(room)}
+                  onCollapse={() => collapseRoom(room)}
                   onWillOpen={(methods) => {
                     if (openSwipeRef.current && openSwipeRef.current !== methods) {
                       openSwipeRef.current.close();
@@ -354,7 +354,7 @@ export function SpaceScreen() {
                     className="rounded-full border border-border bg-grouped-card px-4 py-2 active:opacity-75"
                   >
                     <Text className="text-[12.5px] font-t3-medium text-foreground-muted">
-                      {gt`Restore ${{ count: dismissedCount }} removed`}
+                      {gt`Restore ${{ count: dismissedCount }} collapsed`}
                     </Text>
                   </Pressable>
                 </View>
@@ -375,7 +375,7 @@ export function SpaceScreen() {
           >
             <GlassSurface className="flex-row items-center justify-between gap-3 rounded-full px-4 py-2.5">
               <Text className="flex-1 text-[13.5px] text-foreground" numberOfLines={1}>
-                {gt`Removed ${{ room: undoBanner.title }}`}
+                {gt`Collapsed ${{ room: undoBanner.title }}`}
               </Text>
               <Pressable
                 accessibilityRole="button"

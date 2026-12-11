@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
 import { cn } from "~/lib/utils";
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -146,6 +146,7 @@ export function MessengerPage(props: {
   readonly onSearch: (next: MessengerSearch, options?: { readonly replace?: boolean }) => void;
   readonly background?: boolean;
   readonly hidden?: boolean;
+  readonly onSessionPresentChange?: (present: boolean) => void;
 }) {
   const { search, background = false, hidden = false } = props;
   const gt = useGT();
@@ -393,6 +394,13 @@ export function MessengerPage(props: {
         ? sessionTarget.threadId
         : null;
   const showingSession = activeSessionThreadId !== null && environmentId !== null;
+  const sessionPresent = showingSession && !background && !hidden;
+  const reportSessionPresent = props.onSessionPresentChange;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the parent-owned mobile dock in step with child session visibility
+  useLayoutEffect(() => {
+    reportSessionPresent?.(sessionPresent);
+    return () => reportSessionPresent?.(false);
+  }, [reportSessionPresent, sessionPresent]);
   const drawerFraction =
     !showingSession && (panel === "tasks" || panel === "settings")
       ? 0.38

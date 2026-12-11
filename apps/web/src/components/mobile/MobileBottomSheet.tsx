@@ -2,6 +2,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { useSheetDragToDismiss } from "./useSheetDragToDismiss";
 
 export function MobileBottomSheet(props: {
   readonly open: boolean;
@@ -10,12 +11,15 @@ export function MobileBottomSheet(props: {
   readonly description?: string;
   readonly children: ReactNode;
 }) {
+  const drag = useSheetDragToDismiss(() => props.onOpenChange(false));
   return (
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-[69] bg-black/25 backdrop-blur-xs transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 dark:bg-black/50" />
         <Dialog.Viewport className="fixed inset-0 z-[70] flex items-end justify-center p-2.5">
           <Dialog.Popup
+            {...drag.props}
+            style={drag.style}
             data-mobile-bottom-sheet=""
             className="mobile-bottom-sheet scrollbar-gutter-both relative max-h-[80dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-4xl px-2.5 pt-2.5 text-foreground outline-none transition-transform duration-250 ease-out will-change-transform data-ending-style:translate-y-full data-starting-style:translate-y-full"
           >

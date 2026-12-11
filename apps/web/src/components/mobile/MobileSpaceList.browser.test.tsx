@@ -206,7 +206,7 @@ it("renders MobileTasksTab with waiting tasks, filters, and bottom sheet actions
   expect(actions.archiveTask).toHaveBeenCalledWith("task-1", true);
 });
 
-it("supports swiping left to remove a room from the Messages list with Undo restore", async () => {
+it("supports swiping left to collapse a room from the Messages list with Undo restore", async () => {
   await using _viewport = await withViewport(390, 844);
   restoreAllMobileRooms();
   onTestFinished(() => restoreAllMobileRooms());
@@ -259,9 +259,9 @@ it("supports swiping left to remove a room from the Messages list with Undo rest
     }),
   );
 
-  const removeButton = screen.getByRole("button", { name: "Remove Otto Lead" });
-  await expect.element(removeButton).toBeVisible();
-  await userEvent.click(removeButton);
+  const collapseButton = screen.getByRole("button", { name: "Collapse Otto Lead" });
+  await expect.element(collapseButton).toBeVisible();
+  await userEvent.click(collapseButton);
 
   await expect.element(screen.getByText("All caught up")).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: "Undo" })).toBeVisible();
@@ -270,7 +270,7 @@ it("supports swiping left to remove a room from the Messages list with Undo rest
   await expect.element(screen.getByText("All caught up")).toBeVisible();
 });
 
-it("auto-expands settled tasks in MobileTasksTab when no active tasks remain and allows restoring", async () => {
+it("keeps settled tasks collapsed by default in MobileTasksTab and allows restoring", async () => {
   await using _viewport = await withViewport(390, 844);
   const actions = makeActions();
   const baseSpace = makeSpace();
@@ -299,6 +299,9 @@ it("auto-expands settled tasks in MobileTasksTab when no active tasks remain and
     />,
   );
 
+  await expect.element(screen.getByRole("button", { name: "Settled · 1" })).toBeVisible();
+  await expect.element(screen.getByText("Compile mobile bundle")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Settled · 1" }));
   await expect.element(screen.getByText("Compile mobile bundle")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Task actions" }));
   await expect.element(page.getByRole("button", { name: "Restore task" })).toBeVisible();

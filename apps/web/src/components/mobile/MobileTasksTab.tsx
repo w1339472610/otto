@@ -161,13 +161,12 @@ export function MobileTasksTab(props: {
   const settledTotal = settledTopics.length;
   const allTotal = attentionTotal + runningTotal + snoozedTotal + settledTotal;
 
-  const hasActiveItems = attentionTotal > 0 || runningTotal > 0 || snoozedTotal > 0;
   const settledExpanded =
     filter === "settled"
       ? true
       : settledExpandedOverride !== null
         ? settledExpandedOverride
-        : !hasActiveItems;
+        : false;
 
   const showAttention = (filter === "all" || filter === "waiting") && attentionTotal > 0;
   const showRunning = (filter === "all" || filter === "running") && runningTotal > 0;

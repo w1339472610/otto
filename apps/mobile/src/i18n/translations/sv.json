@@ -12022,8 +12022,6 @@
   "6a686613e1a9a6ac": "Assistants and channels from your Otto Space will appear here.",
   "5d951bbad16901a1": "Pinned",
   "ac29b0467dc525e8": "Recent",
-  "87ae928aad59a37b": ["Restore ", ["count"], " removed"],
-  "9abb8ab21fa93624": ["Removed ", ["room"]],
   "aecfa12498cf6ec4": "Open conversation",
   "214f3273d10de9f8": "Restore task",
   "de327f2d43741d3e": "Settle task",
@@ -13326,5 +13324,8 @@
   "1ab119761e56e578": "Anger både ljust och mörkt utseende",
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
+  "9fe82cc5ff72fe82": "Fäll ihop",
+  "276d0a75e9721fe8": ["Visa ", ["count"], " fälda igen"],
+  "e3f3b876145ce5fa": [["room"], " fäldes ihop"]
 }
