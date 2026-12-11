@@ -53,6 +53,7 @@
   --mx-mono: var(--font-mono);
   --mx-head-h: 52px;
   --mx-inset: 72px;
+  --mx-message-inset: 30px;
   --mx-composer-clearance: 28px;
   --mx-composer-height: 140px;
 }
@@ -1293,11 +1294,10 @@
 /* ---------- one message ---------- */
 
 .mx-msg {
-  --mx-avatar-overhang: 42px;
   position: relative;
   display: flex;
   gap: 10px;
-  padding: 12px var(--mx-content-right, var(--mx-inset)) 1px var(--mx-inset);
+  padding: 12px var(--mx-content-right, var(--mx-message-inset)) 1px var(--mx-message-inset);
 }
 
 .mx-msg:hover,
@@ -1346,7 +1346,6 @@
 .mx-gutter {
   flex: none;
   width: 32px;
-  margin-left: calc(-1 * var(--mx-avatar-overhang));
   display: flex;
   justify-content: center;
   align-items: flex-start;
@@ -1439,11 +1438,6 @@
 
 .mx-msg[data-own] {
   flex-direction: row-reverse;
-}
-
-.mx-msg[data-own] .mx-gutter {
-  margin-left: 0;
-  margin-right: calc(-1 * var(--mx-avatar-overhang));
 }
 
 .mx-msg[data-own] .mx-body {
@@ -7325,7 +7319,7 @@
 
 .mx-conv-main[data-focus-inline="true"] .mx-scroll,
 .mx-conv-main[data-focus-inline="true"] .mx-composer-tray {
-  padding-left: clamp(var(--mx-inset), calc((100% - 736px) / 2), calc(100% - 1076px));
+  padding-left: clamp(var(--mx-message-inset), calc((100% - 736px) / 2), calc(100% - 1076px));
   padding-right: calc(var(--mx-focus-card-width) + 60px);
 }
 
@@ -8865,9 +8859,7 @@
     gap: 5px;
   }
 
-  /* Message stream: remove negative avatar overhang so avatars never clip off-screen */
   .mx-msg {
-    --mx-avatar-overhang: 0px;
     gap: 8px;
     padding: 10px 12px 2px 12px;
   }
@@ -8879,11 +8871,6 @@
 
   .mx-gutter {
     width: 32px;
-    margin-left: 0;
-  }
-
-  .mx-msg[data-own] .mx-gutter {
-    margin-right: 0;
   }
 
   .mx-bubble {
