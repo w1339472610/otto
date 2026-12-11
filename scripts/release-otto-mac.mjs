@@ -13,7 +13,7 @@ function printHelp() {
   console.log(`Usage: node scripts/release-otto-mac.mjs [options]
 
 Build a macOS Otto package with GitHub auto-update feed baked in and publish
-its release assets (.zip, .dmg, .blockmap, latest-mac.yml) to GitHub Releases.
+its release assets (.zip, .dmg, .blockmap, latest/beta/nightly-mac.yml) to GitHub Releases.
 
 Options:
   --repo <owner/repo>     GitHub releases repository (default: $T3CODE_DESKTOP_UPDATE_REPOSITORY or ${DEFAULT_REPO})
@@ -115,7 +115,7 @@ function collectReleaseAssets(outputDir) {
     .filter(
       (entry) =>
         entry.isFile() &&
-        (/^(?:latest|nightly)-mac(?:-[^.]+)?\.yml$/.test(entry.name) ||
+        (/^(?:latest|beta|nightly)-mac(?:-[^.]+)?\.yml$/.test(entry.name) ||
           /\.(?:zip|dmg)(?:\.blockmap)?$/.test(entry.name)),
     )
     .map((entry) => NodePath.join(outputDir, entry.name))
@@ -127,7 +127,7 @@ function collectReleaseAssets(outputDir) {
   );
   if (!hasZip || !hasManifest) {
     throw new Error(
-      `Release output in ${outputDir} is missing required macOS auto-update assets (need .zip and latest-mac.yml). Found: ${assetFiles.map((f) => NodePath.basename(f)).join(", ") || "(none)"}`,
+      `Release output in ${outputDir} is missing required macOS auto-update assets (need .zip and latest/beta/nightly-mac.yml). Found: ${assetFiles.map((f) => NodePath.basename(f)).join(", ") || "(none)"}`,
     );
   }
   return assetFiles;

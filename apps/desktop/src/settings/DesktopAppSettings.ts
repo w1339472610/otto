@@ -218,7 +218,9 @@ function normalizeDesktopSettingsDocument(
   const isLegacySettings = parsed.updateChannelConfiguredByUser === undefined;
   const updateChannelConfiguredByUser =
     parsed.updateChannelConfiguredByUser === true ||
-    (isLegacySettings && Option.contains(parsedUpdateChannel, "nightly"));
+    (isLegacySettings &&
+      (Option.contains(parsedUpdateChannel, "nightly") ||
+        Option.contains(parsedUpdateChannel, "beta")));
 
   const wslBackendEnabled =
     parsed.wslBackendEnabled === true ||

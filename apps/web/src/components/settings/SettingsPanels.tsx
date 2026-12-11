@@ -441,6 +441,13 @@ function AboutVersionSection() {
                 </SelectItem>
                 <SelectItem
                   hideIndicator
+                  value="beta"
+                  disabled={nightlyDeniedBy !== undefined && selectedUpdateChannel !== "beta"}
+                >
+                  <T>Beta</T>
+                </SelectItem>
+                <SelectItem
+                  hideIndicator
                   value="nightly"
                   disabled={nightlyDeniedBy !== undefined && selectedUpdateChannel !== "nightly"}
                 >

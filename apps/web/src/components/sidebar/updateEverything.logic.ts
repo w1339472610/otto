@@ -194,7 +194,9 @@ export interface ChannelSwitchRelease {
 export const channelSwitchLabel = (channel: DesktopUpdateChannel, resolve: MessageResolver = m) =>
   channel === "nightly"
     ? resolve(msg({ context: "release track" })`Nightly`)
-    : resolve(msg({ context: "release track" })`Stable`);
+    : channel === "beta"
+      ? resolve(msg({ context: "release track" })`Beta`)
+      : resolve(msg({ context: "release track" })`Stable`);
 
 /** Stable and Nightly each build their own commits, so either can hold migrations the other lacks.
  * Crossing tracks needs proof that the target release knows every migration the database holds. */

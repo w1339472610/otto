@@ -78,14 +78,18 @@ export function parseChecksums(text: string): ReadonlyMap<string, string> {
   return checksums;
 }
 
-export type CliReleaseChannel = "stable" | "nightly" | "preview";
+export type CliReleaseChannel = "stable" | "beta" | "nightly" | "preview";
 export const CLI_RELEASE_CHANNELS: ReadonlyArray<CliReleaseChannel> = [
   "stable",
+  "beta",
   "nightly",
   "preview",
 ];
 
 export function cliReleaseChannelOf(version: string): CliReleaseChannel {
+  if (/^[^-+]+-beta(?:\.[0-9A-Za-z-]+)*$/.test(version)) {
+    return "beta";
+  }
   const channel = /^[^-+]+-(nightly|preview)\.\d{8}\.\d+$/.exec(version)?.[1];
   return channel === "nightly" || channel === "preview" ? channel : "stable";
 }
@@ -99,8 +103,10 @@ export function crossesReleaseTrack(fromVersion: string, toVersion: string): boo
 }
 
 /** The desktop update track a build belongs to. Preview builds have no feed and read as Stable. */
-export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
-  return cliReleaseChannelOf(version) === "nightly" ? "nightly" : "latest";
+export function desktopUpdateChannelOf(version: string): "latest" | "beta" | "nightly" {
+  const channel = cliReleaseChannelOf(version);
+  if (channel === "nightly" || channel === "beta") return channel;
+  return "latest";
 }
 
 /**
@@ -108,7 +114,7 @@ export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
  * its root beside the release's CLI archives.
  */
 export function updateFeedFileName(
-  channel: "latest" | "nightly",
+  channel: "latest" | "beta" | "nightly",
   platform: NodeJS.Platform,
   arch: string,
 ): string {
@@ -122,12 +128,12 @@ export function updateFeedFileName(
  * on the switch's track at least as new, since later releases only add migrations. */
 export function acceptsTrackSwitchRelease(
   found: string,
-  channel: "latest" | "nightly",
+  channel: "latest" | "beta" | "nightly",
   checked: string,
 ): boolean {
+  const expectedChannel = channel === "latest" ? "stable" : channel;
   return (
-    cliReleaseChannelOf(found) === (channel === "nightly" ? "nightly" : "stable") &&
-    compareSemverVersions(found, checked) >= 0
+    cliReleaseChannelOf(found) === expectedChannel && compareSemverVersions(found, checked) >= 0
   );
 }
 

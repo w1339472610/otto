@@ -19153,6 +19153,7 @@
   "4733aacb49df9240": "Notices for dependencies, assets, and optional tools used by Otto.",
   "e39a57514be028e9": "Consulter",
   "7c0512387c3a42ea": "Stable",
+  "f9e880ecfe39b966": "Beta",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Dernière",
   "cbf6a6bbc17e75e1": "Affiche une notification quand un autre fil se termine, échoue ou attend une réponse ou une approbation pendant que l’app est active.",
@@ -21581,6 +21582,7 @@
   "7ec0981306bb10d9": "pas d’autorisation",
   "2554fd24078d8752": "déjà en cours de mise à jour",
   "936b24e87270b744": "Nightly",
+  "1d84b636059eece1": "Beta",
   "e0b83984bb26f730": "Stable",
   "7cb1ccf72da24094": [
     "son serveur est antérieur aux vérifications de base de données ; mettez-le d’abord à jour sur ",
