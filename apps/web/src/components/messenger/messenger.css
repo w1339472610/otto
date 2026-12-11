@@ -8992,13 +8992,34 @@
     height: 20px;
   }
 
-  /* Header: leave clean space for the floating mobile sidebar trigger */
+  /* Header: frosted glass mobile bar with native back button */
   .mx-head,
   .mx-root[data-sidebar-collapsed="true"] .mx-head {
     --mx-head-left-reserve: calc(var(--workspace-controls-left, 12px) + 34px);
-    padding: 0 10px 0 12px;
+    padding: env(safe-area-inset-top) 10px 0 12px;
+    height: auto;
+    min-height: calc(52px + env(safe-area-inset-top));
     grid-template-columns: var(--mx-head-left-reserve) minmax(0, 1fr) auto;
     gap: 6px;
+    background: color-mix(in srgb, var(--mx-bg) 80%, transparent);
+    backdrop-filter: blur(22px) saturate(180%);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    border-bottom: 0.5px solid color-mix(in srgb, var(--mx-edge-default) 80%, transparent);
+  }
+
+  .mx-head[data-mobile-back="true"],
+  .mx-root[data-sidebar-collapsed="true"] .mx-head[data-mobile-back="true"] {
+    padding-left: 6px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 4px;
+  }
+
+  .mx-head[data-mobile-back="true"] .mx-head-agent-btn {
+    grid-column: 2;
+  }
+
+  .mx-head[data-mobile-back="true"] .mx-head-actions {
+    grid-column: 3;
   }
 
   .mx-head[data-sheet-open] {
@@ -9013,7 +9034,7 @@
   }
 
   .mx-head-name {
-    font-size: 14.5px;
+    font-size: 15px;
   }
 
   .mx-head-actions {
@@ -9021,9 +9042,9 @@
   }
 
   .mx-head-actions .mx-icon-btn {
-    width: 34px;
-    height: 34px;
-    border-radius: 10px;
+    width: 36px;
+    height: 36px;
+    border-radius: 999px;
   }
 
   .mx-head-pill {
@@ -9075,14 +9096,17 @@
     gap: 6px;
   }
 
-  /* Composer: crisp floating card with iOS anti-zoom font size & safe-area inset */
+  /* Composer: frosted glass floating card with iOS anti-zoom font size & safe-area inset */
   .mx-composer-tray {
-    padding: 0 10px calc(env(safe-area-inset-bottom) + 10px);
+    padding: 6px 10px calc(env(safe-area-inset-bottom) + 10px);
   }
 
   .mx-composer {
-    border-radius: 18px;
-    box-shadow: 0 4px 20px color-mix(in srgb, #000 10%, transparent);
+    border-radius: 22px;
+    background: color-mix(in srgb, var(--mx-surface, var(--background)) 82%, transparent);
+    backdrop-filter: blur(22px) saturate(180%);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    box-shadow: 0 6px 24px -6px color-mix(in srgb, #000 14%, transparent);
   }
 
   .mx-composer-editor-content,
@@ -9094,7 +9118,7 @@
     left: 10px;
     width: calc(100% - 20px);
     max-height: 50dvh;
-    border-radius: 14px;
+    border-radius: 16px;
   }
 
   /* Full-screen push drawers: cover the z-50 mobile sidebar trigger cleanly */
@@ -9120,9 +9144,12 @@
   .mx-media-head,
   .mx-botset-top {
     padding-top: env(safe-area-inset-top);
-    min-height: calc(var(--mx-head-h) + env(safe-area-inset-top));
+    min-height: calc(52px + env(safe-area-inset-top));
     padding-left: 8px;
     padding-right: 12px;
+    background: color-mix(in srgb, var(--mx-bg) 82%, transparent);
+    backdrop-filter: blur(22px) saturate(180%);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
   }
 
   /* Bottom sheet backdrop & native sheet presentation */

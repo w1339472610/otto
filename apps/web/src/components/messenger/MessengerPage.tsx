@@ -22,6 +22,8 @@ import { useEnvironmentProviders, usePrimaryEnvironmentId } from "~/state/enviro
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
 import { SidebarInset, useSidebar } from "../ui/sidebar";
+import { MobileSpaceList } from "../mobile/MobileSpaceList";
+import { MobileTabDock } from "../mobile/MobileTabDock";
 import { AssistantsDrawer } from "./AssistantsDrawer";
 import { ChannelMediaDrawer } from "./ChannelMediaDrawer";
 import { ChannelSearchDrawer } from "./ChannelSearchDrawer";
@@ -139,7 +141,7 @@ function patchMessage(
  */
 export function MessengerPage(props: {
   readonly search: MessengerSearch;
-  readonly onSearch: (next: MessengerSearch) => void;
+  readonly onSearch: (next: MessengerSearch, options?: { readonly replace?: boolean }) => void;
   readonly background?: boolean;
   readonly hidden?: boolean;
 }) {
@@ -247,12 +249,15 @@ export function MessengerPage(props: {
     timers.current.push(timer);
   };
 
-  const go = (next: MessengerSearch) => {
+  const go = (next: MessengerSearch, options?: { readonly replace?: boolean }) => {
     setSessionTarget(null);
     setDrawerExpanded(false);
     setSettingsAssistantId(null);
     if (next.channel) setLastRoomId(next.channel);
-    props.onSearch({ ...(search.mock !== undefined ? { mock: search.mock } : {}), ...next });
+    props.onSearch(
+      { ...(search.mock !== undefined ? { mock: search.mock } : {}), ...next },
+      options,
+    );
   };
 
   const savedRoomId = search.channel ?? ui.lastRoomId;
@@ -281,12 +286,26 @@ export function MessengerPage(props: {
 
   const lastSeqInRoom = space !== null && room !== undefined ? roomLatestSeq(space, room.id) : 0;
 
+  const mobileListMode =
+    sidebarIsMobile &&
+    search.channel === undefined &&
+    search.thread === undefined &&
+    search.chain === undefined &&
+    search.tasks !== "1" &&
+    search.settings !== "1" &&
+    search.media !== "1" &&
+    search.summary !== "1" &&
+    search.timeline !== "1" &&
+    search.search !== "1" &&
+    sessionTarget === null;
+
   const lastReadRef = useRef<string>("");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- marks the open channel read on the server when unread messages are viewed
   useEffect(() => {
     if (
       background ||
       hidden ||
+      mobileListMode ||
       isMock ||
       room === undefined ||
       room.unread === 0 ||
@@ -303,7 +322,7 @@ export function MessengerPage(props: {
           lastReadRef.current = "";
         }
       });
-  }, [background, hidden, isMock, room, lastSeqInRoom, botSpace]);
+  }, [background, hidden, mobileListMode, isMock, room, lastSeqInRoom, botSpace]);
 
   const root =
     space !== null && search.thread !== undefined
@@ -436,13 +455,17 @@ export function MessengerPage(props: {
 
   if (space === null) {
     return (
-      <SidebarInset className="h-dvh! min-h-0! overflow-hidden" inert={background}>
+      <SidebarInset
+        className={cn("h-dvh! min-h-0! overflow-hidden", hidden && "hidden")}
+        inert={background || hidden}
+      >
         <div className="mx-root">
           <div className="mx-empty" style={{ flex: 1 }}>
             <span>
               {botSpace.error !== null ? `连接空间失败：${botSpace.error}` : "正在连接空间…"}
             </span>
           </div>
+          {sidebarIsMobile && !hidden ? <MobileTabDock activeTab="space" /> : null}
         </div>
       </SidebarInset>
     );
@@ -475,15 +498,19 @@ export function MessengerPage(props: {
           });
         }
       }
-      go({ channel: roomId });
+      go({ channel: roomId }, sidebarIsMobile ? { replace: false } : undefined);
     },
     openThread(roomId, seq) {
-      go({ channel: roomId, thread: seq });
+      go({ channel: roomId, thread: seq }, sidebarIsMobile ? { replace: false } : undefined);
     },
     openQuoteChain(roomId, seq) {
-      go({ channel: roomId, chain: seq });
+      go({ channel: roomId, chain: seq }, sidebarIsMobile ? { replace: false } : undefined);
     },
     closePanel() {
+      if (sidebarIsMobile && search.channel === undefined) {
+        go({});
+        return;
+      }
       go(room === undefined ? {} : { channel: room.id });
     },
     openTasks() {
@@ -1110,6 +1137,59 @@ export function MessengerPage(props: {
     },
   };
 
+  const handleMobileCreateChannel = (name: string, memberIds: ReadonlyArray<string>) => {
+    if (isMock) {
+      const id = `ch-${Date.now().toString(36)}`;
+      updateMockSpace((current) => ({
+        ...current,
+        rooms: [
+          {
+            id,
+            kind: "channel",
+            title: name,
+            members: [ME, ...memberIds],
+            lastAt: Date.now(),
+            unread: 0,
+          },
+          ...current.rooms,
+        ],
+      }));
+      go({ channel: id }, { replace: false });
+      flash(`已创建频道「${name}」`);
+      return;
+    }
+    void botSpace.command({ type: "createChannel", name, memberIds }).then((err) => {
+      if (err !== null) flash(err);
+      else flash(`已创建频道「${name}」`);
+    });
+  };
+
+  if (mobileListMode) {
+    return (
+      <FlashContext.Provider value={flash}>
+        <SidebarInset
+          className={cn("h-dvh! min-h-0! overflow-hidden", hidden && "hidden")}
+          inert={background || hidden}
+        >
+          <MobileSpaceList
+            space={space}
+            now={now}
+            demo={isMock}
+            onOpenRoom={(roomId) => actions.openRoom(roomId)}
+            onCreateChannel={handleMobileCreateChannel}
+            onCreateAssistant={() => go({ settings: "1", create: "assistant" }, { replace: false })}
+            onOpenAssistantsSettings={() => go({ settings: "1" }, { replace: false })}
+          />
+          {toast !== null && (
+            <div className="mx-toast" key={toast.at} role="status">
+              {toast.text}
+            </div>
+          )}
+        </SidebarInset>
+      </FlashContext.Provider>
+    );
+  }
+
   if (room === undefined) return null;
 
   const hasDrawer = showingSession || panel !== "none";
@@ -1156,14 +1236,20 @@ export function MessengerPage(props: {
                 activeThreadSeq={panel === "thread" ? root?.seq : undefined}
                 hasDrawer={hasDrawer}
                 rightPanelOpen={globalRightPanelOpen}
-                showRightPanelToggle={!inlineRightPanelOpen && globalPanelRef !== null}
+                showRightPanelToggle={
+                  !sidebarIsMobile && !inlineRightPanelOpen && globalPanelRef !== null
+                }
                 rightPanelShortcutLabel={rightPanelShortcutLabel}
                 botSpace={botSpace}
                 providers={providers}
+                {...(sidebarIsMobile ? { onBackToList: () => go({}, { replace: false }) } : {})}
                 onToggleSettings={() =>
                   panel === "settings"
                     ? actions.closePanel()
-                    : go({ channel: room.id, settings: "1" })
+                    : go(
+                        { channel: room.id, settings: "1" },
+                        sidebarIsMobile ? { replace: false } : undefined,
+                      )
                 }
                 onToggleMedia={() =>
                   panel === "media" ? actions.closePanel() : go({ channel: room.id, media: "1" })
@@ -1352,6 +1438,7 @@ export function MessengerPage(props: {
               {!showingSession &&
                 panel === "settings" &&
                 (room.kind === "channel" &&
+                search.channel !== undefined &&
                 search.create !== "assistant" &&
                 settingsAssistantId === null ? (
                   <ChannelSettingsDrawer

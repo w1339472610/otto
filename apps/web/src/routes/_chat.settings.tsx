@@ -2,9 +2,12 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { Outlet, createFileRoute, redirect, useLocation, useRouter } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { RotateCcwIcon } from "lucide-react";
+import { ChevronLeftIcon, RotateCcwIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { MobileSettingsList } from "../components/mobile/MobileSettingsList";
+import { setMobileSettingsView, useMobileSettingsView } from "../components/mobile/mobileNavStore";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
@@ -138,6 +141,8 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
 
 function SettingsContentLayout() {
   const gt = useGT();
+  const isMobile = useMediaQuery("max-md");
+  const mobileSettingsView = useMobileSettingsView();
   const contentArea = workspaceAreaProps("settings", 1, gt`Settings content`);
   const navPathname = useLocation({ select: (location) => location.pathname });
   const pathname = useRenderedSettingsPathname();
@@ -148,12 +153,40 @@ function SettingsContentLayout() {
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
 
+  if (isMobile && mobileSettingsView === "list") {
+    return (
+      <AppRouteModal label={gt`Settings`}>
+        <MobileSettingsList />
+      </AppRouteModal>
+    );
+  }
+
   return (
     <AppRouteModal label={gt`Settings`}>
       <div className="relative flex min-h-0 flex-1">
-        <SettingsSidebarNav pathname={navPathname} />
+        {!isMobile ? <SettingsSidebarNav pathname={navPathname} /> : null}
         <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
+          <header
+            data-inset-managed={isMobile ? "true" : undefined}
+            className={
+              isMobile
+                ? "mobile-glass-header flex h-13 shrink-0 items-center gap-1 pr-2.5 pl-1.5"
+                : "flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2"
+            }
+          >
+            {isMobile ? (
+              <button
+                type="button"
+                aria-label={gt`Back to settings`}
+                onClick={() => setMobileSettingsView("list")}
+                className="flex h-9 shrink-0 items-center gap-0.5 rounded-full pr-2 pl-1 text-sm font-medium text-muted-foreground transition-colors active:bg-foreground/[0.06] active:text-foreground"
+              >
+                <ChevronLeftIcon className="size-5" />
+                <span>
+                  <T>Settings</T>
+                </span>
+              </button>
+            ) : null}
             <SettingsBreadcrumb pathname={pathname} />
             <div className="ms-auto flex shrink-0 items-center gap-1">
               {pathname === "/settings/general" ? (
@@ -161,7 +194,7 @@ function SettingsContentLayout() {
                   onRestored={() => setRestoreSignal((value) => value + 1)}
                 />
               ) : null}
-              <AppRouteModalClose />
+              {!isMobile ? <AppRouteModalClose /> : null}
             </div>
           </header>
           <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">

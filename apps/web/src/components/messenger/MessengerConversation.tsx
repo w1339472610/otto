@@ -1,6 +1,7 @@
 import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
 import {
   ArrowDownIcon,
+  ChevronLeftIcon,
   MessageSquareIcon,
   PanelRightIcon,
   SearchIcon,
@@ -96,6 +97,7 @@ export function MessengerConversation(props: {
   readonly onToggleTimeline?: (() => void) | undefined;
   readonly onToggleSearch?: (() => void) | undefined;
   readonly onToggleRightPanel: () => void;
+  readonly onBackToList?: (() => void) | undefined;
   readonly onFocusMessageRef?: ((focus: (seq: number) => void) => void) | undefined;
   readonly onRestoreDraftRef?: ((restore: (text: string) => boolean) => void) | undefined;
   /** The page runs on made-up content; the header says so. */
@@ -457,7 +459,21 @@ export function MessengerConversation(props: {
       ref={convMainRef}
       data-focus-inline={focusInlineVisible ? "true" : undefined}
     >
-      <header ref={headerRef} className={isElectron ? "mx-head drag-region" : "mx-head"}>
+      <header
+        ref={headerRef}
+        className={isElectron ? "mx-head drag-region" : "mx-head"}
+        data-mobile-back={props.onBackToList !== undefined ? "true" : undefined}
+      >
+        {props.onBackToList !== undefined ? (
+          <button
+            type="button"
+            className="mx-icon-btn mx-mobile-back-btn"
+            aria-label="返回列表"
+            onClick={props.onBackToList}
+          >
+            <ChevronLeftIcon className="size-5" />
+          </button>
+        ) : null}
         <button
           type="button"
           className="mx-head-agent-btn"

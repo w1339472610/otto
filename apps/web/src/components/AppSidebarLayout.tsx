@@ -58,7 +58,7 @@ import {
 } from "./messenger/messengerUiStore";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe, SidebarChromeHeader } from "./sidebar/SidebarChrome";
-import { isAppModalPage, useIsBotMode } from "./sidebar/mainAppLocation";
+import { isAppModalPage, isSidebarUtilityPage, useIsBotMode } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import {
   clampThreadSidebarWidth,
@@ -342,10 +342,12 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
 function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const gt = useGT();
   const router = useRouter();
-  const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const usagePageOpen = pathname === "/usage";
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { toggleSidebar } = useSidebar();
+  const { isMobile, toggleSidebar } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
+  const hideForMobileNativeNav = isMobile && !isSidebarUtilityPage(pathname);
   const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
     context: { usagePageOpen },
   });
@@ -410,7 +412,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       ref={appShellCommandsRef}
       className={cn(
         "pointer-events-none fixed left-[calc(var(--workspace-controls-left)+var(--sidebar-rail-w,0px))] top-[var(--workspace-controls-top)] z-50 ml-px flex h-[var(--workspace-topbar-height)] items-center",
-        mobileSidebarSheetMounted && "hidden",
+        (mobileSidebarSheetMounted || hideForMobileNativeNav) && "hidden",
       )}
       data-sidebar-control=""
     >

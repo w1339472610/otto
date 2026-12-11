@@ -10,8 +10,9 @@ import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
 import { HostedEmptyState } from "../components/HostedEmptyState";
+import { MobileSessionsList } from "../components/mobile/MobileSessionsList";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
-import { SidebarInset } from "../components/ui/sidebar";
+import { SidebarInset, useSidebarMobile } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
@@ -26,6 +27,7 @@ function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
   const { mode } = Route.useSearch();
   const { environments, isReady } = useEnvironments();
+  const { isMobile } = useSidebarMobile();
   const navigate = useNavigate();
 
   const shouldRedirectToSpace =
@@ -44,6 +46,10 @@ function ChatIndexRouteView() {
     if (!isReady) return null;
     if (environments.length === 0) return <HostedEmptyState />;
     if (shouldRedirectToSpace) return null;
+  }
+
+  if (isMobile) {
+    return <MobileSessionsList />;
   }
 
   return <IndexDraftLanding />;

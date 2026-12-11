@@ -91,8 +91,13 @@ function ChatRouteLayout() {
             search={activeSpaceSearch}
             background={modalOpen || shownSpaceSearch === null}
             hidden={shownSpaceSearch === null}
-            onSearch={(next) =>
-              void navigate({ to: "/space", search: next, replace: true, resetScroll: false })
+            onSearch={(next, options) =>
+              void navigate({
+                to: "/space",
+                search: next,
+                replace: options?.replace ?? true,
+                resetScroll: false,
+              })
             }
           />
         ) : null}
