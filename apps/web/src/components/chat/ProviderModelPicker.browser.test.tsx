@@ -17,6 +17,7 @@ import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
 it("keeps each registry image when adding a model from another ACP agent", async () => {
+  await page.viewport(1280, 800);
   const icons = [
     "https://cdn.agentclientprotocol.com/registry/icons/picker-explicit.svg",
     "https://cdn.agentclientprotocol.com/registry/v1/latest/picker-by-id.svg",
@@ -97,6 +98,7 @@ it("keeps each registry image when adding a model from another ACP agent", async
 });
 
 it("keeps a docked picker open after a pick and hands focus to that model's effort", async () => {
+  await page.viewport(1280, 800);
   const instanceId = ProviderInstanceId.make("codex");
   const entries = deriveProviderInstanceEntries([
     {
@@ -178,6 +180,7 @@ it("keeps a docked picker open after a pick and hands focus to that model's effo
 });
 
 it("lists a model reported twice by one provider once, with contiguous jump shortcuts", async () => {
+  await page.viewport(1280, 800);
   const instanceId = ProviderInstanceId.make("claude");
   const entries = deriveProviderInstanceEntries([
     {
@@ -245,6 +248,7 @@ it("lists a model reported twice by one provider once, with contiguous jump shor
 });
 
 it("opens on the active provider when every favorite belongs to a disabled provider", async () => {
+  await page.viewport(1280, 800);
   const entries = deriveProviderInstanceEntries(
     ["Codex", "Claude"].map((name) => ({
       instanceId: ProviderInstanceId.make(name.toLowerCase()),
@@ -288,6 +292,7 @@ it("opens on the active provider when every favorite belongs to a disabled provi
 });
 
 it("keeps the touch keyboard down while choosing a provider", async () => {
+  await page.viewport(1280, 800);
   const entries = deriveProviderInstanceEntries(
     ["Codex", "Claude"].map((name) => ({
       instanceId: ProviderInstanceId.make(name.toLowerCase()),
@@ -345,6 +350,7 @@ it("keeps the touch keyboard down while choosing a provider", async () => {
 });
 
 it("opens the next provider's tooltip at once while moving down the picker sidebar", async () => {
+  await page.viewport(1280, 800);
   const entries = deriveProviderInstanceEntries(
     ["Codex", "Claude"].map((name) => ({
       instanceId: ProviderInstanceId.make(name.toLowerCase()),
@@ -386,4 +392,85 @@ it("opens the next provider's tooltip at once while moving down the picker sideb
   await userEvent.hover(second);
   await act(() => vi.advanceTimersByTime(1));
   expect(second.element()).toHaveAttribute("data-popup-open");
+});
+
+it("renders MobileModelPickerSheet on mobile viewports with favorites, providers, and bottom search", async () => {
+  await page.viewport(390, 844);
+  const entries = deriveProviderInstanceEntries(
+    ["Codex", "Claude"].map((name) => ({
+      instanceId: ProviderInstanceId.make(name.toLowerCase()),
+      driver: ProviderDriverKind.make(name === "Codex" ? "codex" : "claudeAgent"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready" as const,
+      auth: { status: "authenticated" as const },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [
+        {
+          slug: `${name.toLowerCase()}-default`,
+          name: `${name} Default`,
+          isDefault: true,
+          isCustom: false,
+          capabilities: {},
+        },
+        {
+          slug: `${name.toLowerCase()}-pro`,
+          name: `${name} Pro`,
+          isCustom: false,
+          capabilities: {},
+        },
+      ],
+      slashCommands: [],
+      skills: [],
+    })),
+  );
+  const [codex] = entries;
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    favorites: [{ provider: codex!.instanceId, model: "codex-pro" }],
+  });
+  using _settings = {
+    [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
+  };
+
+  const options = new Map(entries.map((entry) => [entry.instanceId, entry.models]));
+  function MobilePicker() {
+    const [selected, setSelected] = useState({
+      instanceId: codex!.instanceId,
+      model: "codex-default",
+    });
+    return (
+      <>
+        <output aria-label="Selected model">{selected.model}</output>
+        <ProviderModelPicker
+          environmentId={null}
+          activeInstanceId={selected.instanceId}
+          model={selected.model}
+          lockedProvider={null}
+          instanceEntries={entries}
+          modelOptionsByInstance={options}
+          triggerAriaLabel="Choose model"
+          onInstanceModelChange={(instanceId, model) => setSelected({ instanceId, model })}
+        />
+      </>
+    );
+  }
+
+  await using screen = await render(<MobilePicker />);
+  await screen.getByRole("button", { name: "Choose model" }).click();
+
+  await expect.element(page.getByRole("heading", { name: "Select model" })).toBeVisible();
+  await expect.element(page.getByPlaceholder("Find a model")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Favorites/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Claude/ })).toBeVisible();
+
+  await page.getByPlaceholder("Find a model").fill("Claude Pro");
+  await expect.element(page.getByRole("option", { name: /Claude Pro/ })).toBeVisible();
+  await page.getByRole("option", { name: /Claude Pro/ }).click();
+
+  await expect
+    .element(screen.getByRole("status", { name: "Selected model" }))
+    .toHaveTextContent("claude-pro");
+  await expect.element(page.getByPlaceholder("Find a model")).not.toBeInTheDocument();
 });

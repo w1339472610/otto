@@ -1261,3 +1261,49 @@ it("highlights @我 inline inside assistant markdown replies and marks the bubbl
   expect(userPills[0]?.textContent).toBe("@我");
   expect(screen.container.querySelector("code")?.textContent).toBe("@我");
 });
+
+it("hides the desktop hover bar on mobile and opens the bottom action sheet on touch long press", async () => {
+  const previousViewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(390, 844);
+  try {
+    const actions = makeActions();
+    await using screen = await render(
+      <div className="mx-root" data-mobile-layout="true" style={{ width: 390 }}>
+        <style>{appStyles}</style>
+        <div className="mx-scroll-inner">
+          <MessageItem
+            space={space}
+            message={message}
+            now={2_000}
+            userName="你"
+            actions={actions}
+            onOpenThread={vi.fn()}
+          />
+        </div>
+      </div>,
+      { router: false },
+    );
+
+    const msgEl = screen.container.querySelector<HTMLElement>(".mx-msg")!;
+    const hoverBar = screen.container.querySelector<HTMLElement>(".mx-acts")!;
+    expect(getComputedStyle(hoverBar).display).toBe("none");
+
+    msgEl.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: "touch",
+        clientX: 120,
+        clientY: 120,
+      }),
+    );
+
+    const likeButton = page.getByRole("button", { name: "赞" });
+    await expect.element(likeButton).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "复制文字" })).toBeVisible();
+    await userEvent.click(likeButton);
+    expect(actions.toggleReaction).toHaveBeenCalledWith(room.id, message.seq, "赞");
+  } finally {
+    await page.viewport(previousViewport.width, previousViewport.height);
+  }
+});

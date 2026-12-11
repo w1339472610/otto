@@ -4,11 +4,15 @@ import {
   HashIcon,
   MenuIcon,
   MessageSquareIcon,
+  PinIcon,
+  PinOffIcon,
   PlusIcon,
+  RotateCcwIcon,
   SearchIcon,
+  Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
@@ -25,7 +29,15 @@ import {
 } from "../messenger/messengerModel";
 import { MobileBottomSheet, MobileBottomSheetItem } from "./MobileBottomSheet";
 import { MobileLeftDrawer } from "./MobileLeftDrawer";
-import { useMobilePinnedRoomIds } from "./mobileNavStore";
+import {
+  dismissMobileRoom,
+  restoreAllMobileRooms,
+  restoreMobileRoom,
+  toggleMobilePinnedRoom,
+  useMobileDismissedRooms,
+  useMobilePinnedRoomIds,
+} from "./mobileNavStore";
+import { MobileSwipeableRow } from "./MobileSwipeableRow";
 import { MobileTabDock } from "./MobileTabDock";
 import { countSpaceWaitingItems } from "./MobileTasksTab";
 
@@ -63,9 +75,16 @@ function MobileSpaceRoomRow(props: {
   readonly now: number;
   readonly status: "working" | "waiting" | "idle";
   readonly showSeparator: boolean;
+  readonly isPinned: boolean;
+  readonly isSwipeOpen: boolean;
+  readonly onSwipeOpenChange: (open: boolean) => void;
+  readonly onSwipeStart: () => void;
+  readonly onTogglePin: () => void;
+  readonly onRemove: () => void;
   readonly onOpen: () => void;
 }) {
   const { space, room, now, status } = props;
+  const gt = useGT();
   const assistant = assistantOf(space, room.assistantId);
   const preview = roomPreview(space, room);
   const timeLabel = listTime(roomLatestTimestamp(space, room), now);
@@ -76,54 +95,91 @@ function MobileSpaceRoomRow(props: {
       {props.showSeparator ? (
         <div className="mr-4 ml-[72px] h-px bg-border/60" aria-hidden="true" />
       ) : null}
-      <button
-        type="button"
-        onClick={props.onOpen}
-        className="flex w-full items-center gap-3.5 px-4 py-3.5 text-left transition-colors active:bg-foreground/[0.04]"
+      <MobileSwipeableRow
+        isOpen={props.isSwipeOpen}
+        onOpenChange={props.onSwipeOpenChange}
+        onSwipeStart={props.onSwipeStart}
+        primaryAction={{
+          key: "remove",
+          label: gt`Remove`,
+          accessibilityLabel: gt`Remove ${{ room: room.title }}`,
+          tone: "danger",
+          icon: <Trash2Icon className="size-4" />,
+          onPress: props.onRemove,
+        }}
+        secondaryAction={{
+          key: "pin",
+          label: props.isPinned ? gt`Unpin` : gt`Pin`,
+          accessibilityLabel: props.isPinned
+            ? gt`Unpin ${{ room: room.title }}`
+            : gt`Pin ${{ room: room.title }}`,
+          tone: "secondary",
+          icon: props.isPinned ? <PinOffIcon className="size-4" /> : <PinIcon className="size-4" />,
+          onPress: props.onTogglePin,
+        }}
       >
-        <div className="shrink-0">
-          {room.kind === "channel" ? (
-            <RoomFace size={44} room={room} assistants={space.assistants} />
-          ) : (
-            <AssistantFace assistant={assistant} size={44} working={status === "working"} />
-          )}
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="truncate text-base font-semibold text-foreground">{room.title}</span>
-            {timeLabel ? (
-              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                {timeLabel}
-              </span>
-            ) : null}
-          </div>
-          <div className="mt-1 flex items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              {status === "working" ? (
-                <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
-              ) : status === "waiting" ? (
-                <span
-                  className="size-1.5 shrink-0 rounded-full bg-warning-foreground"
-                  aria-hidden="true"
-                />
-              ) : null}
-              <span className="truncate text-sm text-muted-foreground">
-                {unreadMentions > 0 ? (
-                  <span className="font-semibold text-warning-foreground">
-                    <T>[@me]</T>{" "}
+        {({ isOpen, close }) => (
+          <button
+            type="button"
+            onClick={() => {
+              if (isOpen) {
+                close();
+                return;
+              }
+              props.onOpen();
+            }}
+            className="flex w-full items-center gap-3.5 bg-background px-4 py-3.5 text-left transition-colors active:bg-foreground/[0.04]"
+          >
+            <div className="shrink-0">
+              {room.kind === "channel" ? (
+                <RoomFace size={44} room={room} assistants={space.assistants} />
+              ) : (
+                <AssistantFace assistant={assistant} size={44} working={status === "working"} />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="truncate text-base font-semibold text-foreground">
+                  {room.title}
+                </span>
+                {timeLabel ? (
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                    {timeLabel}
                   </span>
                 ) : null}
-                {preview}
-              </span>
+              </div>
+              <div className="mt-1 flex items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  {status === "working" ? (
+                    <span
+                      className="size-1.5 shrink-0 rounded-full bg-primary"
+                      aria-hidden="true"
+                    />
+                  ) : status === "waiting" ? (
+                    <span
+                      className="size-1.5 shrink-0 rounded-full bg-warning-foreground"
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                  <span className="truncate text-sm text-muted-foreground">
+                    {unreadMentions > 0 ? (
+                      <span className="font-semibold text-warning-foreground">
+                        <T>[@me]</T>{" "}
+                      </span>
+                    ) : null}
+                    {preview}
+                  </span>
+                </div>
+                {room.unread > 0 ? (
+                  <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-3xs font-semibold text-primary-foreground tabular-nums">
+                    {room.unread > 99 ? "99+" : room.unread}
+                  </span>
+                ) : null}
+              </div>
             </div>
-            {room.unread > 0 ? (
-              <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-3xs font-semibold text-primary-foreground tabular-nums">
-                {room.unread > 99 ? "99+" : room.unread}
-              </span>
-            ) : null}
-          </div>
-        </div>
-      </button>
+          </button>
+        )}
+      </MobileSwipeableRow>
     </div>
   );
 }
@@ -176,6 +232,7 @@ export function MobileSpaceList(props: {
   const primaryEnv =
     environments.find((env) => env.environmentId === primaryEnvironmentId) ?? environments[0];
   const pinnedRoomIds = useMobilePinnedRoomIds();
+  const dismissedRooms = useMobileDismissedRooms();
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -183,6 +240,40 @@ export function MobileSpaceList(props: {
   const [filter, setFilter] = useState<MobileSpaceFilter>("all");
   const [createSheetOpen, setCreateSheetOpen] = useState(false);
   const [creatingChannel, setCreatingChannel] = useState(false);
+  const [openSwipeRoomId, setOpenSwipeRoomId] = useState<string | null>(null);
+  const [undoRemoved, setUndoRemoved] = useState<{
+    readonly roomId: string;
+    readonly title: string;
+  } | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the auto-dismiss undo timer on unmount
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current !== null) {
+        window.clearTimeout(undoTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleOpenRoom = (roomId: string) => {
+    setOpenSwipeRoomId(null);
+    restoreMobileRoom(roomId);
+    props.onOpenRoom(roomId);
+  };
+
+  const handleRemoveRoom = (room: MxRoom) => {
+    setOpenSwipeRoomId(null);
+    dismissMobileRoom(room.id, roomLatestTimestamp(space, room));
+    setUndoRemoved({ roomId: room.id, title: room.title });
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+    }
+    undoTimerRef.current = window.setTimeout(() => {
+      undoTimerRef.current = null;
+      setUndoRemoved(null);
+    }, 4500);
+  };
 
   const needle = query.trim().toLowerCase();
   const matches = (value: string) => needle === "" || value.toLowerCase().includes(needle);
@@ -190,9 +281,18 @@ export function MobileSpaceList(props: {
   const sortedRooms = [...space.rooms].toSorted(
     (left, right) => roomLatestTimestamp(space, right) - roomLatestTimestamp(space, left),
   );
-  const unreadRoomCount = sortedRooms.filter((room) => room.unread > 0).length;
+  const isRoomDismissed = (room: MxRoom) => {
+    const dismissedAt = dismissedRooms[room.id];
+    if (dismissedAt === undefined) return false;
+    if (room.unread > 0) return false;
+    return roomLatestTimestamp(space, room) <= dismissedAt;
+  };
+  const visibleRooms = needle !== "" ? sortedRooms : sortedRooms.filter((r) => !isRoomDismissed(r));
+  const hiddenRoomCount =
+    sortedRooms.length - sortedRooms.filter((r) => !isRoomDismissed(r)).length;
+  const unreadRoomCount = visibleRooms.filter((room) => room.unread > 0).length;
 
-  const filteredRooms = sortedRooms.filter((room) => {
+  const filteredRooms = visibleRooms.filter((room) => {
     if (filter === "dm" && room.kind !== "dm") return false;
     if (filter === "channel" && room.kind !== "channel") return false;
     if (filter === "unread" && room.unread <= 0) return false;
@@ -200,10 +300,10 @@ export function MobileSpaceList(props: {
   });
 
   const explicitPinnedRooms = pinnedRoomIds
-    .map((id) => sortedRooms.find((room) => room.id === id))
+    .map((id) => visibleRooms.find((room) => room.id === id))
     .filter((room): room is MxRoom => room !== undefined);
   const pinnedStripRooms =
-    explicitPinnedRooms.length > 0 ? explicitPinnedRooms.slice(0, 4) : sortedRooms.slice(0, 4);
+    explicitPinnedRooms.length > 0 ? explicitPinnedRooms.slice(0, 4) : visibleRooms.slice(0, 4);
   const showPinnedStrip = needle === "" && filter === "all" && pinnedStripRooms.length >= 2;
 
   const activeRooms: Array<{ room: MxRoom; status: "working" | "waiting" }> = [];
@@ -333,7 +433,12 @@ export function MobileSpaceList(props: {
         ) : null}
       </header>
 
-      <div className="mobile-dock-spacer min-h-0 flex-1 overflow-y-auto">
+      <div
+        className="mobile-dock-spacer min-h-0 flex-1 overflow-y-auto"
+        onScroll={() => {
+          if (openSwipeRoomId !== null) setOpenSwipeRoomId(null);
+        }}
+      >
         <div className="flex items-center gap-2 overflow-x-auto px-4 pt-1 pb-3">
           <button
             type="button"
@@ -388,7 +493,7 @@ export function MobileSpaceList(props: {
                   <button
                     key={`pin-${room.id}`}
                     type="button"
-                    onClick={() => props.onOpenRoom(room.id)}
+                    onClick={() => handleOpenRoom(room.id)}
                     className="mobile-subtle-card flex flex-col items-center gap-2 rounded-3xl px-1.5 py-3 transition-transform active:scale-95"
                   >
                     <span className="relative flex items-center justify-center">
@@ -448,7 +553,24 @@ export function MobileSpaceList(props: {
                     now={now}
                     status={status}
                     showSeparator={index > 0}
-                    onOpen={() => props.onOpenRoom(room.id)}
+                    isPinned={pinnedRoomIds.includes(room.id)}
+                    isSwipeOpen={openSwipeRoomId === room.id}
+                    onSwipeOpenChange={(open) =>
+                      setOpenSwipeRoomId((current) =>
+                        open ? room.id : current === room.id ? null : current,
+                      )
+                    }
+                    onSwipeStart={() =>
+                      setOpenSwipeRoomId((current) =>
+                        current !== null && current !== room.id ? null : current,
+                      )
+                    }
+                    onTogglePin={() => {
+                      setOpenSwipeRoomId(null);
+                      toggleMobilePinnedRoom(room.id);
+                    }}
+                    onRemove={() => handleRemoveRoom(room)}
+                    onOpen={() => handleOpenRoom(room.id)}
                   />
                 ))}
               </section>
@@ -472,7 +594,24 @@ export function MobileSpaceList(props: {
                     now={now}
                     status="idle"
                     showSeparator={index > 0}
-                    onOpen={() => props.onOpenRoom(room.id)}
+                    isPinned={pinnedRoomIds.includes(room.id)}
+                    isSwipeOpen={openSwipeRoomId === room.id}
+                    onSwipeOpenChange={(open) =>
+                      setOpenSwipeRoomId((current) =>
+                        open ? room.id : current === room.id ? null : current,
+                      )
+                    }
+                    onSwipeStart={() =>
+                      setOpenSwipeRoomId((current) =>
+                        current !== null && current !== room.id ? null : current,
+                      )
+                    }
+                    onTogglePin={() => {
+                      setOpenSwipeRoomId(null);
+                      toggleMobilePinnedRoom(room.id);
+                    }}
+                    onRemove={() => handleRemoveRoom(room)}
+                    onOpen={() => handleOpenRoom(room.id)}
                   />
                 ))}
               </section>
@@ -488,20 +627,54 @@ export function MobileSpaceList(props: {
                     key={assistant.id}
                     assistant={assistant}
                     showSeparator={index > 0}
-                    onOpen={() => props.onOpenRoom(`dm-${assistant.id}`)}
+                    onOpen={() => handleOpenRoom(`dm-${assistant.id}`)}
                   />
                 ))}
               </section>
+            ) : null}
+
+            {needle === "" && hiddenRoomCount > 0 ? (
+              <div className="flex justify-center px-4 pt-5 pb-2">
+                <button
+                  type="button"
+                  onClick={() => restoreAllMobileRooms()}
+                  className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors active:bg-foreground/[0.06] active:text-foreground"
+                >
+                  <RotateCcwIcon className="size-3.5" />
+                  <span>{gt`Restore ${{ count: hiddenRoomCount }} removed`}</span>
+                </button>
+              </div>
             ) : null}
           </div>
         )}
       </div>
 
+      {undoRemoved !== null ? (
+        <div className="mobile-undo-bar pointer-events-none fixed inset-x-0 z-50 flex justify-center px-4 md:hidden">
+          <div
+            role="status"
+            className="mobile-glass-dock-pill pointer-events-auto flex items-center gap-3 rounded-full py-2 pr-2.5 pl-4 text-sm text-foreground"
+          >
+            <span className="max-w-52 truncate">{gt`Removed ${{ room: undoRemoved.title }}`}</span>
+            <button
+              type="button"
+              onClick={() => {
+                restoreMobileRoom(undoRemoved.roomId);
+                setUndoRemoved(null);
+              }}
+              className="rounded-full bg-primary/15 px-3 py-1 text-xs font-semibold text-primary active:opacity-75"
+            >
+              <T>Undo</T>
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <MobileLeftDrawer
         open={drawerOpen}
         onOpenChange={setDrawerOpen}
         assistants={space.assistants}
-        onOpenAssistantRoom={(assistantId) => props.onOpenRoom(`dm-${assistantId}`)}
+        onOpenAssistantRoom={(assistantId) => handleOpenRoom(`dm-${assistantId}`)}
         onOpenAssistantsSettings={props.onOpenAssistantsSettings}
         onPrimaryCreate={() => setCreateSheetOpen(true)}
         primaryCreateLabel={gt`New`}

@@ -270,6 +270,7 @@ function Picker() {
 }
 
 it("closes the nested Permissions menu when composer.effort moves focus to effort", async () => {
+  await page.viewport(1280, 800);
   await using screen = await render(<Picker />);
   const trigger = screen.getByRole("button", { name: "Choose model" });
   await userEvent.click(trigger);
@@ -292,6 +293,7 @@ it("closes the nested Permissions menu when composer.effort moves focus to effor
 });
 
 it("closes the nested Permissions menu on Tab and returns focus to its trigger", async () => {
+  await page.viewport(1280, 800);
   await using screen = await render(<Picker />);
   await userEvent.click(screen.getByRole("button", { name: "Choose model" }));
   const permissionsTrigger = page.getByRole("button", { name: "Permissions: Full access" });

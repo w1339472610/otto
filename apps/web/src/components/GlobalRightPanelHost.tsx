@@ -92,7 +92,8 @@ export function GlobalRightPanelHost(props: {
   const gt = useGT();
   const messages = useMessages();
   const pathname = useLocation({ select: (location) => location.pathname });
-  const suppressGlobalPanel = isDedicatedListDetailRoute(pathname);
+  const isMobile = useMediaQuery("max-md");
+  const suppressGlobalPanel = isMobile || isDedicatedListDetailRoute(pathname);
 
   const threadBridge = useGlobalRightPanelBridge((state) => state.activeThread);
   const primaryEnvironmentId = usePrimaryEnvironmentId();

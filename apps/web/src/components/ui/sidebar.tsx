@@ -313,6 +313,7 @@ function Sidebar({
   variant = "sidebar",
   collapsible = "offcanvas",
   resizable = false,
+  disableMobileSheet = false,
   className,
   children,
   ...props
@@ -321,6 +322,7 @@ function Sidebar({
   variant?: "sidebar" | "floating" | "inset";
   collapsible?: "offcanvas" | "icon" | "none";
   resizable?: boolean | SidebarResizableOptions;
+  disableMobileSheet?: boolean;
 }) {
   const { isMobile, state, openMobile, setOpenMobile, setMobileSheetMounted } = useSidebar();
   const gt = useGT();
@@ -353,6 +355,7 @@ function Sidebar({
   }
 
   if (isMobile) {
+    if (disableMobileSheet) return null;
     return (
       <SidebarInstanceContext value={instanceContextValue}>
         <Sheet

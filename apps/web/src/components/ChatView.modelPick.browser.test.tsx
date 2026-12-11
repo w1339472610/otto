@@ -10,6 +10,7 @@ import { AppRoot } from "~/AppRoot";
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import "~/index.css";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,

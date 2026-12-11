@@ -58,7 +58,7 @@ import {
 } from "./messenger/messengerUiStore";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe, SidebarChromeHeader } from "./sidebar/SidebarChrome";
-import { isAppModalPage, isSidebarUtilityPage, useIsBotMode } from "./sidebar/mainAppLocation";
+import { isAppModalPage, useIsBotMode } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import {
   clampThreadSidebarWidth,
@@ -347,7 +347,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { isMobile, toggleSidebar } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
-  const hideForMobileNativeNav = isMobile && !isSidebarUtilityPage(pathname);
+  const hideForMobileNativeNav = isMobile;
   const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
     context: { usagePageOpen },
   });
@@ -355,7 +355,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener that toggles the sidebar on its shortcut
   useEffect(() => {
     // A hidden sidebar would still save the toggle, so the shortcut does nothing without one.
-    if (!showSidebar) return;
+    if (!showSidebar || isMobile) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (
@@ -398,7 +398,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
     };
-  }, [keybindings, router, showSidebar, toggleSidebar, usagePageOpen]);
+  }, [isMobile, keybindings, router, showSidebar, toggleSidebar, usagePageOpen]);
 
   // The control lives as long as the shell, so it carries the shell's commands. Created
   // once so re-renders never re-register them.
@@ -566,6 +566,7 @@ export function AppSidebarLayout({
             <Sidebar
               side="left"
               collapsible="offcanvas"
+              disableMobileSheet
               data-app-sidebar=""
               {...sidebarArea}
               role="navigation"

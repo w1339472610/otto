@@ -1295,7 +1295,7 @@ export default function ChatView(props: ChatViewProps) {
   );
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
   const previewPanelOpen = activeRightPanelKind === "preview" && browserAvailable;
-  const rightPanelOpen = rightPanelState.isOpen;
+  const rightPanelOpen = !isMobileShell && rightPanelState.isOpen;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   const rightPanelPresenceValue = {
@@ -3890,7 +3890,7 @@ export default function ChatView(props: ChatViewProps) {
           state={deviceState}
         />
       )}
-      {rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
+      {!isMobileShell && rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
@@ -3915,7 +3915,7 @@ export default function ChatView(props: ChatViewProps) {
             className={cn(
               "relative bg-background [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
               isMobileShell
-                ? "mobile-glass-header flex min-h-[calc(52px+env(safe-area-inset-top))] shrink-0 items-center gap-1 pr-2.5 pl-1.5"
+                ? "mobile-glass-header flex min-h-[calc(54px+env(safe-area-inset-top))] shrink-0 items-center gap-2 pr-3 pl-2.5"
                 : isElectron
                   ? cn(
                       "drag-region flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center px-3 sm:px-5",
@@ -3934,9 +3934,9 @@ export default function ChatView(props: ChatViewProps) {
                 onClick={() => {
                   void navigate({ to: "/", search: { mode: "sessions" } });
                 }}
-                className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors active:bg-foreground/[0.06] active:text-foreground"
+                className="mobile-glass-circle flex size-9 shrink-0 items-center justify-center rounded-full text-foreground transition-transform active:scale-95"
               >
-                <ChevronLeftIcon className="size-5" />
+                <ChevronLeftIcon className="size-5" strokeWidth={2} />
               </button>
             ) : null}
             {isElectron && rightPanelControlsAtRoot ? (
@@ -3945,8 +3945,10 @@ export default function ChatView(props: ChatViewProps) {
                 className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
               />
             ) : null}
-            {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
-            {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
+            {!isMobileShell && !rightPanelControlsAtRoot && !rightPanelControlsInPanel
+              ? panelLayoutControls
+              : null}
+            {!isMobileShell && inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
@@ -3958,6 +3960,7 @@ export default function ChatView(props: ChatViewProps) {
               botOrigin={activeThread.botOrigin}
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
+              hideRightPanelInset={isMobileShell}
               onNewThreadInProject={handleNewThreadInActiveProjectStable}
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
@@ -4589,7 +4592,7 @@ export default function ChatView(props: ChatViewProps) {
           </ThreadFindCanvas>
         </div>
 
-        {embedded ? null : (
+        {embedded || isMobileShell ? null : (
           <ChatTerminalDrawers
             activeThreadKey={activeThreadKey}
             activeTerminalOpen={Boolean(terminalUiState.terminalOpen)}
@@ -4611,7 +4614,11 @@ export default function ChatView(props: ChatViewProps) {
       {activeThreadPanelBridge && !hiddenThread ? (
         <GlobalRightPanelBridgeSync bridge={activeThreadPanelBridge} />
       ) : null}
-      {!usesGlobalRightPanel && rightPanelPresent && activeThreadRef && !embedded ? (
+      {!isMobileShell &&
+      !usesGlobalRightPanel &&
+      rightPanelPresent &&
+      activeThreadRef &&
+      !embedded ? (
         <ChatRightPanel
           ref={rightPanelTabsRef}
           sheet={shouldUsePlanSidebarSheet}

@@ -36,6 +36,7 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import {
+  BotIcon,
   CheckIcon,
   ChevronDownIcon,
   FolderIcon,
@@ -72,6 +73,11 @@ import { useThreadSearch } from "~/state/queries";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { useSnoozeWakeClock } from "../Sidebar.logic";
 import type { SidebarProviderEntry } from "../sidebar/SidebarThreadRow";
+import {
+  filterSidebarBotThreads,
+  parseSidebarBotFilter,
+  type SidebarBotFilter,
+} from "../sidebar/sidebarViewOptions";
 import { SidebarInset } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
@@ -87,6 +93,7 @@ import { MobileThreadUndoNotice } from "./MobileThreadUndoNotice";
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
+const MOBILE_BOT_FILTER_KEY = "t3code:mobile-sessions-bot-filter:v1";
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 
 const mobileInboxReturns = createInboxReturnTracker();
@@ -163,8 +170,15 @@ export function MobileSessionsList() {
     true,
     Schema.Boolean,
   );
+  const [storedBotFilter, setStoredBotFilter] = useLocalStorage(
+    MOBILE_BOT_FILTER_KEY,
+    "hide-bot",
+    Schema.String,
+  );
+  const botFilter: SidebarBotFilter = parseSidebarBotFilter(storedBotFilter);
+  const filteredThreads = filterSidebarBotThreads(threads, botFilter);
 
-  const scopeResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${query.trim()}`;
+  const scopeResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${botFilter}:${query.trim()}`;
   const [settledTail, setSettledTail] = useState({
     scopeKey: scopeResetKey,
     count: THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -199,7 +213,7 @@ export function MobileSessionsList() {
   const sortedProjectScopes = pickableProjectGroups(
     sortHomeProjectScopes({
       scopes: projectScopes,
-      threads,
+      threads: filteredThreads,
       pendingTasks: [],
       projectSortOrder: "updated_at",
     }),
@@ -247,7 +261,7 @@ export function MobileSessionsList() {
   );
 
   const nowMinute = useNowMinute();
-  const snoozeWakeClock = useSnoozeWakeClock(threads);
+  const snoozeWakeClock = useSnoozeWakeClock(filteredThreads);
   const inboxReturnsVersion = useSyncExternalStore(
     mobileInboxReturns.subscribe,
     mobileInboxReturns.getSnapshot,
@@ -258,10 +272,10 @@ export function MobileSessionsList() {
   const nowIso = new Date(
     Number.isFinite(nowMinuteMs) ? Math.max(nowMinuteMs, snoozeWakeClock) : snoozeWakeClock,
   ).toISOString();
-  const inboxObservation = mobileInboxReturns.observe(workingShelfEnabled ? threads : null);
+  const inboxObservation = mobileInboxReturns.observe(workingShelfEnabled ? filteredThreads : null);
 
   const partition = partitionThreadList({
-    threads: threads.filter((thread) => thread.archivedAt === null),
+    threads: filteredThreads.filter((thread) => thread.archivedAt === null),
     now: nowIso,
     environmentId: effectiveEnvironmentId,
     scopedProjectKeys,
@@ -497,7 +511,7 @@ export function MobileSessionsList() {
     shelves.snoozedCount > 0 ||
     shelves.settledCount > 0;
   const hasFilters = effectiveEnvironmentId !== null || selectedProjectScope !== null;
-  const hasWorking = threads.some((thread) => isThreadWorking(thread));
+  const hasWorking = filteredThreads.some((thread) => isThreadWorking(thread));
   const primaryEnv =
     selectedEnvironment ??
     enabledEnvironments.find((environment) => environment.environmentId === primaryEnvironmentId) ??
@@ -574,25 +588,21 @@ export function MobileSessionsList() {
                 )}
               </button>
 
-              {enabledEnvironments.length > 0 || sortedProjectScopes.length > 0 ? (
-                <>
-                  <span className="h-4 w-px bg-border/70" aria-hidden="true" />
-                  <button
-                    type="button"
-                    aria-label={gt`Filter chats`}
-                    onClick={() => {
-                      setOpenSwipeKey(null);
-                      setFilterSheetOpen(true);
-                    }}
-                    className="relative flex size-9 items-center justify-center rounded-full text-foreground transition-colors active:bg-foreground/[0.06]"
-                  >
-                    <ListFilterIcon className="size-[19px]" strokeWidth={1.9} />
-                    {hasFilters ? (
-                      <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary" />
-                    ) : null}
-                  </button>
-                </>
-              ) : null}
+              <span className="h-4 w-px bg-border/70" aria-hidden="true" />
+              <button
+                type="button"
+                aria-label={gt`Filter chats`}
+                onClick={() => {
+                  setOpenSwipeKey(null);
+                  setFilterSheetOpen(true);
+                }}
+                className="relative flex size-9 items-center justify-center rounded-full text-foreground transition-colors active:bg-foreground/[0.06]"
+              >
+                <ListFilterIcon className="size-[19px]" strokeWidth={1.9} />
+                {hasFilters || botFilter === "all" ? (
+                  <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary" />
+                ) : null}
+              </button>
 
               {handleCompose !== undefined ? (
                 <>
@@ -924,6 +934,22 @@ export function MobileSessionsList() {
           onOpenChange={setFilterSheetOpen}
           title={gt`Filter chats`}
         >
+          <MobileBottomSheetItem
+            icon={<BotIcon className="size-4.5" />}
+            label={<T>Hide assistant chats</T>}
+            description={<T>Show only your own coding chats</T>}
+            selected={botFilter === "hide-bot"}
+            trailing={
+              botFilter === "hide-bot" ? <CheckIcon className="size-4 text-primary" /> : null
+            }
+            onClick={() => {
+              setStoredBotFilter(botFilter === "hide-bot" ? "all" : "hide-bot");
+              setFilterSheetOpen(false);
+            }}
+          />
+          {enabledEnvironments.length > 1 || sortedProjectScopes.length > 0 ? (
+            <MobileBottomSheetSeparator />
+          ) : null}
           {enabledEnvironments.length > 1 ? (
             <>
               <MobileBottomSheetItem

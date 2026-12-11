@@ -153,6 +153,7 @@ it("focuses a reasoning level by its first letter without selecting it", async (
 });
 
 it("closes an open option side menu when a model jump shortcut moves focus to effort", async () => {
+  await page.viewport(1280, 800);
   const instanceId = ProviderInstanceId.make("devin");
   const entries = deriveProviderInstanceEntries([
     {

@@ -1,10 +1,11 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
 import { render } from "../../../test/render";
 import { ME, type MxActions, type MxAssistant, type MxSpace } from "../messenger/messengerModel";
+import { restoreAllMobileRooms } from "./mobileNavStore";
 import { MobileSpaceList } from "./MobileSpaceList";
 import { MobileTabDock } from "./MobileTabDock";
 import { MobileTasksTab } from "./MobileTasksTab";
@@ -165,10 +166,13 @@ it("keeps the 3-tab liquid glass dock centered and stable across Messages, Tasks
   await expect.element(screen.getByRole("button", { name: "Tasks" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Chats" })).toBeVisible();
 
+  await userEvent.click(screen.getByRole("button", { name: "Tasks" }));
   await screen.rerender(<MobileTabDock activeTab="tasks" spaceBadge={3} tasksBadge={2} />);
   const tasksRect = nav.element().getBoundingClientRect();
   expect(tasksRect.left).toBe(spaceRect.left);
   expect(tasksRect.width).toBe(spaceRect.width);
+  const slidingIndicator = nav.element().querySelector(".mobile-dock-indicator-slide");
+  expect(slidingIndicator).not.toBeNull();
 
   await screen.rerender(<MobileTabDock activeTab="sessions" sessionsWorking />);
   const sessionsRect = nav.element().getBoundingClientRect();
@@ -199,4 +203,104 @@ it("renders MobileTasksTab with waiting tasks, filters, and bottom sheet actions
   await expect.element(page.getByRole("button", { name: "Archive task" })).toBeVisible();
   await userEvent.click(page.getByRole("button", { name: "Archive task" }));
   expect(actions.archiveTask).toHaveBeenCalledWith("task-1", true);
+});
+
+it("supports swiping left to remove a room from the Messages list with Undo restore", async () => {
+  await using _viewport = await withViewport(390, 844);
+  restoreAllMobileRooms();
+  onTestFinished(() => restoreAllMobileRooms());
+
+  await using screen = await render(
+    <MobileSpaceList
+      space={makeSpace()}
+      now={10_000}
+      demo={false}
+      onOpenRoom={vi.fn()}
+      onCreateChannel={vi.fn()}
+      onCreateAssistant={vi.fn()}
+      onOpenAssistantsSettings={vi.fn()}
+    />,
+  );
+
+  // Swipe left on the Otto Lead room row in Recent.
+  const rowEl = screen.getByText("All caught up").element() as HTMLElement;
+  const rect = rowEl.getBoundingClientRect();
+  const startX = rect.left + Math.min(rect.width - 10, 280);
+  const y = rect.top + rect.height / 2;
+  rowEl.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      bubbles: true,
+      pointerId: 1,
+      pointerType: "touch",
+      button: 0,
+      clientX: startX,
+      clientY: y,
+    }),
+  );
+  for (let step = 1; step <= 6; step++) {
+    rowEl.dispatchEvent(
+      new PointerEvent("pointermove", {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: "touch",
+        clientX: startX - (110 * step) / 6,
+        clientY: y,
+      }),
+    );
+  }
+  rowEl.dispatchEvent(
+    new PointerEvent("pointerup", {
+      bubbles: true,
+      pointerId: 1,
+      pointerType: "touch",
+      clientX: startX - 110,
+      clientY: y,
+    }),
+  );
+
+  const removeButton = screen.getByRole("button", { name: "Remove Otto Lead" });
+  await expect.element(removeButton).toBeVisible();
+  await userEvent.click(removeButton);
+
+  await expect.element(screen.getByText("All caught up")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Undo" })).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await expect.element(screen.getByText("All caught up")).toBeVisible();
+});
+
+it("auto-expands settled tasks in MobileTasksTab when no active tasks remain and allows restoring", async () => {
+  await using _viewport = await withViewport(390, 844);
+  const actions = makeActions();
+  const baseSpace = makeSpace();
+  const settledSpace: MxSpace = {
+    ...baseSpace,
+    messages: baseSpace.messages.map((message) =>
+      message.task
+        ? {
+            ...message,
+            state: "done",
+            task: { ...message.task, status: "done", archived: true },
+          }
+        : message,
+    ),
+  };
+
+  await using screen = await render(
+    <MobileTasksTab
+      space={settledSpace}
+      now={10_000}
+      userName="You"
+      actions={actions}
+      onOpenRoom={vi.fn()}
+      onOpenAssistantsSettings={vi.fn()}
+      onCreateChannel={vi.fn()}
+    />,
+  );
+
+  await expect.element(screen.getByText("Compile mobile bundle")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Task actions" }));
+  await expect.element(page.getByRole("button", { name: "Restore task" })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Restore task" }));
+  expect(actions.archiveTask).toHaveBeenCalledWith("task-1", false);
 });

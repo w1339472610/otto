@@ -35,7 +35,14 @@ import {
   Undo2Icon,
   XIcon,
 } from "lucide-react";
-import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import ChatMarkdown from "~/components/ChatMarkdown";
@@ -53,6 +60,11 @@ import {
 } from "~/components/ui/menu";
 import { formatBytes } from "~/lib/formatBytes";
 
+import {
+  MobileBottomSheet,
+  MobileBottomSheetItem,
+  MobileBottomSheetSeparator,
+} from "../mobile/MobileBottomSheet";
 import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
 import {
   buildSnoozePresets,
@@ -1709,6 +1721,222 @@ function HoverBar(props: {
   );
 }
 
+function MobileMessageActionSheet(props: {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly space: MxSpace;
+  readonly message: MxMessage;
+  readonly userName: string;
+  readonly inThread: boolean;
+  readonly hasThread: boolean;
+  readonly queued?: boolean | undefined;
+  readonly rootTask?: MxTask | undefined;
+  readonly onOpenThread: () => void;
+  readonly actions: MxActions;
+  readonly onMentionAssistant?: ((assistantId: string) => void) | undefined;
+}) {
+  const { space, message, actions } = props;
+  const flash = useFlash();
+  const ui = useMessengerUiState();
+  const pinned = (ui.pinnedMessageSeqs[message.roomId] ?? []).includes(message.seq);
+  const liked = message.reacts?.some((r) => r.word === "赞" && r.who.includes(ME)) ?? false;
+  const task = message.task;
+  const room = space.rooms.find((candidate) => candidate.id === message.roomId);
+  const bindingAssistantId =
+    message.by !== ME && message.by !== HOST
+      ? message.by
+      : room?.kind === "dm"
+        ? room.assistantId
+        : undefined;
+  const binding =
+    bindingAssistantId === undefined || props.queued === true
+      ? undefined
+      : (space.bindings?.find(
+          (candidate) =>
+            candidate.roomId === message.roomId &&
+            candidate.assistantId === bindingAssistantId &&
+            candidate.thread === message.thread,
+        ) ??
+        space.bindings?.find(
+          (candidate) =>
+            candidate.roomId === message.roomId &&
+            candidate.assistantId === bindingAssistantId &&
+            candidate.thread === undefined,
+        ));
+  const rootThreadSessionTaskId =
+    props.inThread &&
+    props.queued !== true &&
+    message.by !== ME &&
+    props.rootTask?.sessionTitle !== undefined
+      ? props.rootTask.id
+      : undefined;
+  const canOpenSession =
+    task?.sessionTitle !== undefined ||
+    rootThreadSessionTaskId !== undefined ||
+    (binding !== undefined && actions.openThreadSession !== undefined);
+  const openSession = () => {
+    if (task?.sessionTitle !== undefined) {
+      actions.openSession(task.id);
+      return;
+    }
+    if (rootThreadSessionTaskId !== undefined) {
+      actions.openSession(rootThreadSessionTaskId);
+      return;
+    }
+    if (binding !== undefined && actions.openThreadSession !== undefined) {
+      const assistantName = assistantOf(space, binding.assistantId)?.name ?? binding.assistantId;
+      actions.openThreadSession(binding.threadId, assistantName);
+    }
+  };
+  const copy = async (text: string, done: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      flash("复制失败");
+      return;
+    }
+    flash(done);
+  };
+  const shareText =
+    message.text.trim() !== "" ? message.text.trim() : task !== undefined ? task.title : "";
+  const canReply =
+    !props.inThread &&
+    !props.hasThread &&
+    message.kind !== "dispatch" &&
+    message.kind !== "task-mirror";
+  const topicLabel = props.hasThread ? "在话题中回复" : "新建话题";
+  const close = () => props.onOpenChange(false);
+
+  return (
+    <MobileBottomSheet
+      open={props.open}
+      onOpenChange={props.onOpenChange}
+      title={speakerName(space, message.by, props.userName)}
+    >
+      <div className="flex items-center gap-2 overflow-x-auto px-3 pt-1 pb-2.5">
+        <button
+          type="button"
+          data-active={liked ? "true" : undefined}
+          onClick={() => {
+            actions.toggleReaction(message.roomId, message.seq, "赞");
+            close();
+          }}
+          className="mobile-filter-pill inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-transform active:scale-95"
+        >
+          <ThumbsUpIcon className="size-4" />
+          <span>赞</span>
+        </button>
+        {QUICK_WORDS.map((word) => {
+          const reacted =
+            message.reacts?.some((r) => r.word === word && r.who.includes(ME)) ?? false;
+          return (
+            <button
+              key={word}
+              type="button"
+              data-active={reacted ? "true" : undefined}
+              onClick={() => {
+                actions.toggleReaction(message.roomId, message.seq, word);
+                close();
+              }}
+              className="mobile-filter-pill inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-transform active:scale-95"
+            >
+              <span>{GLYPHS[word]}</span>
+              <span>{word}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <MobileBottomSheetSeparator />
+
+      {canReply ? (
+        <MobileBottomSheetItem
+          icon={<ReplyIcon className="size-5" />}
+          label="回复"
+          onClick={() => {
+            close();
+            actions.replyTo(message.roomId, message.seq);
+            if (room?.kind !== "dm" && message.by !== ME && message.by !== HOST) {
+              props.onMentionAssistant?.(message.by);
+            }
+          }}
+        />
+      ) : null}
+
+      {!props.inThread ? (
+        <MobileBottomSheetItem
+          icon={<MessageSquareIcon className="size-5" />}
+          label={topicLabel}
+          onClick={() => {
+            close();
+            props.onOpenThread();
+          }}
+        />
+      ) : null}
+
+      {shareText !== "" ? (
+        <MobileBottomSheetItem
+          icon={<CopyIcon className="size-5" />}
+          label="复制文字"
+          onClick={() => {
+            close();
+            void copy(shareText, "已复制文字");
+          }}
+        />
+      ) : null}
+
+      <MobileBottomSheetItem
+        icon={<PinIcon className="size-5" />}
+        label={pinned ? "取消置顶" : "置顶消息"}
+        onClick={() => {
+          close();
+          togglePinMessage(message.roomId, message.seq);
+          flash(pinned ? "已取消置顶" : "已置顶消息");
+        }}
+      />
+
+      {canOpenSession ? (
+        <MobileBottomSheetItem
+          icon={<SquareArrowOutUpRightIcon className="size-5" />}
+          label="打开会话"
+          onClick={() => {
+            close();
+            openSession();
+          }}
+        />
+      ) : null}
+
+      {actions.recallMessage !== undefined || actions.deleteMessage !== undefined ? (
+        <>
+          <MobileBottomSheetSeparator />
+          {actions.recallMessage !== undefined ? (
+            <MobileBottomSheetItem
+              icon={<Undo2Icon className="size-5" />}
+              label="撤回"
+              tone="danger"
+              onClick={() => {
+                close();
+                actions.recallMessage?.(message.roomId, message.seq);
+              }}
+            />
+          ) : null}
+          {actions.deleteMessage !== undefined ? (
+            <MobileBottomSheetItem
+              icon={<Trash2Icon className="size-5" />}
+              label="彻底删除"
+              tone="danger"
+              onClick={() => {
+                close();
+                actions.deleteMessage?.(message.roomId, message.seq);
+              }}
+            />
+          ) : null}
+        </>
+      ) : null}
+    </MobileBottomSheet>
+  );
+}
+
 /**
  * What a person wrote, as they wrote it; the assistants, sessions, and topics they name are
  * picked out.
@@ -1827,6 +2055,27 @@ export function MessageItem(props: MessageItemProps) {
   const { space, message, now, userName, actions } = props;
   const rootTask = props.rootTask;
   const projects = useProjects();
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressOriginRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressOriginRef.current = null;
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears any pending touch long-press timer when the message row unmounts
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
+    };
+  }, []);
   const task = message.task;
   const environmentId = props.environmentId ?? undefined;
   const room = space.rooms.find((candidate) => candidate.id === message.roomId);
@@ -2121,6 +2370,7 @@ export function MessageItem(props: MessageItemProps) {
     !props.choiceFolded &&
     !own &&
     message.choice.answer === undefined;
+
   return (
     <div
       className="mx-msg"
@@ -2132,20 +2382,35 @@ export function MessageItem(props: MessageItemProps) {
       data-joined={props.joined || undefined}
       data-live={(working && !own) || undefined}
       data-mention-me={mentionsMe || undefined}
-      onPointerUp={(event) => {
-        if (event.pointerType !== "touch") return;
+      onPointerDown={(event) => {
+        if (props.compact || event.pointerType !== "touch") return;
         const target = event.target as HTMLElement | null;
         if (target?.closest("button, a, input, textarea, [role='button'], [role='menuitem']")) {
           return;
         }
-        const selection = window.getSelection();
-        if (selection && !selection.isCollapsed) return;
-        if (document.activeElement === event.currentTarget) {
-          event.currentTarget.blur();
-        } else {
-          event.currentTarget.focus({ preventScroll: true });
+        cancelLongPress();
+        longPressOriginRef.current = { x: event.clientX, y: event.clientY };
+        longPressTimerRef.current = window.setTimeout(() => {
+          longPressTimerRef.current = null;
+          longPressOriginRef.current = null;
+          window.getSelection()?.removeAllRanges();
+          if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+            navigator.vibrate(10);
+          }
+          setMobileSheetOpen(true);
+        }, 420);
+      }}
+      onPointerMove={(event) => {
+        const origin = longPressOriginRef.current;
+        if (origin === null) return;
+        const dx = event.clientX - origin.x;
+        const dy = event.clientY - origin.y;
+        if (dx * dx + dy * dy > 100) {
+          cancelLongPress();
         }
       }}
+      onPointerUp={cancelLongPress}
+      onPointerCancel={cancelLongPress}
     >
       <div className="mx-gutter">
         {grouped ? (
@@ -2269,6 +2534,22 @@ export function MessageItem(props: MessageItemProps) {
             </button>
           )}
         </div>
+        {!props.compact && mobileSheetOpen ? (
+          <MobileMessageActionSheet
+            open={mobileSheetOpen}
+            onOpenChange={setMobileSheetOpen}
+            space={space}
+            message={message}
+            userName={userName}
+            inThread={props.inThread === true}
+            hasThread={showThread || message.kind === "report"}
+            queued={queued}
+            rootTask={props.rootTask}
+            onOpenThread={openThread}
+            actions={actions}
+            onMentionAssistant={props.onMentionAssistant}
+          />
+        ) : null}
       </div>
     </div>
   );

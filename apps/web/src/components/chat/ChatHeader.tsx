@@ -65,6 +65,7 @@ interface ChatHeaderProps {
   botOrigin?: OrchestrationV2BotOrigin | null | undefined;
   onOpenThread: (threadId: ThreadId) => void;
   rightPanelOpen: boolean;
+  hideRightPanelInset?: boolean;
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
@@ -91,6 +92,7 @@ export const ChatHeader = memo(function ChatHeader({
   botOrigin,
   onOpenThread,
   rightPanelOpen,
+  hideRightPanelInset = false,
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
@@ -273,7 +275,7 @@ export const ChatHeader = memo(function ChatHeader({
       ref={breadcrumbContainerRef}
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : "pr-24",
+        hideRightPanelInset ? "pr-1" : rightPanelOpen ? "pr-10" : "pr-24",
       )}
       onContextMenu={handleHeaderContextMenu}
     >

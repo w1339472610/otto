@@ -98,7 +98,7 @@ export function MobileSettingsList() {
             <T>Settings</T>
           </h1>
         </div>
-        <div className="mobile-glass-search mt-2 flex h-10 items-center gap-2.5 rounded-full px-4">
+        <div className="mobile-glass-search mt-2.5 flex h-11 items-center gap-2.5 rounded-full px-4">
           <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
           <input
             type="search"

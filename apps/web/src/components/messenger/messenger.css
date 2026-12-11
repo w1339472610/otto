@@ -9059,6 +9059,10 @@
     padding: 10px 12px 2px 12px;
   }
 
+  .mx-root[data-mobile-layout="true"] .mx-acts {
+    display: none !important;
+  }
+
   .mx-msg[data-own] {
     padding-left: 12px;
     padding-right: 12px;
@@ -9109,7 +9113,15 @@
     border-color: color-mix(in srgb, var(--foreground) 10%, transparent);
     box-shadow:
       0 10px 28px -8px rgb(0 0 0 / 13%),
-      0 1px 0 0 rgb(255 255 255 / 70%) inset;
+      0 1px 0 0 rgb(255 255 255 / 72%) inset;
+
+    @variant dark {
+      background: color-mix(in srgb, var(--popover, var(--background)) 70%, transparent);
+      border-color: rgb(255 255 255 / 14%);
+      box-shadow:
+        0 12px 32px -8px rgb(0 0 0 / 58%),
+        0 1px 0 0 rgb(255 255 255 / 14%) inset;
+    }
   }
 
   .mx-composer-editor-content,
@@ -9233,10 +9245,12 @@
     display: none !important;
   }
 
-  .mx-acts > button {
-    width: 40px;
-    height: 40px;
-    border-radius: 10px;
+  .mx-acts {
+    display: none !important;
+  }
+
+  .mx-msg {
+    -webkit-touch-callout: none;
   }
 
   .mx-v2-settled-restore {

@@ -3,15 +3,19 @@ import {
   ArchiveIcon,
   ArrowUpRightIcon,
   CheckIcon,
+  ChevronDownIcon,
+  ClockIcon,
   EllipsisIcon,
   ListChecksIcon,
   ListFilterIcon,
   MenuIcon,
+  RotateCcwIcon,
   SearchIcon,
   XIcon,
 } from "lucide-react";
 import { useState } from "react";
 
+import { cn } from "~/lib/utils";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { groupFocusTopics, type FocusTopicEntry } from "../messenger/ConversationFocusCard";
 import { AssistantFace, IdentityFace } from "../messenger/Faces";
@@ -25,14 +29,19 @@ import {
   type MxMessage,
   type MxSpace,
 } from "../messenger/messengerModel";
-import { MobileBottomSheet, MobileBottomSheetItem } from "./MobileBottomSheet";
+import { snoozeTask, unsnoozeTask, useMessengerUiState } from "../messenger/messengerUiStore";
+import {
+  MobileBottomSheet,
+  MobileBottomSheetItem,
+  MobileBottomSheetSeparator,
+} from "./MobileBottomSheet";
 import { MobileLeftDrawer } from "./MobileLeftDrawer";
 import { MobileTabDock } from "./MobileTabDock";
 
-type MobileTaskFilter = "all" | "waiting" | "running";
+type MobileTaskFilter = "all" | "waiting" | "running" | "settled";
 
 export function countSpaceWaitingItems(space: MxSpace): number {
-  const { waitingTopics } = groupFocusTopics(space, spaceTasks(space));
+  const { waitingTopics, completedTopics } = groupFocusTopics(space, spaceTasks(space));
   const unansweredChoices = space.messages.filter(
     (msg) =>
       msg.by !== ME &&
@@ -40,7 +49,7 @@ export function countSpaceWaitingItems(space: MxSpace): number {
       msg.choice !== undefined &&
       msg.choice.answer === undefined,
   );
-  return waitingTopics.length + unansweredChoices.length;
+  return waitingTopics.length + completedTopics.length + unansweredChoices.length;
 }
 
 function longestElapsedMs(topics: ReadonlyArray<FocusTopicEntry>, now: number): number {
@@ -67,6 +76,7 @@ export function MobileTasksTab(props: {
 }) {
   const { space, now, actions } = props;
   const gt = useGT();
+  const ui = useMessengerUiState();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primaryEnv =
@@ -79,10 +89,27 @@ export function MobileTasksTab(props: {
   const [assistantFilterId, setAssistantFilterId] = useState<string | null>(null);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [actionTopic, setActionTopic] = useState<FocusTopicEntry | null>(null);
+  const [settledExpandedOverride, setSettledExpandedOverride] = useState<boolean | null>(null);
+  const [snoozedExpanded, setSnoozedExpanded] = useState(false);
 
   const needle = query.trim().toLowerCase();
-  const allEntries = spaceTasks(space).filter(({ task }) => task.archived !== true);
-  const buckets = groupFocusTopics(space, allEntries);
+  const buckets = groupFocusTopics(space, spaceTasks(space));
+
+  const isTopicSnoozed = (topic: FocusTopicEntry) => {
+    if (topic.archived) return false;
+    return topic.tasks.some((task) => {
+      const entry = ui.snoozedTasks[task.id];
+      return entry !== undefined && entry.until > now;
+    });
+  };
+
+  const snoozeLabelOf = (topic: FocusTopicEntry): string | undefined => {
+    for (const task of topic.tasks) {
+      const entry = ui.snoozedTasks[task.id];
+      if (entry !== undefined && entry.until > now) return entry.label;
+    }
+    return undefined;
+  };
 
   const matchesTopic = (topic: FocusTopicEntry) => {
     if (
@@ -112,55 +139,91 @@ export function MobileTasksTab(props: {
     );
   });
 
-  const waitingTopics = buckets.waitingTopics.filter(matchesTopic);
-  const activeRunTopics = [...buckets.runningTopics, ...buckets.queuedTopics].filter(matchesTopic);
-  const completedTopics = buckets.completedTopics.filter(matchesTopic);
+  const attentionTopics = [...buckets.waitingTopics, ...buckets.completedTopics]
+    .filter((topic) => !isTopicSnoozed(topic))
+    .filter(matchesTopic);
+  const activeRunTopics = [...buckets.runningTopics, ...buckets.queuedTopics]
+    .filter((topic) => !isTopicSnoozed(topic))
+    .filter(matchesTopic);
+  const snoozedTopics = [
+    ...buckets.waitingTopics,
+    ...buckets.completedTopics,
+    ...buckets.runningTopics,
+    ...buckets.queuedTopics,
+  ]
+    .filter(isTopicSnoozed)
+    .filter(matchesTopic);
+  const settledTopics = buckets.settledTopics.filter(matchesTopic);
 
-  const waitingTotal = waitingTopics.length + unansweredChoices.length;
+  const attentionTotal = attentionTopics.length + unansweredChoices.length;
   const runningTotal = activeRunTopics.length;
-  const allTotal = waitingTotal + runningTotal + completedTopics.length;
+  const snoozedTotal = snoozedTopics.length;
+  const settledTotal = settledTopics.length;
+  const allTotal = attentionTotal + runningTotal + snoozedTotal + settledTotal;
 
-  const showWaiting = (filter === "all" || filter === "waiting") && waitingTotal > 0;
+  const hasActiveItems = attentionTotal > 0 || runningTotal > 0 || snoozedTotal > 0;
+  const settledExpanded =
+    filter === "settled"
+      ? true
+      : settledExpandedOverride !== null
+        ? settledExpandedOverride
+        : !hasActiveItems;
+
+  const showAttention = (filter === "all" || filter === "waiting") && attentionTotal > 0;
   const showRunning = (filter === "all" || filter === "running") && runningTotal > 0;
-  const showCompleted = filter === "all" && completedTopics.length > 0;
-  const hasVisible = showWaiting || showRunning || showCompleted;
+  const showSnoozed = filter === "all" && snoozedTotal > 0;
+  const showSettled = (filter === "all" || filter === "settled") && settledTotal > 0;
+  const hasVisible = showAttention || showRunning || showSnoozed || showSettled;
 
   const totalUnread = space.rooms.reduce((sum, room) => sum + room.unread, 0);
   const globalWaitingBadge = countSpaceWaitingItems(space);
 
-  const archiveTopic = (topic: FocusTopicEntry) => {
+  const setTopicArchived = (topic: FocusTopicEntry, archived: boolean) => {
     for (const task of topic.tasks) {
-      if (task.archived !== true) {
-        actions.archiveTask(task.id, true);
+      if ((task.archived === true) !== archived) {
+        actions.archiveTask(task.id, archived);
       }
     }
   };
 
   const archiveAllCompleted = () => {
-    for (const topic of completedTopics) {
-      archiveTopic(topic);
+    for (const topic of attentionTopics) {
+      if (topic.status === "done" || topic.status === "failed") {
+        setTopicArchived(topic, true);
+      }
     }
   };
+
+  const hasArchivableAttention = attentionTopics.some(
+    (topic) => topic.status === "done" || topic.status === "failed",
+  );
 
   const renderTopicRow = (
     topic: FocusTopicEntry,
     index: number,
-    tone: "waiting" | "running" | "done",
+    tone: "waiting" | "running" | "snoozed" | "settled",
   ) => {
     const doer = assistantOf(space, topic.primaryTask.doerId);
     const roomLabel = roomTitle(space, topic.roomId);
+    const snoozeLabel = tone === "snoozed" ? snoozeLabelOf(topic) : undefined;
     const statusText =
-      topic.status === "waiting"
-        ? gt`Waiting for you`
-        : topic.status === "running"
-          ? topic.primaryTask.step
-            ? gt`Step ${{ index: topic.primaryTask.step.index }}/${{ total: topic.primaryTask.step.total }} · ${{ elapsed: elapsedText(now - topic.startedAt) }}`
-            : gt`Running · ${{ elapsed: elapsedText(now - topic.startedAt) }}`
-          : topic.status === "queued" || topic.status === "waiting_dependency"
-            ? gt`Queued`
-            : topic.status === "failed"
-              ? gt`Needs attention`
-              : gt`Has result`;
+      tone === "settled"
+        ? gt`Settled`
+        : tone === "snoozed"
+          ? snoozeLabel
+            ? gt`Snoozed · ${{ until: snoozeLabel }}`
+            : gt`Snoozed`
+          : topic.status === "waiting"
+            ? gt`Waiting for you`
+            : topic.status === "running"
+              ? topic.primaryTask.step
+                ? gt`Step ${{ index: topic.primaryTask.step.index }}/${{ total: topic.primaryTask.step.total }} · ${{ elapsed: elapsedText(now - topic.startedAt) }}`
+                : gt`Running · ${{ elapsed: elapsedText(now - topic.startedAt) }}`
+              : topic.status === "queued" || topic.status === "waiting_dependency"
+                ? gt`Queued`
+                : topic.status === "failed"
+                  ? gt`Needs attention`
+                  : gt`Has result`;
 
     return (
       <div key={topic.key} className="relative">
@@ -173,27 +236,34 @@ export function MobileTasksTab(props: {
             onClick={() => actions.openThread(topic.roomId, topic.recordSeq)}
             className="flex min-w-0 flex-1 items-start gap-3 text-left"
           >
-            <div className="mt-0.5 shrink-0">
+            <div className={cn("mt-0.5 shrink-0", tone === "settled" && "opacity-70")}>
               <IdentityFace
                 id={topic.primaryTask.doerId}
                 size={28}
                 assistants={space.assistants}
                 userName={props.userName}
-                working={topic.status === "running"}
+                working={topic.status === "running" && !topic.archived}
               />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="line-clamp-2 text-base font-medium leading-snug text-foreground">
+              <div
+                className={cn(
+                  "line-clamp-2 text-base font-medium leading-snug",
+                  tone === "settled" ? "text-muted-foreground" : "text-foreground",
+                )}
+              >
                 {topic.title}
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                 <span
                   className={
-                    tone === "waiting" || topic.status === "failed"
-                      ? "font-semibold text-warning-foreground"
-                      : tone === "running"
-                        ? "font-semibold text-primary"
-                        : "font-semibold text-success-foreground"
+                    tone === "settled" || tone === "snoozed"
+                      ? "font-medium text-muted-foreground"
+                      : topic.status === "waiting" || topic.status === "failed"
+                        ? "font-semibold text-warning-foreground"
+                        : tone === "running"
+                          ? "font-semibold text-primary"
+                          : "font-semibold text-success-foreground"
                   }
                 >
                   {statusText}
@@ -206,6 +276,10 @@ export function MobileTasksTab(props: {
                     <span className="truncate">{roomLabel}</span>
                   </>
                 ) : null}
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">
+                  {listTime(topic.endedAt ?? topic.latestAt, now)}
+                </span>
               </div>
             </div>
           </button>
@@ -257,7 +331,10 @@ export function MobileTasksTab(props: {
     );
   };
 
-  const longestWait = longestElapsedMs(waitingTopics, now);
+  const longestWait = longestElapsedMs(
+    attentionTopics.filter((topic) => topic.status === "waiting"),
+    now,
+  );
   const longestRun = longestElapsedMs(activeRunTopics, now);
 
   return (
@@ -374,13 +451,13 @@ export function MobileTasksTab(props: {
             onClick={() => setFilter("waiting")}
             className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
           >
-            {waitingTotal > 0 ? (
+            {attentionTotal > 0 ? (
               <span className="size-1.5 rounded-full bg-warning-foreground" aria-hidden="true" />
             ) : null}
             <span>
               <T>Needs you</T>
             </span>
-            <span className="tabular-nums opacity-75">{waitingTotal}</span>
+            <span className="tabular-nums opacity-75">{attentionTotal}</span>
           </button>
           <button
             type="button"
@@ -393,6 +470,19 @@ export function MobileTasksTab(props: {
             </span>
             <span className="tabular-nums opacity-75">{runningTotal}</span>
           </button>
+          {settledTotal > 0 ? (
+            <button
+              type="button"
+              data-active={filter === "settled" ? "true" : undefined}
+              onClick={() => setFilter("settled")}
+              className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
+            >
+              <span>
+                <T>Settled</T>
+              </span>
+              <span className="tabular-nums opacity-75">{settledTotal}</span>
+            </button>
+          ) : null}
         </div>
 
         {!hasVisible ? (
@@ -415,22 +505,33 @@ export function MobileTasksTab(props: {
           </div>
         ) : (
           <div className="flex flex-col gap-4">
-            {showWaiting ? (
+            {showAttention ? (
               <section aria-label={gt`Needs you`}>
                 <div className="flex items-center justify-between px-1 pb-2 text-xs font-semibold text-muted-foreground">
                   <span>
-                    <T>Needs you</T> · {waitingTotal}
+                    <T>Needs you</T> · {attentionTotal}
                   </span>
-                  {longestWait > 0 ? (
-                    <span className="text-warning-foreground tabular-nums">
-                      {gt`Longest ${{ elapsed: elapsedText(longestWait) }}`}
-                    </span>
-                  ) : null}
+                  <div className="flex items-center gap-3">
+                    {longestWait > 0 ? (
+                      <span className="text-warning-foreground tabular-nums">
+                        {gt`Longest ${{ elapsed: elapsedText(longestWait) }}`}
+                      </span>
+                    ) : null}
+                    {hasArchivableAttention ? (
+                      <button
+                        type="button"
+                        onClick={archiveAllCompleted}
+                        className="text-xs font-semibold text-primary active:opacity-70"
+                      >
+                        <T>Archive all</T>
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
                 <div className="mobile-subtle-card overflow-hidden rounded-3xl">
-                  {waitingTopics.map((topic, index) => renderTopicRow(topic, index, "waiting"))}
+                  {attentionTopics.map((topic, index) => renderTopicRow(topic, index, "waiting"))}
                   {unansweredChoices.map((msg, index) =>
-                    renderChoiceRow(msg, waitingTopics.length + index),
+                    renderChoiceRow(msg, attentionTopics.length + index),
                   )}
                 </div>
               </section>
@@ -454,23 +555,55 @@ export function MobileTasksTab(props: {
               </section>
             ) : null}
 
-            {showCompleted ? (
-              <section aria-label={gt`Completed`}>
-                <div className="flex items-center justify-between px-1 pb-2 text-xs font-semibold text-muted-foreground">
+            {showSnoozed ? (
+              <section aria-label={gt`Snoozed`}>
+                <button
+                  type="button"
+                  aria-expanded={snoozedExpanded}
+                  onClick={() => setSnoozedExpanded((value) => !value)}
+                  className="flex w-full items-center justify-between px-1 pb-2 text-xs font-semibold text-muted-foreground"
+                >
                   <span>
-                    <T>Completed</T> · {completedTopics.length}
+                    <T>Snoozed</T> · {snoozedTotal}
                   </span>
-                  <button
-                    type="button"
-                    onClick={archiveAllCompleted}
-                    className="text-xs font-semibold text-primary active:opacity-70"
-                  >
-                    <T>Archive all</T>
-                  </button>
-                </div>
-                <div className="mobile-subtle-card overflow-hidden rounded-3xl">
-                  {completedTopics.map((topic, index) => renderTopicRow(topic, index, "done"))}
-                </div>
+                  <ChevronDownIcon
+                    className={cn(
+                      "size-4 transition-transform duration-150",
+                      !snoozedExpanded && "-rotate-90",
+                    )}
+                  />
+                </button>
+                {snoozedExpanded ? (
+                  <div className="mobile-subtle-card overflow-hidden rounded-3xl">
+                    {snoozedTopics.map((topic, index) => renderTopicRow(topic, index, "snoozed"))}
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
+
+            {showSettled ? (
+              <section aria-label={gt`Settled`}>
+                <button
+                  type="button"
+                  aria-expanded={settledExpanded}
+                  onClick={() => setSettledExpandedOverride(!settledExpanded)}
+                  className="flex w-full items-center justify-between px-1 pb-2 text-xs font-semibold text-muted-foreground"
+                >
+                  <span>
+                    <T>Settled</T> · {settledTotal}
+                  </span>
+                  <ChevronDownIcon
+                    className={cn(
+                      "size-4 transition-transform duration-150",
+                      !settledExpanded && "-rotate-90",
+                    )}
+                  />
+                </button>
+                {settledExpanded ? (
+                  <div className="mobile-subtle-card overflow-hidden rounded-3xl">
+                    {settledTopics.map((topic, index) => renderTopicRow(topic, index, "settled"))}
+                  </div>
+                ) : null}
               </section>
             ) : null}
           </div>
@@ -539,15 +672,56 @@ export function MobileTasksTab(props: {
                 actions.openThread(target.roomId, target.recordSeq);
               }}
             />
-            <MobileBottomSheetItem
-              icon={<ArchiveIcon className="size-5" />}
-              label={<T>Archive task</T>}
-              onClick={() => {
-                const target = actionTopic;
-                setActionTopic(null);
-                archiveTopic(target);
-              }}
-            />
+            {actionTopic.archived ? (
+              <MobileBottomSheetItem
+                icon={<RotateCcwIcon className="size-5" />}
+                label={<T>Restore task</T>}
+                onClick={() => {
+                  const target = actionTopic;
+                  setActionTopic(null);
+                  setTopicArchived(target, false);
+                }}
+              />
+            ) : (
+              <>
+                <MobileBottomSheetItem
+                  icon={<ArchiveIcon className="size-5" />}
+                  label={<T>Archive task</T>}
+                  onClick={() => {
+                    const target = actionTopic;
+                    setActionTopic(null);
+                    setTopicArchived(target, true);
+                  }}
+                />
+                <MobileBottomSheetSeparator />
+                {isTopicSnoozed(actionTopic) ? (
+                  <MobileBottomSheetItem
+                    icon={<ClockIcon className="size-5" />}
+                    label={<T>Wake task</T>}
+                    onClick={() => {
+                      const target = actionTopic;
+                      setActionTopic(null);
+                      for (const task of target.tasks) {
+                        unsnoozeTask(task.id);
+                      }
+                    }}
+                  />
+                ) : (
+                  <MobileBottomSheetItem
+                    icon={<ClockIcon className="size-5" />}
+                    label={<T>Snooze 1 hour</T>}
+                    onClick={() => {
+                      const target = actionTopic;
+                      setActionTopic(null);
+                      snoozeTask(target.primaryTask.id, {
+                        until: now + 3_600_000,
+                        label: gt`1 hour`,
+                      });
+                    }}
+                  />
+                )}
+              </>
+            )}
           </>
         ) : null}
       </MobileBottomSheet>

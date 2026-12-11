@@ -179,10 +179,12 @@ it("aligns MobileSessionsList with the native app: filters, search toggle, swipe
   localStorage.removeItem("t3code:sidebar:settled-expanded");
   localStorage.removeItem("t3code:sidebar:snoozed-expanded");
   localStorage.removeItem("t3code:sidebar:working-expanded");
+  localStorage.removeItem("t3code:mobile-sessions-bot-filter:v1");
   onTestFinished(() => {
     localStorage.removeItem("t3code:sidebar:settled-expanded");
     localStorage.removeItem("t3code:sidebar:snoozed-expanded");
     localStorage.removeItem("t3code:sidebar:working-expanded");
+    localStorage.removeItem("t3code:mobile-sessions-bot-filter:v1");
   });
 
   const activeThread = {
@@ -193,7 +195,12 @@ it("aligns MobileSessionsList with the native app: filters, search toggle, swipe
     ...threadWithHistory("beta", 1),
     title: "Verify swipe actions",
   };
-  using _environment = installFakeEnvironment([activeThread, secondThread]);
+  const botThread = {
+    ...threadWithHistory("bot-hidden", 1),
+    id: "bot:task:mobile-1" as ReturnType<typeof threadWithHistory>["id"],
+    title: "Assistant background job",
+  };
+  using _environment = installFakeEnvironment([activeThread, secondThread, botThread]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -209,6 +216,16 @@ it("aligns MobileSessionsList with the native app: filters, search toggle, swipe
   await expect.element(main.getByRole("button", { name: "Filter chats" })).toBeVisible();
   await expect.element(main.getByText("Align mobile chats")).toBeVisible();
   await expect.element(main.getByText("Verify swipe actions")).toBeVisible();
+  // Assistant threads are filtered out by default on mobile Chats.
+  await expect.element(main.getByText("Assistant background job")).not.toBeInTheDocument();
+
+  // Toggling "Hide assistant chats" off reveals assistant threads; toggling back hides them again.
+  await userEvent.click(main.getByRole("button", { name: "Filter chats" }));
+  await userEvent.click(page.getByRole("button", { name: /Hide assistant chats/ }));
+  await expect.element(main.getByText("Assistant background job")).toBeVisible();
+  await userEvent.click(main.getByRole("button", { name: "Filter chats" }));
+  await userEvent.click(page.getByRole("button", { name: /Hide assistant chats/ }));
+  await expect.element(main.getByText("Assistant background job")).not.toBeInTheDocument();
 
   // Search button toggles the search input and filters rows.
   await userEvent.click(main.getByRole("button", { name: "Search chats" }));
