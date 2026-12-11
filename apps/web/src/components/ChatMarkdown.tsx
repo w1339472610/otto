@@ -272,6 +272,8 @@ interface ChatMarkdownProps {
   imageBaseDir?: string | undefined;
   workspaceMutationId?: string | null | undefined;
   onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
+  /** Highlights `@我` tokens inline as user mention pills (used by Space messages). */
+  highlightUserMention?: boolean;
   /** Keep one object per configuration (a module constant): it keys the shared parse cache. */
   extensions?: MarkdownExtensions | undefined;
   renderContextReference?: ((reference: ChatMarkdownContextReference) => ReactNode) | undefined;
@@ -615,6 +617,7 @@ function useChatMarkdownState(
     headingLevelOffset = 0,
     sourceControlMedia = false,
     sourceControlMediaRepository,
+    highlightUserMention = false,
   }: ChatMarkdownProps,
   streamingBlocks: ReadonlyArray<string> | null,
 ) {
@@ -1145,6 +1148,7 @@ function useChatMarkdownState(
     sourceControlMediaRepository,
     renderContextReference,
     headingLevelOffset,
+    highlightUserMention,
     imageBaseDir,
     workspaceMutationId,
     inlineCodeFileLinkMetaByText,
@@ -1264,10 +1268,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
     return <div {...props}>{children}</div>;
   },
   p: function MarkdownParagraph({ node: _node, children, ...props }) {
-    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+    const { skills, threadRef, environmentId, highlightUserMention } = use(
+      ChatMarkdownRendererContext,
+    );
+    const prepared = highlightUserMention ? renderUserMentionInlineChildren(children) : children;
     return (
       <p {...props}>
-        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
+        {renderSkillInlineMarkdownChildren(prepared, skills, threadRef, environmentId)}
       </p>
     );
   },
@@ -1308,12 +1315,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
   },
   li: function MarkdownListItem({ node, children, ...props }) {
-    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+    const { skills, threadRef, environmentId, highlightUserMention } = use(
+      ChatMarkdownRendererContext,
+    );
     // Resolve checkbox markers by offset to avoid rerendering list items on every streamed token.
     const isTaskItem = String(props.className ?? "").includes("task-list-item");
+    const prepared = highlightUserMention ? renderUserMentionInlineChildren(children) : children;
     return (
       <li {...props} data-list-item-offset={isTaskItem ? node?.position?.start.offset : undefined}>
-        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
+        {renderSkillInlineMarkdownChildren(prepared, skills, threadRef, environmentId)}
       </li>
     );
   },
@@ -2088,17 +2098,67 @@ function hastClassName(node: HastElement): string | undefined {
   return Array.isArray(className) ? className.join(" ") : (className as string | undefined);
 }
 
+const USER_MENTION_INLINE_GLOBAL_RE = /(?<![A-Za-z0-9_])@我(?![A-Za-z0-9_们])/g;
+const USER_MENTION_INLINE_TEST_RE = /(?<![A-Za-z0-9_])@我(?![A-Za-z0-9_们])/;
+
+function renderUserMentionInlineChildren(children: ReactNode, keyPrefix = "um"): ReactNode {
+  return React.Children.map(children, (child, index) => {
+    if (typeof child === "string") {
+      if (!child.includes("@我")) return child;
+      USER_MENTION_INLINE_GLOBAL_RE.lastIndex = 0;
+      const nodes: ReactNode[] = [];
+      let cursor = 0;
+      for (const match of child.matchAll(USER_MENTION_INLINE_GLOBAL_RE)) {
+        const start = match.index;
+        if (start > cursor) nodes.push(child.slice(cursor, start));
+        nodes.push(
+          <span key={`${keyPrefix}-${index}-${start}`} className="mx-mention" data-kind="user">
+            @我
+          </span>,
+        );
+        cursor = start + match[0].length;
+      }
+      if (nodes.length === 0) return child;
+      if (cursor < child.length) nodes.push(child.slice(cursor));
+      return nodes;
+    }
+    if (
+      React.isValidElement<{ children?: ReactNode; node?: { tagName?: string } }>(child) &&
+      child.props.children !== undefined
+    ) {
+      const markdownTagName =
+        typeof child.type === "string" ? child.type : child.props.node?.tagName;
+      if (markdownTagName === "code" || markdownTagName === "a") {
+        return child;
+      }
+      return React.cloneElement(
+        child,
+        undefined,
+        renderUserMentionInlineChildren(child.props.children, `${keyPrefix}-${index}`),
+      );
+    }
+    return child;
+  });
+}
+
 // Paragraphs and list items turn skill and model mentions in their text into chips, except in
 // code and links, as SkillInlineText does.
-function hastTextHasChip(node: HastElement, skills: ReadonlyArray<ServerProviderSkill>): boolean {
+function hastTextHasChip(
+  node: HastElement,
+  skills: ReadonlyArray<ServerProviderSkill>,
+  highlightUserMention: boolean,
+): boolean {
   return node.children.some((child) =>
     child.type === "text"
       ? (skills.length > 0 && !matchInlineSkills(child.value, skills).next().done) ||
-        collectComposerModelMentions(child.value).length > 0
+        collectComposerModelMentions(child.value).length > 0 ||
+        (highlightUserMention &&
+          child.value.includes("@我") &&
+          USER_MENTION_INLINE_TEST_RE.test(child.value))
       : child.type === "element" &&
         child.tagName !== "code" &&
         child.tagName !== "a" &&
-        hastTextHasChip(child, skills),
+        hastTextHasChip(child, skills, highlightUserMention),
   );
 }
 
@@ -2116,6 +2176,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
   const {
     cwd,
     headingLevelOffset,
+    highlightUserMention,
     imageBaseDir,
     inlineCodeFileLinkMetaByText,
     onTaskListChange,
@@ -2123,7 +2184,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
   } = state;
   const options: MarkdownIslandOptions = {
     components: CHAT_MARKDOWN_COMPONENTS,
-    variant: String(headingLevelOffset),
+    variant: `${headingLevelOffset}:${highlightUserMention ? 1 : 0}`,
     isIsland: (node) => {
       switch (node.tagName) {
         case "a":
@@ -2148,7 +2209,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
         }
         case "p":
         case "li":
-          return hastTextHasChip(node, skills);
+          return hastTextHasChip(node, skills, highlightUserMention);
         default:
           return false;
       }

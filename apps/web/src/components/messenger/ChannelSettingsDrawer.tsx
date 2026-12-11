@@ -1,4 +1,9 @@
-import type { BotChannelAvatar } from "@t3tools/contracts";
+import type {
+  BotChannelAvatar,
+  BotChannelSummaryConfig,
+  BotChannelSummaryFrequency,
+  ServerProvider,
+} from "@t3tools/contracts";
 import {
   CheckIcon,
   ChevronLeftIcon,
@@ -46,11 +51,25 @@ const CHANNEL_PRESET_EMOJIS = [
   "🎉",
 ] as const;
 
+const SUMMARY_FREQUENCY_OPTIONS: ReadonlyArray<{
+  readonly value: BotChannelSummaryFrequency;
+  readonly label: string;
+  readonly desc: string;
+}> = [
+  { value: "frequent", label: "频繁", desc: "新增 6 条消息且空闲 10 分钟后自动更新" },
+  { value: "normal", label: "默认", desc: "新增 12 条消息且空闲 30 分钟后自动更新" },
+  { value: "relaxed", label: "宽松", desc: "新增 25 条消息且空闲 2 小时后自动更新" },
+  { value: "off", label: "仅手动", desc: "关闭自动总结，仅在点击「立即总结」时更新" },
+];
+
+const FOLLOW_DEFAULT_MODEL = "__default__";
+
 export interface ChannelUpdatePatch {
   readonly name?: string;
   readonly avatar?: BotChannelAvatar | null;
   readonly autoReplyAssistantId?: string | null;
   readonly autoFollowUp?: boolean;
+  readonly summaryConfig?: BotChannelSummaryConfig | null;
 }
 
 function ChannelProfileEditor(props: {
@@ -419,6 +438,7 @@ function ChannelProfileEditor(props: {
 export function ChannelSettingsDrawer(props: {
   readonly space: MxSpace;
   readonly room: MxRoom;
+  readonly providers?: ReadonlyArray<ServerProvider> | undefined;
   readonly onUpdateMembers: (roomId: string, memberIds: ReadonlyArray<string>) => void;
   readonly onUpdateChannel?: (roomId: string, patch: ChannelUpdatePatch) => void;
   readonly onDeleteChannel?: (roomId: string) => void;
@@ -440,6 +460,45 @@ export function ChannelSettingsDrawer(props: {
       : undefined;
   const autoReplyEnabled = autoReplyAssistant !== undefined;
   const autoFollowUpEnabled = room.autoFollowUp !== false;
+  const summaryFrequency: BotChannelSummaryFrequency = room.summaryConfig?.frequency ?? "normal";
+  const summaryFrequencyOption =
+    SUMMARY_FREQUENCY_OPTIONS.find((option) => option.value === summaryFrequency) ??
+    SUMMARY_FREQUENCY_OPTIONS[1]!;
+  const summaryModel = room.summaryConfig?.modelSelection ?? null;
+  const usableProviders = (props.providers ?? []).filter((p) => p.enabled && p.installed);
+  const summaryProvider =
+    summaryModel === null
+      ? undefined
+      : usableProviders.find((candidate) => candidate.instanceId === summaryModel.instanceId);
+
+  const updateSummaryFrequency = (next: BotChannelSummaryFrequency) => {
+    if (props.onUpdateChannel === undefined || next === summaryFrequency) return;
+    props.onUpdateChannel(room.id, { summaryConfig: { frequency: next } });
+  };
+
+  const updateSummaryProvider = (instanceId: string) => {
+    if (props.onUpdateChannel === undefined) return;
+    if (instanceId === FOLLOW_DEFAULT_MODEL) {
+      props.onUpdateChannel(room.id, { summaryConfig: { modelSelection: null } });
+      return;
+    }
+    const nextProvider = usableProviders.find((candidate) => candidate.instanceId === instanceId);
+    const defaultModel =
+      nextProvider?.models.find((model) => model.isDefault)?.slug ??
+      nextProvider?.models[0]?.slug ??
+      "";
+    if (defaultModel === "") return;
+    props.onUpdateChannel(room.id, {
+      summaryConfig: { modelSelection: { instanceId, model: defaultModel } },
+    });
+  };
+
+  const updateSummaryModel = (model: string) => {
+    if (props.onUpdateChannel === undefined || summaryModel === null) return;
+    props.onUpdateChannel(room.id, {
+      summaryConfig: { modelSelection: { instanceId: summaryModel.instanceId, model } },
+    });
+  };
 
   const toggleAutoFollowUp = () => {
     if (props.onUpdateChannel === undefined) return;
@@ -630,6 +689,88 @@ export function ChannelSettingsDrawer(props: {
                   onClick={toggleAutoFollowUp}
                 />
               </div>
+            </div>
+          </div>
+
+          <div className="mx-chset-section">
+            <div className="mx-chset-section-head">
+              <span>频道总结</span>
+            </div>
+            <div className="mx-chset-auto-card">
+              <div className="mx-botset-pro-row">
+                <div className="mx-botset-pro-info">
+                  <div className="mx-botset-pro-title">自动总结频率</div>
+                  <div className="mx-botset-pro-desc">{summaryFrequencyOption.desc}</div>
+                </div>
+                <select
+                  aria-label="自动总结频率"
+                  className="mx-pro-ctrl"
+                  value={summaryFrequency}
+                  disabled={props.onUpdateChannel === undefined}
+                  onChange={(event) =>
+                    updateSummaryFrequency(event.target.value as BotChannelSummaryFrequency)
+                  }
+                >
+                  {SUMMARY_FREQUENCY_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {(usableProviders.length > 0 || summaryModel !== null) && (
+                <div className="mx-chset-auto-picker">
+                  <div className="mx-botset-pro-row">
+                    <div className="mx-botset-pro-info">
+                      <div className="mx-botset-pro-title">总结模型</div>
+                      <div className="mx-botset-pro-desc">
+                        {summaryModel === null
+                          ? "默认跟随频道主管或全局后台模型"
+                          : "仅用于本频道的自动与手动总结"}
+                      </div>
+                    </div>
+                    <select
+                      aria-label="频道总结模型提供商"
+                      className="mx-pro-ctrl"
+                      value={summaryModel?.instanceId ?? FOLLOW_DEFAULT_MODEL}
+                      disabled={props.onUpdateChannel === undefined}
+                      onChange={(event) => updateSummaryProvider(event.target.value)}
+                    >
+                      <option value={FOLLOW_DEFAULT_MODEL}>跟随默认</option>
+                      {summaryModel !== null && summaryProvider === undefined && (
+                        <option value={summaryModel.instanceId}>{summaryModel.instanceId}</option>
+                      )}
+                      {usableProviders.map((candidate) => (
+                        <option key={candidate.instanceId} value={candidate.instanceId}>
+                          {candidate.displayName ?? candidate.instanceId}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {summaryProvider !== undefined && summaryModel !== null && (
+                    <div className="mx-pro-subbar">
+                      <span className="mx-pro-subbar-label">具体模型</span>
+                      <select
+                        aria-label="频道总结具体模型"
+                        className="mx-pro-ctrl"
+                        value={summaryModel.model}
+                        disabled={props.onUpdateChannel === undefined}
+                        onChange={(event) => updateSummaryModel(event.target.value)}
+                      >
+                        {!summaryProvider.models.some((m) => m.slug === summaryModel.model) && (
+                          <option value={summaryModel.model}>{summaryModel.model}</option>
+                        )}
+                        {summaryProvider.models.map((model) => (
+                          <option key={model.slug} value={model.slug}>
+                            {model.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 

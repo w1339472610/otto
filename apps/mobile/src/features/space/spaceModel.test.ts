@@ -176,4 +176,28 @@ describe("spaceModel", () => {
     expect(formatSpaceRelativeTime(now - 5 * 60_000, now)).toBe("5m");
     expect(formatSpaceRelativeTime(now - 3 * 3600_000, now)).toBe("3h");
   });
+
+  it("counts unread user mentions per room and flags messages mentioning the user", () => {
+    const base = makeSnapshot();
+    const withMention = {
+      ...base,
+      messages: [
+        ...base.messages,
+        {
+          seq: 4,
+          channelId: "lobby",
+          by: "dev",
+          text: "@我 请审批发布",
+          mentions: ["user"],
+          createdAt: "2026-12-10T08:06:00.000Z",
+        },
+      ],
+    };
+    const shelves = deriveSpaceRooms(withMention);
+    const lobby = shelves.all.find((room) => room.id === "lobby");
+    expect(lobby?.unreadMentions).toBe(1);
+
+    const messages = deriveSpaceMessages(withMention, "lobby");
+    expect(messages.at(-1)?.mentionsUser).toBe(true);
+  });
 });

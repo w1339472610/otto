@@ -3,7 +3,11 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
-import { ConversationFocusCard } from "./ConversationFocusCard";
+import {
+  ConversationFocusCard,
+  groupFocusTopics,
+  type FocusTopicEntry,
+} from "./ConversationFocusCard";
 import type { MxActions, MxMessage, MxSpace, MxTask } from "./messengerModel";
 import "./messenger.css";
 
@@ -52,6 +56,24 @@ function makeTask(partial: Partial<MxTask> & Pick<MxTask, "id" | "title" | "stat
   };
 }
 
+function makeTopic(
+  task: MxTask,
+  recordSeq: number,
+  extraTasks: ReadonlyArray<MxTask> = [],
+): FocusTopicEntry {
+  const buckets = groupFocusTopics(SPACE, [
+    { task, recordSeq },
+    ...extraTasks.map((extra) => ({ task: extra, recordSeq })),
+  ]);
+  return (
+    buckets.waitingTopics[0] ??
+    buckets.runningTopics[0] ??
+    buckets.queuedTopics[0] ??
+    buckets.completedTopics[0] ??
+    buckets.settledTopics[0]!
+  );
+}
+
 function makeActions(): MxActions {
   return {
     openRoom: vi.fn(),
@@ -98,15 +120,12 @@ it("renders in-progress tasks before completed tasks with status and hover settl
     <div className="mx-root">
       <ConversationFocusCard
         space={SPACE}
-        waitingTasks={[{ task: waitingTask, recordSeq: 10 }]}
+        waitingTopics={[makeTopic(waitingTask, 10)]}
         unansweredChoices={[]}
-        runningTasks={[{ task: runningTask, recordSeq: 12 }]}
-        queuedTasks={[]}
-        completedTasks={[
-          { task: completedTask, recordSeq: 11 },
-          { task: failedTask, recordSeq: 14 },
-        ]}
-        settledTasks={[{ task: settledTask, recordSeq: 13 }]}
+        runningTopics={[makeTopic(runningTask, 12)]}
+        queuedTopics={[]}
+        completedTopics={[makeTopic(completedTask, 11), makeTopic(failedTask, 14)]}
+        settledTopics={[makeTopic(settledTask, 13)]}
         mode="inline"
         actions={actions}
       />
@@ -177,12 +196,12 @@ it("keeps a compact card when there are no active tasks", async () => {
     <div className="mx-root">
       <ConversationFocusCard
         space={SPACE}
-        waitingTasks={[]}
+        waitingTopics={[]}
         unansweredChoices={[]}
-        runningTasks={[]}
-        queuedTasks={[]}
-        completedTasks={[]}
-        settledTasks={[{ task: settledTask, recordSeq: 20 }]}
+        runningTopics={[]}
+        queuedTopics={[]}
+        completedTopics={[]}
+        settledTopics={[makeTopic(settledTask, 20)]}
         mode="inline"
         actions={actions}
       />
@@ -197,34 +216,38 @@ it("keeps a compact card when there are no active tasks", async () => {
 
 it("lazily loads settled and completed tasks on click and scroll, and resets on collapse", async () => {
   const actions = makeActions();
-  const completedTasks = Array.from({ length: 20 }, (_, index) => ({
-    task: makeTask({
-      id: `completed-${index + 1}`,
-      title: `已完成任务 ${index + 1}`,
-      status: "done",
-    }),
-    recordSeq: 100 + index,
-  }));
-  const settledTasks = Array.from({ length: 25 }, (_, index) => ({
-    task: makeTask({
-      id: `settled-${index + 1}`,
-      title: `已收尾任务 ${index + 1}`,
-      status: "done",
-      archived: true,
-    }),
-    recordSeq: 200 + index,
-  }));
+  const completedTopics = Array.from({ length: 20 }, (_, index) =>
+    makeTopic(
+      makeTask({
+        id: `completed-${index + 1}`,
+        title: `已完成任务 ${index + 1}`,
+        status: "done",
+      }),
+      100 + index,
+    ),
+  );
+  const settledTopics = Array.from({ length: 25 }, (_, index) =>
+    makeTopic(
+      makeTask({
+        id: `settled-${index + 1}`,
+        title: `已收尾任务 ${index + 1}`,
+        status: "done",
+        archived: true,
+      }),
+      200 + index,
+    ),
+  );
 
   await using screen = await render(
     <div className="mx-root" style={{ height: 240, position: "relative" }}>
       <ConversationFocusCard
         space={SPACE}
-        waitingTasks={[]}
+        waitingTopics={[]}
         unansweredChoices={[]}
-        runningTasks={[]}
-        queuedTasks={[]}
-        completedTasks={completedTasks}
-        settledTasks={settledTasks}
+        runningTopics={[]}
+        queuedTopics={[]}
+        completedTopics={completedTopics}
+        settledTopics={settledTopics}
         mode="inline"
         actions={actions}
       />
@@ -297,12 +320,12 @@ it("shows a detail hover card for tasks and unanswered choices", async () => {
       <div className="mx-root" style={{ paddingLeft: 360 }}>
         <ConversationFocusCard
           space={SPACE}
-          waitingTasks={[]}
+          waitingTopics={[]}
           unansweredChoices={[choiceMessage]}
-          runningTasks={[]}
-          queuedTasks={[]}
-          completedTasks={[{ task: detailedTask, recordSeq: 30 }]}
-          settledTasks={[]}
+          runningTopics={[]}
+          queuedTopics={[]}
+          completedTopics={[makeTopic(detailedTask, 30)]}
+          settledTopics={[]}
           mode="inline"
           actions={actions}
         />
@@ -367,12 +390,12 @@ it("renders pinned messages in a collapsible block that jumps to the original me
       <div className="mx-root" style={{ width: 280 }}>
         <ConversationFocusCard
           space={SPACE}
-          waitingTasks={[]}
+          waitingTopics={[]}
           unansweredChoices={[]}
-          runningTasks={[]}
-          queuedTasks={[]}
-          completedTasks={[]}
-          settledTasks={[]}
+          runningTopics={[]}
+          queuedTopics={[]}
+          completedTopics={[]}
+          settledTopics={[]}
           pinnedMessages={pinnedMessages}
           userName="测试用户"
           mode="popover"
@@ -414,4 +437,152 @@ it("renders pinned messages in a collapsible block that jumps to the original me
   await userEvent.click(unpinBtn);
   expect(onUnpinMessage).toHaveBeenCalledWith(52);
   expect(onFocusMessage).toHaveBeenCalledTimes(1);
+});
+
+it("renders timeline, summary, and media actions and dismisses popover on click", async () => {
+  const actions = makeActions();
+  const onToggleTimeline = vi.fn();
+  const onToggleSummary = vi.fn();
+  const onToggleMedia = vi.fn();
+  const onDismissPopover = vi.fn();
+
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div className="mx-root" style={{ width: 280 }}>
+        <ConversationFocusCard
+          space={SPACE}
+          waitingTopics={[]}
+          unansweredChoices={[]}
+          runningTopics={[]}
+          queuedTopics={[]}
+          completedTopics={[]}
+          settledTopics={[]}
+          mode="popover"
+          actions={actions}
+          timelineOpen={false}
+          summaryOpen={true}
+          mediaOpen={false}
+          hasSummary={true}
+          onToggleTimeline={onToggleTimeline}
+          onToggleSummary={onToggleSummary}
+          onToggleMedia={onToggleMedia}
+          onDismissPopover={onDismissPopover}
+        />
+      </div>
+    </SharedTooltipProvider>,
+    { router: false },
+  );
+
+  const timelineBtn = screen.getByRole("button", { name: "话题脉络" });
+  const summaryBtn = screen.getByRole("button", { name: "频道总结" });
+  const mediaBtn = screen.getByRole("button", { name: "图片、文件和链接" });
+
+  await expect.element(timelineBtn).toBeVisible();
+  await expect.element(summaryBtn).toBeVisible();
+  await expect.element(mediaBtn).toBeVisible();
+  expect(summaryBtn.element().getAttribute("data-active")).toBe("true");
+  expect(summaryBtn.element().querySelector(".mx-fc-meta-dot")).not.toBeNull();
+
+  await userEvent.click(timelineBtn);
+  expect(onToggleTimeline).toHaveBeenCalledTimes(1);
+  expect(onDismissPopover).toHaveBeenCalledTimes(1);
+
+  await userEvent.click(summaryBtn);
+  expect(onToggleSummary).toHaveBeenCalledTimes(1);
+  expect(onDismissPopover).toHaveBeenCalledTimes(2);
+
+  await userEvent.click(mediaBtn);
+  expect(onToggleMedia).toHaveBeenCalledTimes(1);
+  expect(onDismissPopover).toHaveBeenCalledTimes(3);
+});
+
+it("groups multi-assistant tasks in the same topic into one topic row and settles all of them together", async () => {
+  const actions = makeActions();
+  const createTask = makeTask({
+    id: "t-create",
+    title: "创建并核对 topic-verify.txt",
+    doerId: "mira",
+    status: "done",
+    startedAt: 1_700_000_001_000,
+    endedAt: 1_700_000_010_000,
+  });
+  const verifyTask = makeTask({
+    id: "t-verify",
+    title: "独立核对 topic-verify.txt",
+    doerId: "code",
+    status: "done",
+    startedAt: 1_700_000_011_000,
+    endedAt: 1_700_000_020_000,
+    result: "核对通过",
+  });
+  const runningCreate = makeTask({
+    id: "t-serial-create",
+    title: "创建 serial-demo.txt",
+    doerId: "mira",
+    status: "done",
+    startedAt: 1_700_000_030_000,
+    endedAt: 1_700_000_040_000,
+  });
+  const runningVerify = makeTask({
+    id: "t-serial-verify",
+    title: "串行核对 serial-demo.txt",
+    doerId: "code",
+    status: "running",
+    startedAt: 1_700_000_041_000,
+  });
+
+  const buckets = groupFocusTopics(SPACE, [
+    { task: verifyTask, recordSeq: 10 },
+    { task: createTask, recordSeq: 10 },
+    { task: runningVerify, recordSeq: 20 },
+    { task: runningCreate, recordSeq: 20 },
+  ]);
+
+  expect(buckets.runningTopics).toHaveLength(1);
+  expect(buckets.completedTopics).toHaveLength(1);
+  expect(buckets.runningTopics[0]?.title).toBe("创建 serial-demo.txt");
+  expect(buckets.completedTopics[0]?.title).toBe("创建并核对 topic-verify.txt");
+
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div className="mx-root" style={{ paddingLeft: 360 }}>
+        <ConversationFocusCard
+          space={SPACE}
+          waitingTopics={buckets.waitingTopics}
+          unansweredChoices={[]}
+          runningTopics={buckets.runningTopics}
+          queuedTopics={buckets.queuedTopics}
+          completedTopics={buckets.completedTopics}
+          settledTopics={buckets.settledTopics}
+          mode="inline"
+          actions={actions}
+        />
+      </div>
+    </SharedTooltipProvider>,
+    { router: false },
+  );
+
+  // Only 2 topic rows appear (not 4 per-assistant rows), with topic icons instead of assistant faces.
+  const labels = [...screen.container.querySelectorAll(".mx-fc-sec:first-child .mx-fc-label")].map(
+    (node) => node.textContent,
+  );
+  expect(labels).toStrictEqual(["创建 serial-demo.txt", "创建并核对 topic-verify.txt"]);
+  expect(screen.container.querySelectorAll(".mx-fc-sec:first-child .mx-fc-face")).toHaveLength(0);
+
+  // Hovering a multi-task topic reveals all subtasks in the hover card.
+  const completedRow = screen
+    .getByText("创建并核对 topic-verify.txt")
+    .element()
+    .closest(".mx-fc-row-wrap")!;
+  await userEvent.hover(completedRow);
+  await expect
+    .poll(() => document.querySelector("[data-slot='tooltip-popup']")?.textContent ?? "")
+    .toContain("独立核对 topic-verify.txt");
+
+  // Settling the topic archives every task belonging to that topic.
+  const settleBtn = completedRow.querySelector<HTMLButtonElement>("button[aria-label='收尾']")!;
+  await userEvent.click(settleBtn);
+  expect(actions.archiveTask).toHaveBeenCalledTimes(2);
+  expect(actions.archiveTask).toHaveBeenCalledWith("t-create", true);
+  expect(actions.archiveTask).toHaveBeenCalledWith("t-verify", true);
 });

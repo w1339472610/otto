@@ -151,15 +151,31 @@ export function ThreadPanel(props: {
         );
   const name = doer?.name ?? replies.at(-1)?.by ?? "";
   const title = task?.title ?? (oneLine(root.text) || speakerName(space, root.by, props.userName));
-  const archived = task?.archived === true;
-  const finished = task?.status === "done" || task?.status === "failed";
-  const showArchiveButton = task !== undefined && (finished || archived);
+  const allTopicTasks = [
+    ...new Map(
+      [root.task, ...topicTasks]
+        .filter((item): item is NonNullable<MxMessage["task"]> => item !== undefined)
+        .map((item) => [item.id, item] as const),
+    ).values(),
+  ];
+  const archived =
+    allTopicTasks.length > 0 && allTopicTasks.every((item) => item.archived === true);
+  const finished =
+    allTopicTasks.length > 0 &&
+    allTopicTasks.every((item) => item.status === "done" || item.status === "failed");
+  const showArchiveButton = allTopicTasks.length > 0 && (finished || archived);
   const archiveLabel = archived ? "重新打开" : "收尾";
   const expanded = props.expanded === true;
   const expandLabel = expanded ? "还原宽度" : "展开面板";
   const toggleArchive = () => {
-    if (task === undefined) return;
-    actions.archiveTask(task.id, !archived);
+    if (allTopicTasks.length === 0) return;
+    const nextArchived = !archived;
+    const targets = allTopicTasks.filter((item) =>
+      nextArchived ? item.archived !== true : item.archived === true,
+    );
+    for (const target of targets.length > 0 ? targets : allTopicTasks) {
+      actions.archiveTask(target.id, nextArchived);
+    }
     flash(archived ? "已重新打开" : "已收尾");
   };
   const quoteRef = useRef<(text: string) => boolean>(() => false);

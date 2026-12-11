@@ -67,6 +67,9 @@ function SpaceRoomRow(props: {
                 <View className="h-[7px] w-[7px] rounded-full bg-warning-foreground" />
               ) : null}
               <Text className="flex-1 text-[13px] text-foreground-muted" numberOfLines={1}>
+                {room.unreadMentions > 0 ? (
+                  <Text className="font-t3-semibold text-warning-foreground">[有人@我] </Text>
+                ) : null}
                 {room.preview}
               </Text>
             </View>

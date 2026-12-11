@@ -2,7 +2,7 @@ import { ListChecksIcon, MessagesSquareIcon } from "lucide-react";
 
 import { PierreEntryIcon } from "~/components/chat/PierreEntryIcon";
 
-export type BotMentionChipKind = "session" | "topic" | "assistant" | "file";
+export type BotMentionChipKind = "session" | "topic" | "assistant" | "file" | "user";
 
 function fileRefBaseName(filePath: string): string {
   const normalized = filePath.replace(/[/\\]+$/, "");
@@ -18,6 +18,7 @@ function mentionTooltip(kind: BotMentionChipKind, label: string): string | undef
     case "file":
       return label;
     case "assistant":
+    case "user":
       return undefined;
   }
 }
@@ -30,7 +31,7 @@ export function BotMentionPill(props: {
 }) {
   const tooltip = mentionTooltip(props.kind, props.label);
   const text =
-    props.kind === "assistant"
+    props.kind === "assistant" || props.kind === "user"
       ? `@${props.label}`
       : props.kind === "file"
         ? fileRefBaseName(props.label)

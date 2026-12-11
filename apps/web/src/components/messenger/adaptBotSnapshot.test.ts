@@ -590,4 +590,64 @@ describe("adaptBotSnapshot", () => {
       { attachmentId: "att-html-1", title: "Happy Birthday", height: 480 },
     ]);
   });
+
+  it("counts unread user mentions separately per room", () => {
+    const snapshot: BotSnapshot = {
+      seq: 3,
+      assistants: [
+        {
+          id: "lead",
+          name: "主管",
+          job: "把需求拆开",
+          tagline: "负责推进",
+          canDispatch: true,
+          workspaceRoot: "/tmp/lead",
+          modelSelection: null,
+          runtimeMode: "full-access",
+        },
+      ],
+      channels: [
+        {
+          id: "eng",
+          name: "研发大厅",
+          kind: "channel",
+          readSeq: 1,
+          createdAt: "2026-12-07T01:00:00.000Z",
+        },
+      ],
+      messages: [
+        {
+          seq: 1,
+          channelId: "eng",
+          by: "lead",
+          text: "@我 已读旧提醒",
+          mentions: ["user"],
+          createdAt: "2026-12-07T01:01:00.000Z",
+        },
+        {
+          seq: 2,
+          channelId: "eng",
+          by: "lead",
+          text: "普通未读消息",
+          mentions: [],
+          createdAt: "2026-12-07T01:02:00.000Z",
+        },
+        {
+          seq: 3,
+          channelId: "eng",
+          by: "lead",
+          text: "@我 请审批",
+          mentions: ["user"],
+          createdAt: "2026-12-07T01:03:00.000Z",
+        },
+      ],
+      tasks: [],
+      inbox: [],
+      bindings: [],
+    };
+
+    const space = adaptBotSnapshot(snapshot, Date.parse("2026-12-07T01:05:00.000Z"));
+    expect(space.rooms[0]?.unread).toBe(2);
+    expect(space.rooms[0]?.unreadMentions).toBe(1);
+  });
 });

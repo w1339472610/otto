@@ -1,3 +1,4 @@
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -251,4 +252,103 @@ it("shows delete channel button for custom channels with confirmation, and hides
   await expect
     .element(lobbyScreen.getByRole("button", { name: "删除频道" }))
     .not.toBeInTheDocument();
+});
+
+it("configures channel summary frequency preset and model override", async () => {
+  const onUpdateChannel = vi.fn();
+  const providers: ReadonlyArray<ServerProvider> = [
+    {
+      instanceId: ProviderInstanceId.make("claude-main"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      status: "ready",
+      displayName: "Claude",
+      enabled: true,
+      installed: true,
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [
+        {
+          slug: "claude-haiku-4-5",
+          name: "Claude Haiku 4.5",
+          isCustom: false,
+          isDefault: true,
+          capabilities: null,
+        },
+        {
+          slug: "claude-sonnet-4-6",
+          name: "Claude Sonnet 4.6",
+          isCustom: false,
+          isDefault: false,
+          capabilities: null,
+        },
+      ],
+      slashCommands: [],
+      skills: [],
+    } as unknown as ServerProvider,
+  ];
+
+  await using screen = await render(
+    <ChannelSettingsDrawer
+      space={space}
+      room={room}
+      providers={providers}
+      onUpdateMembers={vi.fn()}
+      onUpdateChannel={onUpdateChannel}
+      onClose={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  const freqSelect = screen.getByRole("combobox", { name: "自动总结频率" });
+  await expect.element(freqSelect).toHaveValue("normal");
+  await userEvent.selectOptions(freqSelect, "frequent");
+  expect(onUpdateChannel).toHaveBeenCalledWith("c-growth", {
+    summaryConfig: { frequency: "frequent" },
+  });
+
+  const providerSelect = screen.getByRole("combobox", { name: "频道总结模型提供商" });
+  await userEvent.selectOptions(providerSelect, "claude-main");
+  expect(onUpdateChannel).toHaveBeenCalledWith("c-growth", {
+    summaryConfig: {
+      modelSelection: { instanceId: "claude-main", model: "claude-haiku-4-5" },
+    },
+  });
+
+  const configuredRoom: MxRoom = {
+    ...room,
+    summaryConfig: {
+      frequency: "off",
+      modelSelection: { instanceId: "claude-main", model: "claude-haiku-4-5" },
+    },
+  };
+  await using configuredScreen = await render(
+    <ChannelSettingsDrawer
+      space={{ ...space, rooms: [configuredRoom] }}
+      room={configuredRoom}
+      providers={providers}
+      onUpdateMembers={vi.fn()}
+      onUpdateChannel={onUpdateChannel}
+      onClose={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  await expect
+    .element(configuredScreen.getByRole("combobox", { name: "自动总结频率" }))
+    .toHaveValue("off");
+  const modelSelect = configuredScreen.getByRole("combobox", { name: "频道总结具体模型" });
+  await userEvent.selectOptions(modelSelect, "claude-sonnet-4-6");
+  expect(onUpdateChannel).toHaveBeenCalledWith("c-growth", {
+    summaryConfig: {
+      modelSelection: { instanceId: "claude-main", model: "claude-sonnet-4-6" },
+    },
+  });
+
+  await userEvent.selectOptions(
+    configuredScreen.getByRole("combobox", { name: "频道总结模型提供商" }),
+    "__default__",
+  );
+  expect(onUpdateChannel).toHaveBeenCalledWith("c-growth", {
+    summaryConfig: { modelSelection: null },
+  });
 });

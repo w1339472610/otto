@@ -21,6 +21,7 @@ export interface SpaceRoomItem {
   readonly preview: string;
   readonly lastAtMs: number;
   readonly unread: number;
+  readonly unreadMentions: number;
   readonly activeTaskCount: number;
   readonly autoFollowUp: boolean;
   readonly memberCount: number;
@@ -39,6 +40,7 @@ export interface SpaceMessageItem {
   readonly senderName: string;
   readonly senderShape: BotAvatarShape | null;
   readonly text: string;
+  readonly mentionsUser: boolean;
   readonly createdAtMs: number;
   readonly working: boolean;
   readonly waiting: boolean;
@@ -170,8 +172,12 @@ export function deriveSpaceRooms(snapshot: BotSnapshot, query = ""): SpaceRoomSh
 
     const latestMessage = channelMessages[channelMessages.length - 1];
     const readSeq = channel.readSeq ?? 0;
-    const unread = channelMessages.filter(
+    const unreadMessages = channelMessages.filter(
       (message) => message.seq > readSeq && message.by !== "user" && message.by !== "host",
+    );
+    const unread = unreadMessages.length;
+    const unreadMentions = unreadMessages.filter((message) =>
+      message.mentions.includes("user"),
     ).length;
 
     let preview = "";
@@ -219,6 +225,7 @@ export function deriveSpaceRooms(snapshot: BotSnapshot, query = ""): SpaceRoomSh
       preview,
       lastAtMs,
       unread,
+      unreadMentions,
       activeTaskCount: runningTasks.length + waitingTasks.length,
       autoFollowUp: channel.autoFollowUp !== false,
       memberCount: kind === "dm" ? 1 : (channel.memberIds?.length ?? snapshot.assistants.length),
@@ -281,6 +288,7 @@ export function deriveSpaceMessages(
         senderName: isUser ? "You" : (sender?.name ?? message.by),
         senderShape: sender?.avatarShape ?? null,
         text: message.text,
+        mentionsUser: !isUser && message.mentions.includes("user"),
         createdAtMs: parseTimeMs(message.createdAt),
         working: message.card?.state === "working",
         waiting: message.card?.waiting === true,

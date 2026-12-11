@@ -94,6 +94,17 @@ export const BotChannelAvatar = Schema.Union([
 ]);
 export type BotChannelAvatar = typeof BotChannelAvatar.Type;
 
+export const BotChannelSummaryFrequency = Schema.Literals(["off", "frequent", "normal", "relaxed"]);
+export type BotChannelSummaryFrequency = typeof BotChannelSummaryFrequency.Type;
+
+export const BotChannelSummaryConfig = Schema.Struct({
+  /** Auto-summary frequency preset ("off" disables automatic summaries; defaults to "normal"). */
+  frequency: Schema.optionalKey(BotChannelSummaryFrequency),
+  /** Optional model override for channel summaries; omitted/null falls back to the summarizer assistant / global background model. */
+  modelSelection: Schema.optionalKey(Schema.NullOr(BotModelSelection)),
+});
+export type BotChannelSummaryConfig = typeof BotChannelSummaryConfig.Type;
+
 export const BotChannelSummary = Schema.Struct({
   /** Compact Markdown summary of the channel's goals, decisions, open items, and key context. */
   text: Schema.String,
@@ -126,6 +137,8 @@ export const BotChannel = Schema.Struct({
   stoppedThroughSeq: Schema.optionalKey(Schema.Number),
   /** Shared channel-level summary for group alignment across sessions and members. */
   summary: Schema.optionalKey(BotChannelSummary),
+  /** Per-channel summary frequency preset and optional model override. */
+  summaryConfig: Schema.optionalKey(BotChannelSummaryConfig),
   createdAt: IsoDateTime,
 });
 export type BotChannel = typeof BotChannel.Type;
@@ -608,13 +621,32 @@ export const BotSearchMessagesInput = Schema.Struct({
   query: Schema.String,
   /** When omitted, searches across all channels in the space. */
   channelId: Schema.optionalKey(Schema.String),
+  /** When true, returns aggregated topics (one entry per topic) instead of flat message hits. */
+  topicsOnly: Schema.optionalKey(Schema.Boolean),
   limit: Schema.optionalKey(Schema.Number),
 });
 export type BotSearchMessagesInput = typeof BotSearchMessagesInput.Type;
 
+export const BotTopicSearchHit = Schema.Struct({
+  channelId: Schema.String,
+  rootSeq: Schema.Number,
+  title: Schema.String,
+  starterBy: Schema.String,
+  latestBy: Schema.String,
+  latestSeq: Schema.Number,
+  latestAt: IsoDateTime,
+  previewBy: Schema.String,
+  previewText: Schema.String,
+  replyCount: Schema.Number,
+  matchedCount: Schema.Number,
+});
+export type BotTopicSearchHit = typeof BotTopicSearchHit.Type;
+
 export const BotSearchMessagesResult = Schema.Struct({
   messages: Schema.Array(BotMessage),
-  /** Total number of matching messages before applying `limit`. */
+  /** Aggregated topic hits when `topicsOnly` is true. */
+  topics: Schema.optionalKey(Schema.Array(BotTopicSearchHit)),
+  /** Total number of matching messages (or topics when `topicsOnly` is true) before applying `limit`. */
   total: Schema.Number,
 });
 export type BotSearchMessagesResult = typeof BotSearchMessagesResult.Type;
@@ -651,6 +683,7 @@ export const BotCommand = Schema.Union([
     avatar: Schema.optionalKey(Schema.NullOr(BotChannelAvatar)),
     autoReplyAssistantId: Schema.optionalKey(Schema.NullOr(BotAssistantId)),
     autoFollowUp: Schema.optionalKey(Schema.Boolean),
+    summaryConfig: Schema.optionalKey(Schema.NullOr(BotChannelSummaryConfig)),
   }),
   Schema.Struct({
     type: Schema.Literal("deleteChannel"),

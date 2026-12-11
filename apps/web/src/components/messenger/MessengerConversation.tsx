@@ -1,11 +1,7 @@
 import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
 import {
   ArrowDownIcon,
-  FileTextIcon,
-  FolderOpenIcon,
-  GitBranchIcon,
   MessageSquareIcon,
-  MoreHorizontalIcon,
   PanelRightIcon,
   SearchIcon,
   SquareMenuIcon,
@@ -15,7 +11,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { isElectron } from "~/env";
 import { observeResize } from "~/lib/observeResize";
 
-import { ConversationFocusCard } from "./ConversationFocusCard";
+import { ConversationFocusCard, groupFocusTopics } from "./ConversationFocusCard";
 import { RoomFace, AssistantFace } from "./Faces";
 import { BotSelectionToolbar } from "./BotSelectionToolbar";
 import { LoadEarlierMessages } from "./LoadEarlierMessages";
@@ -39,7 +35,6 @@ import {
 } from "./messengerModel";
 import { toggleFocusRailOpen, togglePinMessage, useMessengerUiState } from "./messengerUiStore";
 import { THREAD_DETAILS_CARD_GAP } from "../chat/threadDetailsCardLayout";
-import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Toggle } from "../ui/toggle";
 import type { BotSpaceConnection } from "./useBotSpace";
@@ -237,16 +232,8 @@ export function MessengerConversation(props: {
       ? task.roomId === room.id || task.doerId === room.assistantId
       : task.roomId === room.id,
   );
-  const activeRoomTasks = roomTasks.filter(({ task }) => task.archived !== true);
-  const waitingTasks = activeRoomTasks.filter(({ task }) => task.status === "waiting");
-  const runningTasks = activeRoomTasks.filter(({ task }) => task.status === "running");
-  const queuedTasks = activeRoomTasks.filter(
-    ({ task }) => task.status === "queued" || task.status === "waiting_dependency",
-  );
-  const completedRoomTasks = activeRoomTasks.filter(
-    ({ task }) => task.status === "done" || task.status === "failed",
-  );
-  const settledRoomTasks = roomTasks.filter(({ task }) => task.archived === true);
+  const { waitingTopics, runningTopics, queuedTopics, completedTopics, settledTopics } =
+    groupFocusTopics(space, roomTasks);
   const unansweredChoices = main.filter(
     (msg) =>
       msg.by !== ME &&
@@ -260,11 +247,13 @@ export function MessengerConversation(props: {
   const focusInlineVisible = focusMode === "inline" && ui.focusRailOpen;
   const focusPopoverVisible = focusMode === "popover" && focusPopoverOpen;
   const focusTogglePressed = focusMode === "inline" ? ui.focusRailOpen : focusPopoverOpen;
-  const urgentCount = waitingTasks.length + unansweredChoices.length;
+  const urgentCount = waitingTopics.length + unansweredChoices.length;
   const pinnedSeqs = ui.pinnedMessageSeqs[room.id] ?? [];
   const pinnedMessages = pinnedSeqs
     .map((seq) => space.messages.find((m) => m.roomId === room.id && m.seq === seq))
     .filter((m): m is MxMessage => m !== undefined);
+  const hasSummary = room.summary !== undefined && room.summary.text.trim() !== "";
+  const channelSummaryToggle = room.kind === "channel" ? props.onToggleSummary : undefined;
 
   const collectFocusFaces = (ids: ReadonlyArray<string | undefined>) => {
     const seen = new Set<string>();
@@ -281,8 +270,8 @@ export function MessengerConversation(props: {
 
   const focusSummaryParts: string[] = [];
   if (urgentCount > 0) focusSummaryParts.push(`待处理 ${urgentCount}`);
-  if (runningTasks.length > 0) focusSummaryParts.push(`进行中 ${runningTasks.length}`);
-  if (queuedTasks.length > 0) focusSummaryParts.push(`排队中 ${queuedTasks.length}`);
+  if (runningTopics.length > 0) focusSummaryParts.push(`进行中 ${runningTopics.length}`);
+  if (queuedTopics.length > 0) focusSummaryParts.push(`排队中 ${queuedTopics.length}`);
   if (pinnedMessages.length > 0) focusSummaryParts.push(`置顶 ${pinnedMessages.length}`);
   const focusSummaryTip =
     focusSummaryParts.length > 0
@@ -296,21 +285,41 @@ export function MessengerConversation(props: {
           tone: "warn" as const,
           label: "待处理",
           faces: collectFocusFaces([
-            ...waitingTasks.map((entry) => entry.task.doerId),
+            ...waitingTopics.flatMap((topic) =>
+              topic.tasks
+                .filter((task) => task.archived !== true && task.status === "waiting")
+                .map((task) => task.doerId),
+            ),
             ...unansweredChoices.map((msg) => msg.by),
           ]),
         }
-      : runningTasks.length > 0
+      : runningTopics.length > 0
         ? {
             tone: "run" as const,
             label: "进行中",
-            faces: collectFocusFaces(runningTasks.map((entry) => entry.task.doerId)),
+            faces: collectFocusFaces(
+              runningTopics.flatMap((topic) =>
+                topic.tasks
+                  .filter((task) => task.archived !== true && task.status === "running")
+                  .map((task) => task.doerId),
+              ),
+            ),
           }
-        : queuedTasks.length > 0
+        : queuedTopics.length > 0
           ? {
               tone: "queued" as const,
               label: "排队中",
-              faces: collectFocusFaces(queuedTasks.map((entry) => entry.task.doerId)),
+              faces: collectFocusFaces(
+                queuedTopics.flatMap((topic) =>
+                  topic.tasks
+                    .filter(
+                      (task) =>
+                        task.archived !== true &&
+                        (task.status === "queued" || task.status === "waiting_dependency"),
+                    )
+                    .map((task) => task.doerId),
+                ),
+              ),
             }
           : null;
 
@@ -538,7 +547,7 @@ export function MessengerConversation(props: {
           {props.onToggleSearch !== undefined && (
             <button
               type="button"
-              className="mx-icon-btn mx-desktop-only-action"
+              className="mx-icon-btn"
               aria-label="搜索聊天记录"
               data-tip={props.searchOpen ? "收起搜索聊天记录" : "搜索聊天记录"}
               data-tip-pos="below"
@@ -549,90 +558,6 @@ export function MessengerConversation(props: {
               <SearchIcon className="size-4" />
             </button>
           )}
-
-          {props.onToggleTimeline !== undefined && (
-            <button
-              type="button"
-              className="mx-icon-btn mx-desktop-only-action relative"
-              aria-label="话题脉络"
-              data-tip={props.timelineOpen ? "收起话题脉络" : "话题脉络"}
-              data-tip-pos="below"
-              data-on={props.timelineOpen || undefined}
-              data-timeline-drawer-toggle=""
-              onClick={props.onToggleTimeline}
-            >
-              <GitBranchIcon className="size-4" />
-            </button>
-          )}
-
-          {room.kind === "channel" && props.onToggleSummary !== undefined && (
-            <button
-              type="button"
-              className="mx-icon-btn mx-desktop-only-action relative"
-              aria-label="频道总结"
-              data-tip={props.summaryOpen ? "收起频道总结" : "频道总结"}
-              data-tip-pos="below"
-              data-on={props.summaryOpen || undefined}
-              data-summary-drawer-toggle=""
-              onClick={props.onToggleSummary}
-            >
-              <FileTextIcon className="size-4" />
-              {room.summary !== undefined && room.summary.text.trim() !== "" && (
-                <span className="mx-pin-active-dot" />
-              )}
-            </button>
-          )}
-
-          <button
-            type="button"
-            className="mx-icon-btn mx-desktop-only-action"
-            aria-label="图片、文件和链接"
-            data-tip={props.mediaOpen ? "收起图片、文件和链接" : "图片、文件和链接"}
-            data-tip-pos="below"
-            data-on={props.mediaOpen || undefined}
-            data-media-drawer-toggle=""
-            onClick={props.onToggleMedia}
-          >
-            <FolderOpenIcon className="size-4" />
-          </button>
-
-          <Menu>
-            <MenuTrigger
-              render={
-                <button
-                  type="button"
-                  className="mx-icon-btn mx-mobile-only-btn relative"
-                  aria-label="更多对话操作"
-                />
-              }
-            >
-              <MoreHorizontalIcon className="size-4" />
-            </MenuTrigger>
-            <MenuPopup align="end">
-              {props.onToggleSearch !== undefined && (
-                <MenuItem onClick={props.onToggleSearch}>
-                  <SearchIcon className="size-4" />
-                  <MenuItemLabel>搜索聊天记录</MenuItemLabel>
-                </MenuItem>
-              )}
-              {props.onToggleTimeline !== undefined && (
-                <MenuItem onClick={props.onToggleTimeline}>
-                  <GitBranchIcon className="size-4" />
-                  <MenuItemLabel>话题脉络</MenuItemLabel>
-                </MenuItem>
-              )}
-              {room.kind === "channel" && props.onToggleSummary !== undefined && (
-                <MenuItem onClick={props.onToggleSummary}>
-                  <FileTextIcon className="size-4" />
-                  <MenuItemLabel>频道总结</MenuItemLabel>
-                </MenuItem>
-              )}
-              <MenuItem onClick={props.onToggleMedia}>
-                <FolderOpenIcon className="size-4" />
-                <MenuItemLabel>图片、文件和链接</MenuItemLabel>
-              </MenuItem>
-            </MenuPopup>
-          </Menu>
 
           {props.showRightPanelToggle && (
             <Toggle
@@ -678,18 +603,25 @@ export function MessengerConversation(props: {
           <ConversationFocusCard
             key={`focus-${room.id}`}
             space={space}
-            waitingTasks={waitingTasks}
+            waitingTopics={waitingTopics}
             unansweredChoices={unansweredChoices}
-            runningTasks={runningTasks}
-            queuedTasks={queuedTasks}
-            completedTasks={completedRoomTasks}
-            settledTasks={settledRoomTasks}
+            runningTopics={runningTopics}
+            queuedTopics={queuedTopics}
+            completedTopics={completedTopics}
+            settledTopics={settledTopics}
             pinnedMessages={pinnedMessages}
             userName={props.userName}
             mode="inline"
             actions={actions}
             onFocusMessage={focusMessage}
             onUnpinMessage={(seq) => togglePinMessage(room.id, seq)}
+            timelineOpen={props.timelineOpen}
+            summaryOpen={props.summaryOpen}
+            mediaOpen={props.mediaOpen}
+            hasSummary={hasSummary}
+            onToggleTimeline={props.onToggleTimeline}
+            onToggleSummary={channelSummaryToggle}
+            onToggleMedia={props.onToggleMedia}
           />
         )}
         <Popover
@@ -713,12 +645,12 @@ export function MessengerConversation(props: {
                 <ConversationFocusCard
                   key={room.id}
                   space={space}
-                  waitingTasks={waitingTasks}
+                  waitingTopics={waitingTopics}
                   unansweredChoices={unansweredChoices}
-                  runningTasks={runningTasks}
-                  queuedTasks={queuedTasks}
-                  completedTasks={completedRoomTasks}
-                  settledTasks={settledRoomTasks}
+                  runningTopics={runningTopics}
+                  queuedTopics={queuedTopics}
+                  completedTopics={completedTopics}
+                  settledTopics={settledTopics}
                   pinnedMessages={pinnedMessages}
                   userName={props.userName}
                   mode="popover"
@@ -726,6 +658,13 @@ export function MessengerConversation(props: {
                   onFocusMessage={focusMessage}
                   onUnpinMessage={(seq) => togglePinMessage(room.id, seq)}
                   onDismissPopover={() => setFocusPopoverOpen(false)}
+                  timelineOpen={props.timelineOpen}
+                  summaryOpen={props.summaryOpen}
+                  mediaOpen={props.mediaOpen}
+                  hasSummary={hasSummary}
+                  onToggleTimeline={props.onToggleTimeline}
+                  onToggleSummary={channelSummaryToggle}
+                  onToggleMedia={props.onToggleMedia}
                 />
               </div>
             ) : null}

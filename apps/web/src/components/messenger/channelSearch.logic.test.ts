@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildSearchSnippet, searchSpaceMessages, tokenizeSearchQuery } from "./channelSearch";
+import {
+  buildSearchSnippet,
+  searchSpaceMessages,
+  searchSpaceTopics,
+  tokenizeSearchQuery,
+} from "./channelSearch";
 import { ME, type MxRoom, type MxSpace } from "./messengerModel";
 
 const ROOM_A: MxRoom = {
@@ -105,5 +110,96 @@ describe("channelSearch", () => {
     const joined = segments.map((seg) => seg.text).join("");
     expect(joined.startsWith("…")).toBe(true);
     expect(joined.endsWith("…")).toBe(true);
+  });
+
+  it("aggregates topic messages into one hit per topic with or without a query", () => {
+    const topicSpace: MxSpace = {
+      ...SPACE,
+      messages: [
+        // Plain message (not a topic)
+        {
+          seq: 1,
+          roomId: ROOM_A.id,
+          by: ME,
+          at: 1000,
+          kind: "text",
+          text: "普通消息 deploy",
+        },
+        // Threaded topic in ROOM_A with 2 replies
+        {
+          seq: 10,
+          roomId: ROOM_A.id,
+          by: ME,
+          at: 2000,
+          kind: "text",
+          text: "发布方案讨论",
+        },
+        {
+          seq: 11,
+          roomId: ROOM_A.id,
+          thread: 10,
+          by: "mira",
+          at: 2500,
+          kind: "answer",
+          text: "先跑一次 staging deploy",
+        },
+        {
+          seq: 12,
+          roomId: ROOM_A.id,
+          thread: 10,
+          by: "mira",
+          at: 3000,
+          kind: "answer",
+          text: "production deploy 检查通过",
+        },
+        // Task topic in ROOM_B with 0 replies
+        {
+          seq: 20,
+          roomId: ROOM_B.id,
+          by: "mira",
+          at: 4000,
+          kind: "dispatch",
+          text: "派发任务",
+          task: {
+            id: "t-2",
+            title: "修复生产环境 Deploy 脚本",
+            requesterId: "mira",
+            doerId: "mira",
+            roomId: ROOM_B.id,
+            status: "done",
+            brief: "",
+            startedAt: 4000,
+          },
+        },
+      ],
+    };
+
+    // Empty query lists all topics in ROOM_A (excludes plain message seq 1)
+    const roomATopics = searchSpaceTopics(topicSpace, { query: "", roomId: ROOM_A.id });
+    expect(roomATopics.total).toBe(1);
+    expect(roomATopics.hits[0]).toMatchObject({
+      roomId: ROOM_A.id,
+      rootSeq: 10,
+      title: "发布方案讨论",
+      replyCount: 2,
+      matchedCount: 0,
+      previewText: "production deploy 检查通过",
+    });
+
+    // Keyword query aggregates both matching replies into 1 topic entry
+    const deployInRoomA = searchSpaceTopics(topicSpace, { query: "deploy", roomId: ROOM_A.id });
+    expect(deployInRoomA.total).toBe(1);
+    expect(deployInRoomA.hits[0]).toMatchObject({
+      roomId: ROOM_A.id,
+      rootSeq: 10,
+      replyCount: 2,
+      matchedCount: 2,
+      previewText: "production deploy 检查通过",
+    });
+
+    // Cross-room search includes both the task topic (newest) and threaded topic
+    const deployAll = searchSpaceTopics(topicSpace, { query: "deploy" });
+    expect(deployAll.total).toBe(2);
+    expect(deployAll.hits.map((hit) => hit.key)).toEqual(["c-dev:20", "dm-mira:10"]);
   });
 });

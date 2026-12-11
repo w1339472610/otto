@@ -369,3 +369,44 @@ it("shows delete action in context menu for custom channels but not for lobby", 
   await expect.element(screen.getByRole("button", { name: "编辑" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "删除" })).not.toBeInTheDocument();
 });
+
+it("shows [有人@我] prefix and mention badge when a room has unread user mentions", async () => {
+  const mentionedRoom: MxRoom = {
+    ...room,
+    id: "c-alert",
+    title: "发布频道",
+    unread: 2,
+    unreadMentions: 1,
+  };
+  const quietRoom: MxRoom = {
+    ...room,
+    id: "c-quiet",
+    title: "普通频道",
+    unread: 1,
+  };
+
+  await using screen = await render(
+    <MessengerList
+      space={{ ...space, rooms: [mentionedRoom, quietRoom] }}
+      now={61_000}
+      roomId={quietRoom.id}
+      onOpenRoom={vi.fn()}
+      onOpenThread={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onCreateChannel={vi.fn()}
+      onCreateAssistant={vi.fn()}
+      onArchiveTask={vi.fn()}
+      onDeleteRoom={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  const alertRow = screen.getByRole("button", { name: /发布频道/ }).element();
+  expect(alertRow.hasAttribute("data-mention-me")).toBe(true);
+  expect(alertRow.querySelector(".mx-v2-mention-me")?.textContent).toBe("[有人@我]");
+  expect(alertRow.querySelector(".mx-felt-unread")?.hasAttribute("data-mention-me")).toBe(true);
+
+  const quietRow = screen.getByRole("button", { name: /普通频道/ }).element();
+  expect(quietRow.hasAttribute("data-mention-me")).toBe(false);
+  expect(quietRow.querySelector(".mx-v2-mention-me")).toBeNull();
+});

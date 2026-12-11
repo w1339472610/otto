@@ -73,6 +73,97 @@ describe("spaceTasks", () => {
 
     expect(spaceTasks(space)).toEqual([{ task, recordSeq: 2 }]);
   });
+
+  it("includes tasks dispatched inside a shared topic and roots them at the topic recordSeq", () => {
+    const devTask: MxTask = {
+      id: "t-dev",
+      title: "制作一个网页",
+      brief: "写网页",
+      requesterId: "lead",
+      doerId: "dev",
+      roomId: "general",
+      status: "done",
+      startedAt: 100,
+      recordSeq: 10,
+      threadId: "bot:task:dev",
+      sessionTitle: "制作一个网页",
+    };
+    const reviewTask: MxTask = {
+      id: "t-review",
+      title: "审阅网页代码",
+      brief: "审阅代码",
+      requesterId: "lead",
+      doerId: "research",
+      roomId: "general",
+      status: "done",
+      startedAt: 200,
+      recordSeq: 10,
+      threadId: "bot:task:review",
+      sessionTitle: "审阅网页代码",
+    };
+    const space: MxSpace = {
+      assistants: [],
+      rooms: [
+        {
+          id: "general",
+          kind: "channel",
+          title: "大厅",
+          members: [ME, "lead", "dev", "research"],
+          lastAt: 0,
+          unread: 0,
+        },
+      ],
+      messages: [
+        { seq: 10, roomId: "general", by: "lead", at: 90, text: "先制作再审阅", kind: "answer" },
+        {
+          seq: 11,
+          roomId: "general",
+          by: "lead",
+          at: 100,
+          text: "交给开发助手",
+          kind: "dispatch",
+          thread: 10,
+          task: devTask,
+        },
+        {
+          seq: 12,
+          roomId: "general",
+          by: "dev",
+          at: 150,
+          text: "网页写好了",
+          kind: "answer",
+          thread: 10,
+          task: devTask,
+        },
+        {
+          seq: 13,
+          roomId: "general",
+          by: "lead",
+          at: 200,
+          text: "交给调研助手",
+          kind: "dispatch",
+          thread: 10,
+          task: reviewTask,
+        },
+        {
+          seq: 14,
+          roomId: "general",
+          by: "research",
+          at: 250,
+          text: "审阅完成",
+          kind: "answer",
+          thread: 10,
+          task: reviewTask,
+        },
+      ],
+      now: 300,
+    };
+
+    expect(spaceTasks(space)).toEqual([
+      { task: reviewTask, recordSeq: 10 },
+      { task: devTask, recordSeq: 10 },
+    ]);
+  });
 });
 
 describe("roomLatestSeq", () => {

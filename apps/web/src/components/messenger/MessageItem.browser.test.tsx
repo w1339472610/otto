@@ -881,6 +881,75 @@ it("renders four-tier daily briefing with click-to-expand, folded auto-closed/lo
   expect(actDigestItem).toHaveBeenCalledWith("dm-lead", 31, "inbox:2", "reopen_auto", undefined);
 });
 
+it("collapses a fully handled daily briefing into a single expandable line", async () => {
+  const actions = { ...makeActions(), actDigestItem: vi.fn() };
+  const settledBriefing: MxMessage = {
+    seq: 32,
+    roomId: "dm-lead",
+    by: "lead",
+    at: 2_000,
+    text: "【每日简报】",
+    kind: "text",
+    digest: {
+      kind: "briefing",
+      title: "每日简报",
+      summary: "1 项需接手 · 1 项已自动收尾",
+      items: [
+        {
+          id: "choice:1",
+          title: "审阅岛屿书房网页代码",
+          meta: "待拍板",
+          tier: "needs_you",
+          status: "done",
+          tone: "warn",
+          channelId: "dm-lead",
+        },
+        {
+          id: "inbox:2",
+          title: "创建简单的 Hello 网页",
+          meta: "已交付",
+          tier: "auto_closed",
+          status: "auto_closed",
+          tone: "info",
+          channelId: "dm-lead",
+        },
+      ],
+    },
+  };
+
+  await using screen = await render(
+    <MessageItem
+      space={space}
+      message={settledBriefing}
+      now={2_000}
+      userName="你"
+      actions={actions}
+      onOpenThread={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  const section = screen.container.querySelector(".mx-digest");
+  expect(section?.hasAttribute("data-settled")).toBe(true);
+  expect(section?.hasAttribute("data-open")).toBe(false);
+  expect(screen.container.querySelector(".mx-digest-list")).toBeNull();
+  expect(screen.getByText("已全部处理 · 1 项自动收尾")).toBeTruthy();
+  expect(screen.getByText("1 项 Agent 已自动收尾").query()).toBeNull();
+
+  // Click header to expand details
+  await userEvent.click(screen.getByRole("button", { name: /每日简报/ }));
+  expect(section?.hasAttribute("data-open")).toBe(true);
+  expect(screen.container.querySelector(".mx-digest-list")).not.toBeNull();
+  expect(screen.getByText("1 项 Agent 已自动收尾")).toBeTruthy();
+  expect(screen.getByText("1 项已处理")).toBeTruthy();
+  expect(screen.getByText("暂无需要你立即接手的事项").query()).toBeNull();
+
+  // Click header again to collapse back to one line
+  await userEvent.click(screen.getByRole("button", { name: /每日简报/ }));
+  expect(section?.hasAttribute("data-open")).toBe(false);
+  expect(screen.container.querySelector(".mx-digest-list")).toBeNull();
+});
+
 it("renders fileRefs on task-report and answer bubbles", async () => {
   const actions = makeActions();
   const reportMessage: MxMessage = {
@@ -1155,4 +1224,40 @@ it("vertically aligns mention pills with surrounding message text", async () => 
       `label ${pill.dataset.kind} (${label.textContent}) centerY=${labelCenterY} vs textCenterY=${textCenterY}`,
     ).toBeLessThanOrEqual(1);
   }
+});
+
+it("highlights @我 inline inside assistant markdown replies and marks the bubble", async () => {
+  const alertMessage: MxMessage = {
+    seq: 22,
+    roomId: room.id,
+    by: assistant.id,
+    at: 2_500,
+    text: "@我 请审批发布到生产环境，示例 `@我` 保持代码样式。",
+    kind: "text",
+    mentions: ["user"],
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 680 }}>
+      <MessageItem
+        space={{ ...space, messages: [alertMessage] }}
+        message={alertMessage}
+        now={3_000}
+        userName="你"
+        actions={makeActions()}
+        onOpenThread={vi.fn()}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const msgEl = screen.container.querySelector(".mx-msg");
+  const bubbleEl = screen.container.querySelector(".mx-bubble");
+  expect(msgEl?.hasAttribute("data-mention-me")).toBe(true);
+  expect(bubbleEl?.hasAttribute("data-mention-me")).toBe(true);
+
+  const userPills = screen.container.querySelectorAll('.mx-mention[data-kind="user"]');
+  expect(userPills).toHaveLength(1);
+  expect(userPills[0]?.textContent).toBe("@我");
+  expect(screen.container.querySelector("code")?.textContent).toBe("@我");
 });

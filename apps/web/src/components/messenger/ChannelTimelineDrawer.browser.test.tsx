@@ -4,6 +4,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { ChannelTimelineDrawer } from "./ChannelTimelineDrawer";
 import { ME, type MxActions, type MxRoom, type MxSpace, type MxTask } from "./messengerModel";
+import "./messenger.css";
 
 const NOW = Date.parse("2026-12-11T12:00:00+08:00");
 
@@ -175,15 +176,17 @@ it("renders topics, filters by status and actor, expands steps upward, and jumps
   const actions = makeActions();
 
   await using screen = await render(
-    <ChannelTimelineDrawer
-      space={SPACE}
-      room={ROOM}
-      now={NOW}
-      userName="你"
-      actions={actions}
-      onJumpToMessage={onJumpToMessage}
-      onClose={vi.fn()}
-    />,
+    <div className="mx-root" style={{ width: 1000, height: 600, display: "flex" }}>
+      <ChannelTimelineDrawer
+        space={SPACE}
+        room={ROOM}
+        now={NOW}
+        userName="你"
+        actions={actions}
+        onJumpToMessage={onJumpToMessage}
+        onClose={vi.fn()}
+      />
+    </div>,
     { router: false },
   );
 
@@ -203,10 +206,11 @@ it("renders topics, filters by status and actor, expands steps upward, and jumps
 
   // Reset filters.
   await userEvent.click(screen.getByRole("button", { name: "查看全部" }));
-  await expect.element(screen.getByText("3 笔错账自动冲正")).toBeVisible();
+  const reconcileTopic = screen.getByRole("button", { name: /3 笔错账自动冲正.*3 步/ });
+  await expect.element(reconcileTopic).toBeVisible();
 
   // Expand a topic and click one of its steps to jump.
-  await userEvent.click(screen.getByText("3 笔错账自动冲正"));
+  await userEvent.click(reconcileTopic);
   const stepBtn = screen.getByRole("button", { name: /正在核对 3 笔订单流水/ });
   await expect.element(stepBtn).toBeVisible();
   await userEvent.click(stepBtn);
@@ -223,7 +227,7 @@ it("renders topics, filters by status and actor, expands steps upward, and jumps
   await expect.element(screen.getByText("登录态刷新 401 修复")).not.toBeInTheDocument();
 
   // Exit focus restores all topics.
-  await userEvent.click(screen.getByRole("button", { name: "退出聚焦" }));
+  await userEvent.click(screen.getByRole("status").getByRole("button", { name: "退出聚焦" }));
   await expect.element(screen.getByText("登录态刷新 401 修复")).toBeVisible();
 });
 
@@ -244,4 +248,29 @@ it("shows empty state when the room has no topics", async () => {
   );
 
   await expect.element(screen.getByText("还没有话题脉络")).toBeVisible();
+});
+
+it("does not horizontally overflow the timeline scroll container", async () => {
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 1000, height: 600, display: "flex" }}>
+      <ChannelTimelineDrawer
+        space={SPACE}
+        room={ROOM}
+        now={NOW}
+        userName="你"
+        actions={makeActions()}
+        onJumpToMessage={vi.fn()}
+        onClose={vi.fn()}
+      />
+    </div>,
+    { router: false },
+  );
+
+  await expect.element(screen.getByText("支付回调幂等修复")).toBeVisible();
+
+  const scrollEl = screen.container.querySelector(".mx-tl-scroll");
+  expect(scrollEl).toBeInstanceOf(HTMLElement);
+  if (scrollEl instanceof HTMLElement) {
+    expect(scrollEl.scrollWidth).toBeLessThanOrEqual(scrollEl.clientWidth);
+  }
 });

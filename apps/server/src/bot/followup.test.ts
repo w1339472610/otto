@@ -7,6 +7,8 @@ import {
   formatRequesterWakeText,
   isSilentWakeReply,
   MAX_FOLLOW_UP_DEPTH,
+  mentionsUserInText,
+  mergeUserMention,
 } from "./followup.ts";
 
 const makeAssistant = (id: string, name: string, canDispatch = false): BotAssistant => ({
@@ -96,5 +98,22 @@ describe("followup helpers", () => {
     });
     expect(cappedWake).toContain(`最大深度上限（${MAX_FOLLOW_UP_DEPTH} 轮）`);
     expect(cappedWake).toContain("不要继续自动派发新任务");
+  });
+
+  it("detects explicit @我 mentions outside code/quotes and skips false positives", () => {
+    expect(mentionsUserInText("@我 请审批一下这个 PR")).toBe(true);
+    expect(mentionsUserInText("当前卡住了，需要@我确认是否删除旧数据")).toBe(true);
+    expect(mentionsUserInText("请确认，@我。")).toBe(true);
+    expect(mentionsUserInText("正常回复，不需要打扰")).toBe(false);
+    expect(mentionsUserInText("@我们一起看下方案")).toBe(false);
+    expect(mentionsUserInText("foo@我")).toBe(false);
+    expect(mentionsUserInText("说明：遇到卡点可以写 `@我`")).toBe(false);
+    expect(mentionsUserInText("> @我 之前说过")).toBe(false);
+    expect(mentionsUserInText("```\n@我 这里是代码\n```")).toBe(false);
+
+    expect(mergeUserMention([], "@我 请拍板")).toEqual(["user"]);
+    expect(mergeUserMention(["lead"], "@我 请拍板")).toEqual(["lead", "user"]);
+    expect(mergeUserMention(["user"], "@我 请拍板")).toEqual(["user"]);
+    expect(mergeUserMention(["lead"], "普通汇报")).toEqual(["lead"]);
   });
 });

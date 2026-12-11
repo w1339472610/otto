@@ -924,20 +924,26 @@ export function MessengerPage(props: {
     },
     updateChannel(roomId, patch) {
       const successText =
-        patch.autoFollowUp !== undefined &&
+        patch.summaryConfig !== undefined &&
         patch.name === undefined &&
         patch.avatar === undefined &&
-        patch.autoReplyAssistantId === undefined
-          ? patch.autoFollowUp
-            ? "已开启任务自动推进"
-            : "已关闭任务自动推进"
-          : patch.autoReplyAssistantId !== undefined &&
+        patch.autoReplyAssistantId === undefined &&
+        patch.autoFollowUp === undefined
+          ? "已更新频道总结设置"
+          : patch.autoFollowUp !== undefined &&
               patch.name === undefined &&
-              patch.avatar === undefined
-            ? patch.autoReplyAssistantId === null
-              ? "已关闭主动应答"
-              : "已更新主动应答助手"
-            : "已更新频道设置";
+              patch.avatar === undefined &&
+              patch.autoReplyAssistantId === undefined
+            ? patch.autoFollowUp
+              ? "已开启任务自动推进"
+              : "已关闭任务自动推进"
+            : patch.autoReplyAssistantId !== undefined &&
+                patch.name === undefined &&
+                patch.avatar === undefined
+              ? patch.autoReplyAssistantId === null
+                ? "已关闭主动应答"
+                : "已更新主动应答助手"
+              : "已更新频道设置";
       if (isMock) {
         updateMockSpace((current) => ({
           ...current,
@@ -947,6 +953,7 @@ export function MessengerPage(props: {
               avatar: prevAvatar,
               autoReplyAssistantId: prevAutoReply,
               autoFollowUp: prevAutoFollowUp,
+              summaryConfig: prevSummaryConfig,
               ...withoutOptional
             } = candidate;
             const resolvedAvatar =
@@ -963,6 +970,25 @@ export function MessengerPage(props: {
                   : patch.autoReplyAssistantId;
             const resolvedAutoFollowUp =
               patch.autoFollowUp === undefined ? prevAutoFollowUp : patch.autoFollowUp;
+            const resolvedSummaryConfig = (() => {
+              if (patch.summaryConfig === undefined) return prevSummaryConfig;
+              if (patch.summaryConfig === null) return undefined;
+              const rawFrequency =
+                patch.summaryConfig.frequency !== undefined
+                  ? patch.summaryConfig.frequency
+                  : prevSummaryConfig?.frequency;
+              const nextFrequency =
+                rawFrequency === undefined || rawFrequency === "normal" ? undefined : rawFrequency;
+              const nextModel =
+                patch.summaryConfig.modelSelection !== undefined
+                  ? (patch.summaryConfig.modelSelection ?? undefined)
+                  : (prevSummaryConfig?.modelSelection ?? undefined);
+              if (nextFrequency === undefined && nextModel === undefined) return undefined;
+              return {
+                ...(nextFrequency !== undefined ? { frequency: nextFrequency } : {}),
+                ...(nextModel !== undefined ? { modelSelection: nextModel } : {}),
+              };
+            })();
             return {
               ...withoutOptional,
               ...(patch.name !== undefined ? { title: patch.name } : {}),
@@ -971,6 +997,9 @@ export function MessengerPage(props: {
                 ? { autoReplyAssistantId: resolvedAutoReply }
                 : {}),
               ...(resolvedAutoFollowUp === false ? { autoFollowUp: false } : {}),
+              ...(resolvedSummaryConfig !== undefined
+                ? { summaryConfig: resolvedSummaryConfig }
+                : {}),
             };
           }),
         }));
@@ -987,6 +1016,7 @@ export function MessengerPage(props: {
             ? { autoReplyAssistantId: patch.autoReplyAssistantId }
             : {}),
           ...(patch.autoFollowUp !== undefined ? { autoFollowUp: patch.autoFollowUp } : {}),
+          ...(patch.summaryConfig !== undefined ? { summaryConfig: patch.summaryConfig } : {}),
         })
         .then((err) => {
           if (err !== null) flash(err);
@@ -1275,6 +1305,7 @@ export function MessengerPage(props: {
                     actions.summarizeChannel?.(roomId, postToChannel)
                   }
                   onSave={(roomId, text) => actions.saveChannelSummary?.(roomId, text)}
+                  onOpenSettings={() => go({ channel: room.id, settings: "1" })}
                   onClose={actions.closePanel}
                 />
               )}
@@ -1326,6 +1357,7 @@ export function MessengerPage(props: {
                   <ChannelSettingsDrawer
                     space={space}
                     room={room}
+                    providers={providers}
                     onUpdateMembers={(roomId, memberIds) =>
                       actions.updateChannelMembers?.(roomId, memberIds)
                     }

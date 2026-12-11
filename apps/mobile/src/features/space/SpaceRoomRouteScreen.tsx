@@ -63,11 +63,39 @@ function SpaceMessageRow(props: {
       <View className="flex-row items-center gap-1.5">
         <BotFaceIcon shape={item.senderShape} size={17} />
         <Text className="text-[12px] font-t3-medium text-foreground-muted">{item.senderName}</Text>
+        {item.mentionsUser ? (
+          <View className="rounded-md bg-warning/15 px-1.5 py-0.5">
+            <Text className="text-[11px] font-t3-semibold text-warning-foreground">@我</Text>
+          </View>
+        ) : null}
         {item.working ? <AppActivityIndicator size="small" /> : null}
       </View>
 
       {item.text.trim().length > 0 ? (
-        <Text className="pl-0.5 text-[14px] leading-[22px] text-foreground">{item.text}</Text>
+        <Text className="pl-0.5 text-[14px] leading-[22px] text-foreground">
+          {item.mentionsUser
+            ? (() => {
+                const nodes: Array<string | React.ReactElement> = [];
+                let cursor = 0;
+                for (const match of item.text.matchAll(/(?<![A-Za-z0-9_])@我(?![A-Za-z0-9_们])/g)) {
+                  const start = match.index;
+                  if (start > cursor) nodes.push(item.text.slice(cursor, start));
+                  nodes.push(
+                    <Text
+                      key={`${item.seq}-um-${start}`}
+                      className="font-t3-semibold text-warning-foreground"
+                    >
+                      @我
+                    </Text>,
+                  );
+                  cursor = start + match[0].length;
+                }
+                if (nodes.length === 0) return item.text;
+                if (cursor < item.text.length) nodes.push(item.text.slice(cursor));
+                return nodes;
+              })()
+            : item.text}
+        </Text>
       ) : item.statusText ? (
         <Text className="pl-0.5 text-[13px] text-foreground-muted">{item.statusText}</Text>
       ) : null}

@@ -2,6 +2,7 @@ import type {
   BotAvatarEyes,
   BotAvatarShape,
   BotChannelAvatar,
+  BotChannelSummaryConfig,
   BotDigestItemAction,
   BotDigestItemStatus,
   BotDigestItemTier,
@@ -69,8 +70,11 @@ export interface MxRoom {
         readonly updatedBy?: string;
       }
     | undefined;
+  summaryConfig?: BotChannelSummaryConfig | undefined;
   lastAt: number;
   unread: number;
+  /** Unread messages in this room that explicitly `@` the user (`mentions.includes("user")`). */
+  unreadMentions?: number;
 }
 
 export type MxTaskStatus =
@@ -331,6 +335,7 @@ export interface MxActions {
       readonly avatar?: BotChannelAvatar | null;
       readonly autoReplyAssistantId?: string | null;
       readonly autoFollowUp?: boolean;
+      readonly summaryConfig?: BotChannelSummaryConfig | null;
     },
   ) => void;
   deleteChannel?: (roomId: string) => void;
@@ -487,17 +492,24 @@ export function quoteChainMessages(space: MxSpace, roomId: string, rootSeq: numb
 }
 
 /**
- * The work on record in the space, newest first: one entry per task, at its `task` card, which is
- * what the topic's replies hang under. The report a finished task leaves in the main flow carries
- * the task too, but nothing hangs under it.
+ * The work on record in the space, newest first: one entry per task, rooted at its topic
+ * (`recordSeq`). Includes both top-level dispatch cards and tasks dispatched inside a shared topic.
  */
 export function spaceTasks(space: MxSpace): Array<{ task: MxTask; recordSeq: number }> {
-  return space.messages
-    .filter(
-      (message) =>
-        message.kind === "dispatch" && message.task !== undefined && message.thread === undefined,
-    )
-    .map((message) => ({ task: message.task as MxTask, recordSeq: message.seq }))
+  const byId = new Map<string, { task: MxTask; recordSeq: number; fromDispatch: boolean }>();
+  for (const message of space.messages) {
+    if (message.task === undefined) continue;
+    const isDispatch = message.kind === "dispatch";
+    const existing = byId.get(message.task.id);
+    if (existing !== undefined && (existing.fromDispatch || !isDispatch)) continue;
+    byId.set(message.task.id, {
+      task: message.task,
+      recordSeq: message.task.recordSeq ?? message.thread ?? message.seq,
+      fromDispatch: isDispatch,
+    });
+  }
+  return [...byId.values()]
+    .map(({ task, recordSeq }) => ({ task, recordSeq }))
     .sort((left, right) => right.task.startedAt - left.task.startedAt);
 }
 

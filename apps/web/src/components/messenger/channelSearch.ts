@@ -1,4 +1,4 @@
-import type { BotMessage } from "@t3tools/contracts";
+import type { BotMessage, BotTopicSearchHit } from "@t3tools/contracts";
 
 import { ME, oneLine, type MxMessage, type MxSpace } from "./messengerModel";
 
@@ -12,6 +12,21 @@ export interface ChatSearchHit {
   readonly by: string;
   readonly at: number;
   readonly previewText: string;
+}
+
+export interface ChatTopicSearchHit {
+  readonly key: string;
+  readonly roomId: string;
+  readonly rootSeq: number;
+  readonly title: string;
+  readonly starterBy: string;
+  readonly latestBy: string;
+  readonly latestSeq: number;
+  readonly latestAt: number;
+  readonly previewBy: string;
+  readonly previewText: string;
+  readonly replyCount: number;
+  readonly matchedCount: number;
 }
 
 export interface SearchSnippetSegment {
@@ -147,6 +162,188 @@ export function adaptBotSearchMessages(
       by: message.by === "user" ? ME : message.by,
       at: Number.isNaN(parsedAt) ? space.now : parsedAt,
       previewText: pickPreviewText(parts, tokens),
+    };
+  });
+}
+
+export function searchSpaceTopics(
+  space: MxSpace,
+  options: {
+    readonly query: string;
+    readonly roomId?: string | undefined;
+    readonly limit?: number | undefined;
+  },
+): { readonly hits: ReadonlyArray<ChatTopicSearchHit>; readonly total: number } {
+  const tokens = tokenizeSearchQuery(options.query);
+  const limit = options.limit ?? 80;
+
+  const mainByKey = new Map<string, MxMessage>();
+  const groups = new Map<
+    string,
+    {
+      readonly roomId: string;
+      readonly rootSeq: number;
+      root?: MxMessage | undefined;
+      readonly replies: MxMessage[];
+    }
+  >();
+
+  for (const message of space.messages) {
+    if (options.roomId !== undefined && message.roomId !== options.roomId) continue;
+    if (message.thread !== undefined) {
+      const key = `${message.roomId}:${message.thread}`;
+      let group = groups.get(key);
+      if (group === undefined) {
+        group = {
+          roomId: message.roomId,
+          rootSeq: message.thread,
+          root: mainByKey.get(key),
+          replies: [],
+        };
+        groups.set(key, group);
+      }
+      group.replies.push(message);
+    } else {
+      const key = `${message.roomId}:${message.seq}`;
+      mainByKey.set(key, message);
+      const existing = groups.get(key);
+      if (existing !== undefined) {
+        existing.root = message;
+      } else if (message.kind === "dispatch" && message.task !== undefined) {
+        groups.set(key, {
+          roomId: message.roomId,
+          rootSeq: message.seq,
+          root: message,
+          replies: [],
+        });
+      }
+    }
+  }
+
+  const hits: ChatTopicSearchHit[] = [];
+  for (const group of groups.values()) {
+    const replies = [...group.replies].toSorted((a, b) => a.seq - b.seq);
+    const allMessages = group.root !== undefined ? [group.root, ...replies] : replies;
+    if (allMessages.length === 0) continue;
+
+    const rootParts = group.root !== undefined ? collectMxMessageParts(group.root) : [];
+    const title =
+      oneLine(group.root?.task?.title || group.root?.text || rootParts[0] || "") ||
+      `话题 #${group.rootSeq}`;
+
+    const starter = group.root ?? replies[0]!;
+    const latest = replies.at(-1) ?? group.root!;
+
+    if (tokens.length === 0) {
+      const latestReply = replies.at(-1);
+      const previewMsg = latestReply ?? group.root!;
+      const rawPreview = pickPreviewText(collectMxMessageParts(previewMsg), []);
+      const previewText =
+        latestReply === undefined && rawPreview === title
+          ? oneLine(group.root?.task?.result ?? "")
+          : rawPreview;
+      hits.push({
+        key: `${group.roomId}:${group.rootSeq}`,
+        roomId: group.roomId,
+        rootSeq: group.rootSeq,
+        title,
+        starterBy: starter.by,
+        latestBy: latest.by,
+        latestSeq: latest.seq,
+        latestAt: latest.at,
+        previewBy: previewMsg.by,
+        previewText,
+        replyCount: replies.length,
+        matchedCount: 0,
+      });
+      continue;
+    }
+
+    const analyzed = allMessages.map((msg) => {
+      const parts = collectMxMessageParts(msg);
+      const haystack = parts.join("\n").toLowerCase();
+      const allMatch = tokens.every((token) => haystack.includes(token));
+      const anyMatch = allMatch || tokens.some((token) => haystack.includes(token));
+      return { msg, parts, allMatch, anyMatch };
+    });
+
+    const combinedHaystack = [title, ...analyzed.flatMap((item) => item.parts)]
+      .join("\n")
+      .toLowerCase();
+    if (!tokens.every((token) => combinedHaystack.includes(token))) continue;
+
+    const allMatchedMsgs = analyzed.filter((item) => item.allMatch);
+    const anyMatchedMsgs = analyzed.filter((item) => item.anyMatch);
+    const matchedCount =
+      allMatchedMsgs.length > 0 ? allMatchedMsgs.length : Math.max(1, anyMatchedMsgs.length);
+
+    const bestReply =
+      [...allMatchedMsgs].reverse().find((item) => item.msg.thread !== undefined) ??
+      [...anyMatchedMsgs].reverse().find((item) => item.msg.thread !== undefined);
+    const rootEntry = group.root !== undefined ? analyzed[0] : undefined;
+    const latestReplyEntry = replies.length > 0 ? analyzed[analyzed.length - 1] : undefined;
+
+    let previewBy = latest.by;
+    let previewText = "";
+    if (bestReply !== undefined) {
+      previewBy = bestReply.msg.by;
+      previewText = pickPreviewText(bestReply.parts, tokens);
+    } else if (rootEntry !== undefined && rootEntry.anyMatch) {
+      const rootPreview = pickPreviewText(rootEntry.parts, tokens);
+      if (rootPreview !== title) {
+        previewBy = rootEntry.msg.by;
+        previewText = rootPreview;
+      } else if (latestReplyEntry !== undefined) {
+        previewBy = latestReplyEntry.msg.by;
+        previewText = pickPreviewText(latestReplyEntry.parts, []);
+      }
+    } else if (latestReplyEntry !== undefined) {
+      previewBy = latestReplyEntry.msg.by;
+      previewText = pickPreviewText(latestReplyEntry.parts, []);
+    }
+
+    hits.push({
+      key: `${group.roomId}:${group.rootSeq}`,
+      roomId: group.roomId,
+      rootSeq: group.rootSeq,
+      title,
+      starterBy: starter.by,
+      latestBy: latest.by,
+      latestSeq: latest.seq,
+      latestAt: latest.at,
+      previewBy,
+      previewText,
+      replyCount: replies.length,
+      matchedCount,
+    });
+  }
+
+  hits.sort((left, right) => right.latestAt - left.latestAt || right.latestSeq - left.latestSeq);
+  return {
+    hits: hits.slice(0, limit),
+    total: hits.length,
+  };
+}
+
+export function adaptBotSearchTopics(
+  space: MxSpace,
+  topics: ReadonlyArray<BotTopicSearchHit>,
+): ReadonlyArray<ChatTopicSearchHit> {
+  return topics.map((topic) => {
+    const parsedAt = Date.parse(topic.latestAt);
+    return {
+      key: `${topic.channelId}:${topic.rootSeq}`,
+      roomId: topic.channelId,
+      rootSeq: topic.rootSeq,
+      title: topic.title,
+      starterBy: topic.starterBy === "user" ? ME : topic.starterBy,
+      latestBy: topic.latestBy === "user" ? ME : topic.latestBy,
+      latestSeq: topic.latestSeq,
+      latestAt: Number.isNaN(parsedAt) ? space.now : parsedAt,
+      previewBy: topic.previewBy === "user" ? ME : topic.previewBy,
+      previewText: topic.previewText,
+      replyCount: topic.replyCount,
+      matchedCount: topic.matchedCount,
     };
   });
 }

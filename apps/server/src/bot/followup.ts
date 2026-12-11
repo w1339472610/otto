@@ -56,6 +56,19 @@ export function isSilentWakeReply(text: string): boolean {
   return text.trim().toLowerCase() === "[silent]";
 }
 
+const USER_MENTION_RE = /(?<![A-Za-z0-9_])@我(?![A-Za-z0-9_们])/;
+
+/** Returns true when `text` explicitly mentions `@我` outside fenced/inline code and blockquotes. */
+export function mentionsUserInText(text: string): boolean {
+  if (!text.includes("@我")) return false;
+  return USER_MENTION_RE.test(blankMarkdownCodeAndQuotes(text));
+}
+
+export function mergeUserMention(mentions: ReadonlyArray<string>, text: string): string[] {
+  if (!mentionsUserInText(text) || mentions.includes("user")) return [...mentions];
+  return [...mentions, "user"];
+}
+
 /** Blanks fenced/inline code and blockquote lines so `@Name` inside examples or quotes never wakes anyone. */
 export function blankMarkdownCodeAndQuotes(text: string): string {
   if (!text.includes("@")) return text;

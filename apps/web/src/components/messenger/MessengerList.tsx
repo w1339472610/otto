@@ -302,6 +302,7 @@ export function MessengerList(props: {
     const isMuted = ui.mutedRoomIds.includes(room.id);
     const isMarkedUnread = ui.markedUnreadRoomIds.includes(room.id);
     const unreadCount = room.unread > 0 ? room.unread : isMarkedUnread ? 1 : 0;
+    const hasUnreadMentionMe = (room.unreadMentions ?? 0) > 0;
     const assistant = room.kind === "dm" ? assistantOf(space, room.assistantId) : undefined;
 
     const isWorking = workingInRoom(room.id);
@@ -313,6 +314,7 @@ export function MessengerList(props: {
         className="mx-v2-row group"
         data-on={isSelected || undefined}
         data-unread={unreadCount > 0 || undefined}
+        data-mention-me={hasUnreadMentionMe || undefined}
         data-muted={isMuted || undefined}
         onClick={() => props.onOpenRoom(room.id)}
         onContextMenu={(event) => openRoomContextMenu(event, room)}
@@ -342,8 +344,12 @@ export function MessengerList(props: {
               !
             </span>
           ) : unreadCount > 0 ? (
-            <span className="mx-felt-badge mx-felt-unread" data-muted={isMuted || undefined}>
-              {isMuted ? "" : unreadCount > 99 ? "99+" : unreadCount}
+            <span
+              className="mx-felt-badge mx-felt-unread"
+              data-muted={isMuted || undefined}
+              data-mention-me={hasUnreadMentionMe || undefined}
+            >
+              {isMuted && !hasUnreadMentionMe ? "" : unreadCount > 99 ? "99+" : unreadCount}
             </span>
           ) : null}
         </div>
@@ -376,7 +382,10 @@ export function MessengerList(props: {
               />
             )}
           </div>
-          <div className="mx-v2-row-preview">{roomPreview(space, room)}</div>
+          <div className="mx-v2-row-preview">
+            {hasUnreadMentionMe && <span className="mx-v2-mention-me">[有人@我]</span>}
+            {roomPreview(space, room)}
+          </div>
         </div>
       </div>
     );

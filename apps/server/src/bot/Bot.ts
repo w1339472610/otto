@@ -12,6 +12,7 @@ import {
   BotError,
   type BotSearchMessagesInput,
   type BotSearchMessagesResult,
+  type BotTopicSearchHit,
   type BotAssistantId,
   type BotFileRef,
   type BotHtmlRenderRef,
@@ -130,6 +131,7 @@ import {
   formatUpstreamResultsBlock,
   isSilentWakeReply,
   MAX_FOLLOW_UP_DEPTH,
+  mergeUserMention,
   REQUESTER_WAKE_COALESCE_MS,
   resolveEffectiveTaskMode,
   type BlockedDownstreamSummary,
@@ -2185,6 +2187,7 @@ const make = Effect.gen(function* () {
           ? patchMessage(settled, task.channelId, liveCard.seq, (message) => ({
               ...message,
               text: fullText,
+              mentions: mergeUserMention(message.mentions, fullText),
               ...artifactFields,
               card: {
                 kind: "task-result",
@@ -2206,7 +2209,7 @@ const make = Effect.gen(function* () {
                 text: fullText,
                 thread: task.recordSeq,
                 replyTo: task.answerSeq ?? task.recordSeq,
-                mentions: [],
+                mentions: mergeUserMention([], fullText),
                 ...artifactFields,
                 card: {
                   kind: "task-result",
@@ -2250,7 +2253,7 @@ const make = Effect.gen(function* () {
             by: task.requesterId,
             text: reportText,
             replyTo: resolveMainReportReplyTo(withTopicResult.messages, task),
-            mentions: [],
+            mentions: mergeUserMention([], reportText),
             ...artifactFields,
             card: {
               kind: "task-report",
@@ -2459,7 +2462,9 @@ const make = Effect.gen(function* () {
           return [
             {
               ...message,
-              ...(segText === "" ? {} : { text: segText }),
+              ...(segText === ""
+                ? {}
+                : { text: segText, mentions: mergeUserMention(message.mentions, segText) }),
               ...update.segArtifacts,
               ...(update.requests.length > 1 ? { replyToSeqs: [...update.requests] } : {}),
               ...(message.card === undefined
@@ -2505,6 +2510,7 @@ const make = Effect.gen(function* () {
               patchMessage(state, turn.channelId, lastSegment.cardSeq, (message) => ({
                 ...message,
                 text: rootText,
+                mentions: mergeUserMention(message.mentions, rootText),
                 ...artifactFields,
                 ...(lastSegment.requests.length > 1
                   ? { replyToSeqs: [...lastSegment.requests] }
@@ -2573,6 +2579,7 @@ const make = Effect.gen(function* () {
       const patched = patchMessage(state, turn.channelId, lastSegment.cardSeq, (message) => ({
         ...message,
         text,
+        mentions: mergeUserMention(message.mentions, text),
         ...(mirrorSummaryToTopic && turn.topicSeq !== undefined ? { replyTo: turn.topicSeq } : {}),
         ...artifactFields,
         ...(lastSegment.requests.length > 1 ? { replyToSeqs: [...lastSegment.requests] } : {}),
@@ -2599,7 +2606,7 @@ const make = Effect.gen(function* () {
             by: speakerId,
             thread: turn.topicSeq,
             text,
-            mentions: [],
+            mentions: mergeUserMention([], text),
             ...artifactFields,
             card: {
               kind: "answer",
@@ -2922,6 +2929,7 @@ const make = Effect.gen(function* () {
             next = patchMessage(next, channelId, previousCardSeq, (message) => ({
               ...message,
               text: preOutcome.text,
+              mentions: mergeUserMention(message.mentions, preOutcome.text),
               ...(preFiles.length > 0 ? { files: [...preFiles] } : {}),
               ...(preOutcome.htmlRenders.length > 0
                 ? { htmlRenders: [...preOutcome.htmlRenders] }
@@ -3684,7 +3692,7 @@ ${unseenTopicHistory}
       by: task.doerId,
       thread: task.recordSeq,
       text: body,
-      mentions: [task.requesterId],
+      mentions: mergeUserMention([task.requesterId], body),
       card: {
         kind: "task-report",
         state: "done",
@@ -4033,8 +4041,6 @@ ${unseenTopicHistory}
         ? `这件${modePrefix}给${doer.name}，等待前置任务完成后自动开始。`
         : `这件${modePrefix}给${doer.name}，进度在任务话题里。`);
     const createdAt = yield* now();
-    const doerDmChannelId =
-      channelId === `dm-${doer.id}` ? undefined : yield* ensureDmChannel(doer);
     const waitingNote = waitingDependency
       ? `等待前置任务：${unmetDeps
           .map((dep) => {
@@ -4116,21 +4122,6 @@ ${unseenTopicHistory}
         createdAt,
       };
       const addedMessages: BotMessage[] = [recordMessage, liveCard];
-      let doerDm: { readonly channelId: string; readonly seq: number } | undefined;
-      if (doerDmChannelId !== undefined) {
-        const dmSeq = nextSeq(latest, doerDmChannelId);
-        doerDm = { channelId: doerDmChannelId, seq: dmSeq };
-        addedMessages.push({
-          seq: dmSeq,
-          channelId: doerDmChannelId,
-          by: doer.id,
-          via: requester.id,
-          text: "",
-          mentions: [],
-          card: { kind: "task-mirror", state: "working", notes: [], taskId, title },
-          createdAt,
-        });
-      }
       const task: BotTask = {
         id: taskId,
         title,
@@ -4145,7 +4136,6 @@ ${unseenTopicHistory}
         ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
         requestSeq: request,
         recordSeq: effectiveTopicSeq,
-        ...(doerDm === undefined ? {} : { doerDm }),
         threadId: null,
         projectId: null,
         ...(taskWorkspaceRoot === undefined ? {} : { workspaceRoot: taskWorkspaceRoot }),
@@ -4784,7 +4774,7 @@ ${unseenTopicHistory}
       channelId: targetChannel.id,
       by: speaker.id,
       text,
-      mentions,
+      mentions: mergeUserMention(mentions, text),
     });
     return `已发送到频道「${targetChannel.name}」（id ${targetChannel.id}，#${posted.seq}）。`;
   });
@@ -5610,6 +5600,7 @@ ${unseenTopicHistory}
       lastSummarizedSeq,
       nowMs,
       hasActiveTurn,
+      frequency: channel.summaryConfig?.frequency,
       force: trigger === "manual",
     });
     if (!decision.shouldSummarize) return false;
@@ -5627,10 +5618,13 @@ ${unseenTopicHistory}
     yield* broadcastLiveNow;
     yield* Effect.gen(function* () {
       const cfg = normalizeProactiveConfig(state.proactive);
+      const channelSummaryModel = channel.summaryConfig?.modelSelection ?? null;
       const effectiveAssistant: BotAssistant =
-        summarizer.modelSelection === null && cfg.backgroundModel !== null
-          ? { ...summarizer, modelSelection: cfg.backgroundModel }
-          : summarizer;
+        channelSummaryModel !== null
+          ? { ...summarizer, modelSelection: channelSummaryModel }
+          : summarizer.modelSelection === null && cfg.backgroundModel !== null
+            ? { ...summarizer, modelSelection: cfg.backgroundModel }
+            : summarizer;
       const runIdSuffix = (yield* uuid).slice(0, 8);
       const speaker = (id: string) => speakerLabel(state.assistants, id);
       const newMessagesLog = channelContext(decision.newMessages, speaker);
@@ -6203,6 +6197,7 @@ ${unseenTopicHistory}
                   avatar: prevAvatar,
                   autoReplyAssistantId: prevAutoReplyAssistantId,
                   autoFollowUp: prevAutoFollowUp,
+                  summaryConfig: prevSummaryConfig,
                   ...withoutOptional
                 } = candidate;
                 const resolvedAvatar =
@@ -6227,6 +6222,27 @@ ${unseenTopicHistory}
                     : undefined;
                 const resolvedAutoFollowUp =
                   input.autoFollowUp === undefined ? prevAutoFollowUp : input.autoFollowUp;
+                const resolvedSummaryConfig = (() => {
+                  if (input.summaryConfig === undefined) return prevSummaryConfig;
+                  if (input.summaryConfig === null) return undefined;
+                  const rawFrequency =
+                    input.summaryConfig.frequency !== undefined
+                      ? input.summaryConfig.frequency
+                      : prevSummaryConfig?.frequency;
+                  const nextFrequency =
+                    rawFrequency === undefined || rawFrequency === "normal"
+                      ? undefined
+                      : rawFrequency;
+                  const nextModel =
+                    input.summaryConfig.modelSelection !== undefined
+                      ? (input.summaryConfig.modelSelection ?? undefined)
+                      : (prevSummaryConfig?.modelSelection ?? undefined);
+                  if (nextFrequency === undefined && nextModel === undefined) return undefined;
+                  return {
+                    ...(nextFrequency !== undefined ? { frequency: nextFrequency } : {}),
+                    ...(nextModel !== undefined ? { modelSelection: nextModel } : {}),
+                  };
+                })();
                 return {
                   ...withoutOptional,
                   ...(nextName !== undefined ? { name: nextName } : {}),
@@ -6236,6 +6252,9 @@ ${unseenTopicHistory}
                     ? { autoReplyAssistantId: resolvedAutoReplyAssistantId }
                     : {}),
                   ...(resolvedAutoFollowUp === false ? { autoFollowUp: false } : {}),
+                  ...(resolvedSummaryConfig !== undefined
+                    ? { summaryConfig: resolvedSummaryConfig }
+                    : {}),
                 };
               }),
             },
@@ -7614,6 +7633,54 @@ ${unseenTopicHistory}
     };
   });
 
+  const collapseOneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+  const collectMessageSearchParts = (
+    message: BotMessage,
+    taskById: ReadonlyMap<string, BotTask>,
+  ): string[] => {
+    const parts: string[] = [];
+    if (message.text.trim() !== "") parts.push(message.text);
+    if (message.card?.title?.trim()) parts.push(message.card.title);
+    if (message.choice?.title) parts.push(message.choice.title);
+    if (message.digest?.title) parts.push(message.digest.title);
+    if (message.digest?.summary) parts.push(message.digest.summary);
+    if (message.attachments) {
+      for (const att of message.attachments) {
+        if (att.name) parts.push(att.name);
+      }
+    }
+    if (message.files) {
+      for (const file of message.files) {
+        if (file.name) parts.push(file.name);
+        if (file.path) parts.push(file.path);
+      }
+    }
+    const linkedTask =
+      message.card?.taskId !== undefined ? taskById.get(message.card.taskId) : undefined;
+    if (linkedTask !== undefined) {
+      parts.push(linkedTask.title);
+      if (linkedTask.result) parts.push(linkedTask.result);
+    }
+    return parts;
+  };
+
+  const pickSearchPreview = (
+    parts: ReadonlyArray<string>,
+    tokens: ReadonlyArray<string>,
+  ): string => {
+    const normalized = parts.map(collapseOneLine).filter((part) => part.length > 0);
+    if (normalized.length === 0) return "";
+    if (tokens.length > 0) {
+      const matched = normalized.find((part) => {
+        const lower = part.toLowerCase();
+        return tokens.some((token) => lower.includes(token));
+      });
+      if (matched !== undefined) return matched;
+    }
+    return normalized[0] ?? "";
+  };
+
   const searchMessages = Effect.fn("Bot.searchMessages")(function* (
     input: BotSearchMessagesInput,
   ): Effect.fn.Return<BotSearchMessagesResult, BotError> {
@@ -7622,39 +7689,198 @@ ${unseenTopicHistory}
       .toLowerCase()
       .split(/\s+/)
       .filter((token) => token.length > 0);
-    if (tokens.length === 0) {
-      return { messages: [], total: 0 };
-    }
     const state = yield* Ref.get(stateRef);
     const limit = Math.min(Math.max(1, Math.floor(input.limit ?? 80)), 200);
     const taskById = new Map(state.tasks.map((task) => [task.id, task] as const));
+
+    if (input.topicsOnly === true) {
+      const mainByKey = new Map<string, BotMessage>();
+      const groups = new Map<
+        string,
+        {
+          readonly channelId: string;
+          readonly rootSeq: number;
+          root?: BotMessage | undefined;
+          readonly replies: BotMessage[];
+          latestIndex: number;
+        }
+      >();
+
+      for (let i = 0; i < state.messages.length; i += 1) {
+        const message = state.messages[i];
+        if (message === undefined) continue;
+        if (input.channelId !== undefined && message.channelId !== input.channelId) continue;
+        if (message.thread !== undefined) {
+          const key = `${message.channelId}:${message.thread}`;
+          let group = groups.get(key);
+          if (group === undefined) {
+            group = {
+              channelId: message.channelId,
+              rootSeq: message.thread,
+              root: mainByKey.get(key),
+              replies: [],
+              latestIndex: i,
+            };
+            groups.set(key, group);
+          }
+          group.replies.push(message);
+          group.latestIndex = i;
+        } else {
+          const key = `${message.channelId}:${message.seq}`;
+          mainByKey.set(key, message);
+          const existing = groups.get(key);
+          if (existing !== undefined) {
+            existing.root = message;
+          } else if (message.card?.kind === "task") {
+            groups.set(key, {
+              channelId: message.channelId,
+              rootSeq: message.seq,
+              root: message,
+              replies: [],
+              latestIndex: i,
+            });
+          }
+        }
+      }
+
+      const topicHits: Array<{
+        readonly sortAt: number;
+        readonly latestIndex: number;
+        readonly hit: BotTopicSearchHit;
+      }> = [];
+      for (const group of groups.values()) {
+        const allMessages =
+          group.root !== undefined ? [group.root, ...group.replies] : group.replies;
+        if (allMessages.length === 0) continue;
+
+        const rootTask =
+          group.root?.card?.taskId !== undefined ? taskById.get(group.root.card.taskId) : undefined;
+        const rootParts =
+          group.root !== undefined ? collectMessageSearchParts(group.root, taskById) : [];
+        const title =
+          collapseOneLine(
+            rootTask?.title ?? group.root?.card?.title ?? group.root?.text ?? rootParts[0] ?? "",
+          ) || `话题 #${group.rootSeq}`;
+
+        const starter = group.root ?? group.replies[0]!;
+        const latest = group.replies.at(-1) ?? group.root!;
+        const parsedLatestAt = Date.parse(latest.createdAt);
+        const sortAt = Number.isNaN(parsedLatestAt) ? 0 : parsedLatestAt;
+
+        if (tokens.length === 0) {
+          const latestReply = group.replies.at(-1);
+          const previewMsg = latestReply ?? group.root!;
+          const rawPreview = pickSearchPreview(collectMessageSearchParts(previewMsg, taskById), []);
+          const previewText =
+            latestReply === undefined && rawPreview === title
+              ? collapseOneLine(rootTask?.result ?? "")
+              : rawPreview;
+          topicHits.push({
+            sortAt,
+            latestIndex: group.latestIndex,
+            hit: {
+              channelId: group.channelId,
+              rootSeq: group.rootSeq,
+              title,
+              starterBy: starter.by,
+              latestBy: latest.by,
+              latestSeq: latest.seq,
+              latestAt: latest.createdAt,
+              previewBy: previewMsg.by,
+              previewText,
+              replyCount: group.replies.length,
+              matchedCount: 0,
+            },
+          });
+          continue;
+        }
+
+        const analyzed = allMessages.map((msg) => {
+          const parts = collectMessageSearchParts(msg, taskById);
+          const haystack = parts.join("\n").toLowerCase();
+          const allMatch = tokens.every((token) => haystack.includes(token));
+          const anyMatch = allMatch || tokens.some((token) => haystack.includes(token));
+          return { msg, parts, allMatch, anyMatch };
+        });
+
+        const combinedHaystack = [title, ...analyzed.flatMap((item) => item.parts)]
+          .join("\n")
+          .toLowerCase();
+        if (!tokens.every((token) => combinedHaystack.includes(token))) continue;
+
+        const allMatchedMsgs = analyzed.filter((item) => item.allMatch);
+        const anyMatchedMsgs = analyzed.filter((item) => item.anyMatch);
+        const matchedCount =
+          allMatchedMsgs.length > 0 ? allMatchedMsgs.length : Math.max(1, anyMatchedMsgs.length);
+
+        const isReply = (msg: BotMessage) => msg.thread !== undefined;
+        const bestReply =
+          [...allMatchedMsgs].reverse().find((item) => isReply(item.msg)) ??
+          [...anyMatchedMsgs].reverse().find((item) => isReply(item.msg));
+        const rootEntry = group.root !== undefined ? analyzed[0] : undefined;
+        const latestReplyEntry =
+          group.replies.length > 0 ? analyzed[analyzed.length - 1] : undefined;
+
+        let previewBy = latest.by;
+        let previewText = "";
+        if (bestReply !== undefined) {
+          previewBy = bestReply.msg.by;
+          previewText = pickSearchPreview(bestReply.parts, tokens);
+        } else if (rootEntry !== undefined && rootEntry.anyMatch) {
+          const rootPreview = pickSearchPreview(rootEntry.parts, tokens);
+          if (rootPreview !== title) {
+            previewBy = rootEntry.msg.by;
+            previewText = rootPreview;
+          } else if (latestReplyEntry !== undefined) {
+            previewBy = latestReplyEntry.msg.by;
+            previewText = pickSearchPreview(latestReplyEntry.parts, []);
+          }
+        } else if (latestReplyEntry !== undefined) {
+          previewBy = latestReplyEntry.msg.by;
+          previewText = pickSearchPreview(latestReplyEntry.parts, []);
+        }
+
+        topicHits.push({
+          sortAt,
+          latestIndex: group.latestIndex,
+          hit: {
+            channelId: group.channelId,
+            rootSeq: group.rootSeq,
+            title,
+            starterBy: starter.by,
+            latestBy: latest.by,
+            latestSeq: latest.seq,
+            latestAt: latest.createdAt,
+            previewBy,
+            previewText,
+            replyCount: group.replies.length,
+            matchedCount,
+          },
+        });
+      }
+
+      topicHits.sort(
+        (left, right) =>
+          right.sortAt - left.sortAt ||
+          right.latestIndex - left.latestIndex ||
+          right.hit.latestSeq - left.hit.latestSeq,
+      );
+      return {
+        messages: [],
+        topics: topicHits.slice(0, limit).map((item) => item.hit),
+        total: topicHits.length,
+      };
+    }
+
+    if (tokens.length === 0) {
+      return { messages: [], total: 0 };
+    }
     const matches: BotMessage[] = [];
     for (let i = state.messages.length - 1; i >= 0; i -= 1) {
       const message = state.messages[i];
       if (message === undefined) continue;
       if (input.channelId !== undefined && message.channelId !== input.channelId) continue;
-      const parts: string[] = [];
-      if (message.text) parts.push(message.text);
-      if (message.choice?.title) parts.push(message.choice.title);
-      if (message.digest?.title) parts.push(message.digest.title);
-      if (message.digest?.summary) parts.push(message.digest.summary);
-      if (message.attachments) {
-        for (const att of message.attachments) {
-          if (att.name) parts.push(att.name);
-        }
-      }
-      if (message.files) {
-        for (const file of message.files) {
-          if (file.name) parts.push(file.name);
-          if (file.path) parts.push(file.path);
-        }
-      }
-      const linkedTask =
-        message.card?.taskId !== undefined ? taskById.get(message.card.taskId) : undefined;
-      if (linkedTask !== undefined) {
-        parts.push(linkedTask.title);
-        if (linkedTask.result) parts.push(linkedTask.result);
-      }
+      const parts = collectMessageSearchParts(message, taskById);
       if (parts.length === 0) continue;
       const haystack = parts.join("\n").toLowerCase();
       if (tokens.every((token) => haystack.includes(token))) {

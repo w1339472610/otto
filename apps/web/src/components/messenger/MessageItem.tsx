@@ -445,11 +445,13 @@ function TaskReportBubble(props: {
   readonly dockedThreadEntry?: ReactNode;
 }) {
   const { space, message } = props;
+  const mentionsMe = message.by !== ME && message.mentions?.includes("user") === true;
   return (
     <div
       className="mx-bubble"
       data-kind={message.kind}
       data-has-thread={props.dockedThreadEntry !== undefined || undefined}
+      data-mention-me={mentionsMe || undefined}
     >
       <QuoteList
         space={space}
@@ -459,7 +461,11 @@ function TaskReportBubble(props: {
       />
       {message.text !== "" && (
         <CollapsibleMessageBody onExpand={props.onExpandBody}>
-          <Markdown text={message.text} context={props.markdownContext} />
+          <Markdown
+            text={message.text}
+            context={props.markdownContext}
+            highlightUserMention={mentionsMe}
+          />
         </CollapsibleMessageBody>
       )}
       <MessageArtifacts
@@ -935,6 +941,7 @@ function DigestCard(props: {
 }) {
   const { space, roomId, seq, digest, actions } = props;
   const [expandedNeedsAll, setExpandedNeedsAll] = useState(false);
+  const [expandedWhenHandled, setExpandedWhenHandled] = useState(false);
   const [openAuto, setOpenAuto] = useState(false);
   const [openLow, setOpenLow] = useState(false);
   const [openHandled, setOpenHandled] = useState(false);
@@ -947,6 +954,8 @@ function DigestCard(props: {
     digest.items.some((item) => item.tier !== undefined || item.id !== undefined);
 
   const { needsYou, autoClosed, low, handled } = partitionDigestItems(digest.items);
+  const isAllHandled = isTriagedBriefing && needsYou.length === 0;
+  const isCollapsed = isAllHandled && !expandedWhenHandled;
   const approvalCount = needsYou.filter((item) => item.approval === true).length;
   const baseCap = Math.max(DIGEST_PREVIEW_LIMIT, approvalCount);
   const visibleNeedsLimit = expandedNeedsAll
@@ -984,8 +993,10 @@ function DigestCard(props: {
     actions.actDigestItem?.(roomId, seq, item.id, action, snoozedUntil);
     if (action === "done") {
       setLastUndo({ itemId: item.id, label: "已收尾", undoAction: "restore" });
+      setExpandedWhenHandled(false);
     } else if (action === "snooze") {
       setLastUndo({ itemId: item.id, label: "已延后", undoAction: "restore" });
+      setExpandedWhenHandled(false);
     } else if (action === "reopen_auto") {
       setLastUndo({ itemId: item.id, label: "已撤回收尾", undoAction: "done" });
     } else {
@@ -996,10 +1007,13 @@ function DigestCard(props: {
 
   const headerParts: Array<string> = [];
   if (isTriagedBriefing) {
-    if (needsYou.length > 0) headerParts.push(`${needsYou.length} 项需接手`);
+    if (needsYou.length > 0) {
+      headerParts.push(`${needsYou.length} 项需接手`);
+    } else {
+      headerParts.push("已全部处理");
+    }
     if (autoClosed.length > 0) headerParts.push(`${autoClosed.length} 项自动收尾`);
     if (low.length > 0) headerParts.push(`${low.length} 项低优`);
-    if (headerParts.length === 0) headerParts.push("已全部处理");
   }
 
   const renderCompactRow = (
@@ -1197,10 +1211,34 @@ function DigestCard(props: {
   };
 
   return (
-    <section className="mx-digest" data-kind={digest.kind}>
-      <header>
-        <span className="mx-digest-kind" data-kind={digest.kind}>
-          {digest.kind === "stall" ? <BellIcon /> : <BotIcon />}
+    <section
+      className="mx-digest"
+      data-kind={digest.kind}
+      data-settled={isAllHandled || undefined}
+      data-open={!isCollapsed || undefined}
+    >
+      <header
+        role={isAllHandled ? "button" : undefined}
+        tabIndex={isAllHandled ? 0 : undefined}
+        aria-expanded={isAllHandled ? !isCollapsed : undefined}
+        onClick={isAllHandled ? () => setExpandedWhenHandled((value) => !value) : undefined}
+        onKeyDown={
+          isAllHandled
+            ? (event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  setExpandedWhenHandled((value) => !value);
+                }
+              }
+            : undefined
+        }
+      >
+        <span
+          className="mx-digest-kind"
+          data-kind={digest.kind}
+          data-settled={isAllHandled || undefined}
+        >
+          {isAllHandled ? <CheckIcon /> : digest.kind === "stall" ? <BellIcon /> : <BotIcon />}
         </span>
         <div className="mx-digest-head-text">
           <h4>{digest.title}</h4>
@@ -1214,7 +1252,8 @@ function DigestCard(props: {
           <button
             type="button"
             className="mx-digest-undo"
-            onClick={() => {
+            onClick={(event) => {
+              event.stopPropagation();
               actions.actDigestItem?.(roomId, seq, lastUndo.itemId, lastUndo.undoAction);
               setLastUndo(null);
             }}
@@ -1227,95 +1266,106 @@ function DigestCard(props: {
             {digest.items.length} 项
           </span>
         ) : null}
+        {isAllHandled && (
+          <ChevronRightIcon
+            className="mx-digest-fold-chev"
+            data-open={!isCollapsed ? "true" : undefined}
+          />
+        )}
       </header>
 
-      <div className="mx-digest-list">
-        {visibleNeeds.length > 0 ? (
-          visibleNeeds.map((item, idx) => renderCompactRow(item, idx, "needs"))
-        ) : isTriagedBriefing ? (
-          <div className="mx-digest-clear">暂无需要你立即接手的事项</div>
-        ) : null}
+      {!isCollapsed && (
+        <div className="mx-digest-list">
+          {visibleNeeds.length > 0 ? (
+            visibleNeeds.map((item, idx) => renderCompactRow(item, idx, "needs"))
+          ) : isTriagedBriefing &&
+            autoClosed.length === 0 &&
+            low.length === 0 &&
+            handled.length === 0 ? (
+            <div className="mx-digest-clear">暂无需要你立即接手的事项</div>
+          ) : null}
 
-        {hiddenNeedsCount > 0 && (
-          <button
-            type="button"
-            className="mx-digest-fold-toggle"
-            onClick={() => setExpandedNeedsAll((value) => !value)}
-          >
-            <ChevronRightIcon
-              className="mx-digest-fold-chev"
-              data-open={expandedNeedsAll ? "true" : undefined}
-            />
-            <span>
-              {expandedNeedsAll ? "收起多余需接手项" : `展开其余 ${hiddenNeedsCount} 项需接手`}
-            </span>
-          </button>
-        )}
-
-        {autoClosed.length > 0 && (
-          <div className="mx-digest-fold-group">
+          {hiddenNeedsCount > 0 && (
             <button
               type="button"
               className="mx-digest-fold-toggle"
-              onClick={() => setOpenAuto((value) => !value)}
+              onClick={() => setExpandedNeedsAll((value) => !value)}
             >
               <ChevronRightIcon
                 className="mx-digest-fold-chev"
-                data-open={openAuto ? "true" : undefined}
+                data-open={expandedNeedsAll ? "true" : undefined}
               />
-              <span className="mx-digest-dot-only" data-tone="auto" />
-              <span>{autoClosed.length} 项 Agent 已自动收尾</span>
+              <span>
+                {expandedNeedsAll ? "收起多余需接手项" : `展开其余 ${hiddenNeedsCount} 项需接手`}
+              </span>
             </button>
-            {openAuto && (
-              <div className="mx-digest-fold-body">
-                {autoClosed.map((item, idx) => renderCompactRow(item, idx, "auto"))}
-              </div>
-            )}
-          </div>
-        )}
+          )}
 
-        {low.length > 0 && (
-          <div className="mx-digest-fold-group">
-            <button
-              type="button"
-              className="mx-digest-fold-toggle"
-              onClick={() => setOpenLow((value) => !value)}
-            >
-              <ChevronRightIcon
-                className="mx-digest-fold-chev"
-                data-open={openLow ? "true" : undefined}
-              />
-              <span>{low.length} 项低优与知会</span>
-            </button>
-            {openLow && (
-              <div className="mx-digest-fold-body">
-                {low.map((item, idx) => renderCompactRow(item, idx, "low"))}
-              </div>
-            )}
-          </div>
-        )}
+          {autoClosed.length > 0 && (
+            <div className="mx-digest-fold-group">
+              <button
+                type="button"
+                className="mx-digest-fold-toggle"
+                onClick={() => setOpenAuto((value) => !value)}
+              >
+                <ChevronRightIcon
+                  className="mx-digest-fold-chev"
+                  data-open={openAuto ? "true" : undefined}
+                />
+                <span className="mx-digest-dot-only" data-tone="auto" />
+                <span>{autoClosed.length} 项 Agent 已自动收尾</span>
+              </button>
+              {openAuto && (
+                <div className="mx-digest-fold-body">
+                  {autoClosed.map((item, idx) => renderCompactRow(item, idx, "auto"))}
+                </div>
+              )}
+            </div>
+          )}
 
-        {handled.length > 0 && (
-          <div className="mx-digest-fold-group">
-            <button
-              type="button"
-              className="mx-digest-fold-toggle"
-              onClick={() => setOpenHandled((value) => !value)}
-            >
-              <ChevronRightIcon
-                className="mx-digest-fold-chev"
-                data-open={openHandled ? "true" : undefined}
-              />
-              <span>{handled.length} 项已处理</span>
-            </button>
-            {openHandled && (
-              <div className="mx-digest-fold-body">
-                {handled.map((item, idx) => renderCompactRow(item, idx, "handled"))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+          {low.length > 0 && (
+            <div className="mx-digest-fold-group">
+              <button
+                type="button"
+                className="mx-digest-fold-toggle"
+                onClick={() => setOpenLow((value) => !value)}
+              >
+                <ChevronRightIcon
+                  className="mx-digest-fold-chev"
+                  data-open={openLow ? "true" : undefined}
+                />
+                <span>{low.length} 项低优与知会</span>
+              </button>
+              {openLow && (
+                <div className="mx-digest-fold-body">
+                  {low.map((item, idx) => renderCompactRow(item, idx, "low"))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {handled.length > 0 && (
+            <div className="mx-digest-fold-group">
+              <button
+                type="button"
+                className="mx-digest-fold-toggle"
+                onClick={() => setOpenHandled((value) => !value)}
+              >
+                <ChevronRightIcon
+                  className="mx-digest-fold-chev"
+                  data-open={openHandled ? "true" : undefined}
+                />
+                <span>{handled.length} 项已处理</span>
+              </button>
+              {openHandled && (
+                <div className="mx-digest-fold-body">
+                  {handled.map((item, idx) => renderCompactRow(item, idx, "handled"))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }
@@ -1706,7 +1756,12 @@ function TypedText(props: {
           );
         }
         return (
-          <BotMentionPill key={key} kind="assistant" label={part.name} theme={resolvedTheme} />
+          <BotMentionPill
+            key={key}
+            kind={part.name === "我" ? "user" : "assistant"}
+            label={part.name}
+            theme={resolvedTheme}
+          />
         );
       })}
     </div>
@@ -1720,7 +1775,11 @@ interface MarkdownContext {
 }
 
 /** An assistant's words: markdown. */
-function Markdown(props: { readonly text: string; readonly context: MarkdownContext }) {
+function Markdown(props: {
+  readonly text: string;
+  readonly context: MarkdownContext;
+  readonly highlightUserMention?: boolean | undefined;
+}) {
   return (
     <div className="mx-md">
       <ChatMarkdown
@@ -1728,6 +1787,7 @@ function Markdown(props: { readonly text: string; readonly context: MarkdownCont
         cwd={props.context.cwd}
         threadRef={props.context.threadRef}
         environmentId={props.context.environmentId}
+        highlightUserMention={props.highlightUserMention === true}
         lineBreaks
         className="wrap-anywhere"
       />
@@ -1771,6 +1831,7 @@ export function MessageItem(props: MessageItemProps) {
   const environmentId = props.environmentId ?? undefined;
   const room = space.rooms.find((candidate) => candidate.id === message.roomId);
   const own = message.by === ME;
+  const mentionsMe = !own && message.mentions?.includes("user") === true;
   const bindingAssistantId =
     !own && message.by !== HOST ? message.by : room?.kind === "dm" ? room.assistantId : undefined;
   const binding =
@@ -1960,7 +2021,11 @@ export function MessageItem(props: MessageItemProps) {
     );
   } else if (message.kind === "answer") {
     bubble = (
-      <div className="mx-bubble" data-has-thread={dockedThread || undefined}>
+      <div
+        className="mx-bubble"
+        data-has-thread={dockedThread || undefined}
+        data-mention-me={mentionsMe || undefined}
+      >
         {quote}
         <WorkLine
           message={message}
@@ -1972,7 +2037,11 @@ export function MessageItem(props: MessageItemProps) {
         />
         {message.text !== "" && (
           <CollapsibleMessageBody onExpand={props.onExpandBody}>
-            <Markdown text={message.text} context={markdownContext} />
+            <Markdown
+              text={message.text}
+              context={markdownContext}
+              highlightUserMention={mentionsMe}
+            />
           </CollapsibleMessageBody>
         )}
         <MessageArtifacts
@@ -2011,6 +2080,7 @@ export function MessageItem(props: MessageItemProps) {
         className="mx-bubble"
         data-own={own || undefined}
         data-has-thread={dockedThread || undefined}
+        data-mention-me={mentionsMe || undefined}
       >
         {quote}
         <MessageArtifacts
@@ -2024,7 +2094,11 @@ export function MessageItem(props: MessageItemProps) {
             {assistant === undefined ? (
               <TypedText text={message.text} environmentId={environmentId} />
             ) : (
-              <Markdown text={message.text} context={markdownContext} />
+              <Markdown
+                text={message.text}
+                context={markdownContext}
+                highlightUserMention={mentionsMe}
+              />
             )}
           </CollapsibleMessageBody>
         )}
@@ -2057,6 +2131,7 @@ export function MessageItem(props: MessageItemProps) {
       data-grouped={grouped || undefined}
       data-joined={props.joined || undefined}
       data-live={(working && !own) || undefined}
+      data-mention-me={mentionsMe || undefined}
       onPointerUp={(event) => {
         if (event.pointerType !== "touch") return;
         const target = event.target as HTMLElement | null;
@@ -2127,6 +2202,11 @@ export function MessageItem(props: MessageItemProps) {
         {!grouped && (
           <div className="mx-meta">
             <span className="mx-name">{speakerName(space, message.by, userName)}</span>
+            {mentionsMe && !message.text.includes("@我") && (
+              <span className="mx-mention mx-mention-me-meta" data-kind="user">
+                @我
+              </span>
+            )}
             {working && !own && message.kind !== "dispatch" ? (
               <span className="mx-replying-now">
                 {message.waiting === true ? "等你回答" : "正在回复"}

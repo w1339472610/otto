@@ -257,6 +257,7 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
 
   const lastAtByRoom = new Map<string, number>();
   const unreadByRoom = new Map<string, number>();
+  const unreadMentionsByRoom = new Map<string, number>();
   const readSeqByRoom = new Map<string, number>();
   for (const channel of snapshot.channels) {
     readSeqByRoom.set(channel.id, channel.readSeq ?? 0);
@@ -270,6 +271,12 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
       message.seq > (readSeqByRoom.get(message.roomId) ?? 0)
     ) {
       unreadByRoom.set(message.roomId, (unreadByRoom.get(message.roomId) ?? 0) + 1);
+      if (message.mentions?.includes("user") === true) {
+        unreadMentionsByRoom.set(
+          message.roomId,
+          (unreadMentionsByRoom.get(message.roomId) ?? 0) + 1,
+        );
+      }
     }
   }
 
@@ -311,8 +318,14 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
                 : { updatedBy: channel.summary.updatedBy }),
             },
           }),
+      ...(kind === "channel" && channel.summaryConfig !== undefined
+        ? { summaryConfig: channel.summaryConfig }
+        : {}),
       lastAt: lastAtByRoom.get(channel.id) ?? parseTime(channel.createdAt, now),
       unread: unreadByRoom.get(channel.id) ?? 0,
+      ...((unreadMentionsByRoom.get(channel.id) ?? 0) > 0
+        ? { unreadMentions: unreadMentionsByRoom.get(channel.id)! }
+        : {}),
     };
   });
 

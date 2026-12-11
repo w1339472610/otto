@@ -3,6 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { updateClientSettings, useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { usePrimaryEnvironmentId } from "~/state/environments";
@@ -18,13 +19,18 @@ import {
   pinnedAssistantsForEnvironment,
 } from "./agentDockModel";
 
+const MOBILE_WEB_DOCK_HIDE_QUERY = "(max-width: 767px), (pointer: coarse) and (max-height: 500px)";
+
 export function AgentDockHost() {
   const settings = useClientSettings();
   const environmentId = usePrimaryEnvironmentId();
   const { resolvedTheme } = useTheme();
   const navigate = useNavigate();
+  const isMobileViewport = useMediaQuery(MOBILE_WEB_DOCK_HIDE_QUERY);
+  const hiddenOnMobileWeb = !isElectron && isMobileViewport;
+  const dockActive = settings.agentDockEnabled && !hiddenOnMobileWeb;
 
-  const { snapshot, command } = useBotSpace(settings.agentDockEnabled);
+  const { snapshot, command } = useBotSpace(dockActive);
   const [completedNotices, setCompletedNotices] = useState<readonly AgentDockCompletedNotice[]>([]);
   const previousSnapshotRef = useRef<BotSnapshot | null>(null);
   const noticeTimersRef = useRef(new Map<string, number>());
@@ -45,7 +51,7 @@ export function AgentDockHost() {
   // Detect newly completed tasks / inbox items from live BotSnapshot transitions and schedule auto-dismiss timers.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks cross-snapshot server completion transitions and manages external auto-dismiss timers.
   useEffect(() => {
-    if (!settings.agentDockEnabled || !snapshot) {
+    if (!dockActive || !snapshot) {
       previousSnapshotRef.current = snapshot;
       return;
     }
@@ -68,7 +74,7 @@ export function AgentDockHost() {
       }
       return [...current, ...added].slice(-3);
     });
-  }, [settings.agentDockEnabled, settings.agentDockShowCompletedWork, snapshot]);
+  }, [dockActive, settings.agentDockShowCompletedWork, snapshot]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clears pending auto-dismiss timers on unmount.
   useEffect(() => {
@@ -326,7 +332,7 @@ export function AgentDockHost() {
     });
   }, []);
 
-  if (!settings.agentDockEnabled) return null;
+  if (!dockActive) return null;
 
   // On Desktop with "overlay" placement, the floating BrowserWindow renders the dock instead.
   const renderedInDesktopOverlay =

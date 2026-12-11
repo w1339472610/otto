@@ -29,7 +29,9 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -89,6 +91,7 @@ import {
   channelContext,
   CHANNEL_SUMMARY_AUTO_IDLE_MS,
   CHANNEL_SUMMARY_AUTO_MIN_NEW_MESSAGES,
+  CHANNEL_SUMMARY_FREQUENCY_PRESETS,
   evaluateChannelSummaryNeed,
   firstParagraph,
   formatChannelSummaryDeltaUpdate,
@@ -1729,7 +1732,7 @@ it.effect(
       expect(parallel.tasks.map((task) => task.status)).toEqual(["running", "running", "running"]);
       expect(new Set(parallel.tasks.map((task) => task.threadId)).size).toBe(3);
       expect(new Set(parallel.tasks.map((task) => task.projectId)).size).toBe(1);
-      expect(parallel.messages.filter((message) => message.channelId === "dm-dev")).toHaveLength(3);
+      expect(parallel.messages.filter((message) => message.channelId === "dm-dev")).toHaveLength(0);
 
       yield* bot.command({ type: "saveAssistant", assistant: { ...dev, maxConcurrency: 4 } });
       yield* Effect.forEach(["丁", "戊"], dispatch, { concurrency: "unbounded" });
@@ -1770,9 +1773,15 @@ it.effect(
       expect(afterCancel.tasks.find((task) => task.id === cancelled.id)?.status).toBe("stopped");
       expect(
         afterCancel.messages.find(
-          (message) => message.channelId === "dm-dev" && message.card?.taskId === cancelled.id,
+          (message) =>
+            message.channelId === "general" &&
+            message.card?.kind === "task" &&
+            message.card.taskId === cancelled.id,
         )?.card?.state,
       ).toBe("failed");
+      expect(afterCancel.messages.filter((message) => message.channelId === "dm-dev")).toHaveLength(
+        0,
+      );
     }).pipe(Effect.provide(makeBotTestLayer(events)));
   },
 );
@@ -2615,7 +2624,7 @@ it.effect(
         bot.command({ type: "deleteChannel", channelId: dmChannel.id }),
       );
       expect(exitDm._tag).toBe("Failure");
-    }).pipe(Effect.provide(makeBotTestLayer(events)), Effect.provide(NodeServices.layer));
+    }).pipe(Effect.provide(Layer.merge(makeBotTestLayer(events), NodeServices.layer)));
   },
 );
 
@@ -3488,6 +3497,106 @@ it.effect(
     }).pipe(Effect.provide(makeBotTestLayer(events)));
   },
 );
+
+it.effect("aggregates topics when searching with topicsOnly both with and without a query", () => {
+  const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+  return Effect.gen(function* () {
+    const bot = yield* Bot;
+    const ch1Snap = yield* bot.command({
+      type: "createChannel",
+      name: "topics-alpha",
+      memberIds: [],
+    });
+    const ch1 = ch1Snap.channels.find((c) => c.name === "topics-alpha")!.id;
+    const ch2Snap = yield* bot.command({
+      type: "createChannel",
+      name: "topics-beta",
+      memberIds: [],
+    });
+    const ch2 = ch2Snap.channels.find((c) => c.name === "topics-beta")!.id;
+
+    // Plain non-topic message in ch1 (should never appear in topicsOnly)
+    yield* bot.command({ type: "postMessage", channelId: ch1, text: "普通消息 deploy" });
+
+    // Topic 1 in ch1 with two replies containing "deploy"
+    const afterRoot1 = yield* bot.command({
+      type: "postMessage",
+      channelId: ch1,
+      text: "发布方案讨论",
+    });
+    const root1Seq = afterRoot1.messages.find((m) => m.text === "发布方案讨论")!.seq;
+    yield* bot.command({
+      type: "postMessage",
+      channelId: ch1,
+      thread: root1Seq,
+      text: "先跑一次 staging deploy",
+    });
+    yield* bot.command({
+      type: "postMessage",
+      channelId: ch1,
+      thread: root1Seq,
+      text: "production deploy 检查通过",
+    });
+
+    // Topic 2 in ch2 with one reply
+    const afterRoot2 = yield* bot.command({
+      type: "postMessage",
+      channelId: ch2,
+      text: "监控告警复盘",
+    });
+    const root2Seq = afterRoot2.messages.find((m) => m.text === "监控告警复盘")!.seq;
+    yield* bot.command({
+      type: "postMessage",
+      channelId: ch2,
+      thread: root2Seq,
+      text: "和 deploy 脚本超时有关",
+    });
+
+    // Empty query + topicsOnly lists all topics in scope
+    const ch1Topics = yield* bot.searchMessages({
+      channelId: ch1,
+      query: "",
+      topicsOnly: true,
+    });
+    expect(ch1Topics.total).toBe(1);
+    expect(ch1Topics.messages).toHaveLength(0);
+    expect(ch1Topics.topics).toHaveLength(1);
+    expect(ch1Topics.topics?.[0]).toMatchObject({
+      channelId: ch1,
+      rootSeq: root1Seq,
+      title: "发布方案讨论",
+      replyCount: 2,
+      matchedCount: 0,
+      previewText: "production deploy 检查通过",
+    });
+
+    // Query + topicsOnly aggregates multiple matching replies into a single topic row
+    const deployInCh1 = yield* bot.searchMessages({
+      channelId: ch1,
+      query: "deploy",
+      topicsOnly: true,
+    });
+    expect(deployInCh1.total).toBe(1);
+    expect(deployInCh1.topics?.[0]).toMatchObject({
+      channelId: ch1,
+      rootSeq: root1Seq,
+      replyCount: 2,
+      matchedCount: 2,
+      previewText: "production deploy 检查通过",
+    });
+
+    // Cross-channel topic search returns both topics newest first
+    const deployAll = yield* bot.searchMessages({
+      query: "deploy",
+      topicsOnly: true,
+    });
+    expect(deployAll.total).toBe(2);
+    expect(deployAll.topics?.map((t) => `${t.channelId}:${t.rootSeq}`)).toEqual([
+      `${ch2}:${root2Seq}`,
+      `${ch1}:${root1Seq}`,
+    ]);
+  }).pipe(Effect.provide(makeBotTestLayer(events)));
+});
 
 it.effect(
   "wakes the supervisor in the channel when a dispatched task finishes so it can dispatch the next stage",
@@ -4788,9 +4897,48 @@ it("evaluates automatic channel summary thresholds and formats summary prompts",
       lastSummarizedSeq: 0,
       nowMs: baseMs,
       hasActiveTurn: true,
+      frequency: "off",
       force: true,
     }).shouldSummarize,
   ).toBe(true);
+
+  // "off" disables automatic summary even when thresholds are met.
+  expect(
+    evaluateChannelSummaryNeed({
+      channelKind: "channel",
+      messages: batch,
+      lastSummarizedSeq: 0,
+      nowMs: lastMs + CHANNEL_SUMMARY_AUTO_IDLE_MS + 1000,
+      hasActiveTurn: false,
+      frequency: "off",
+    }).shouldSummarize,
+  ).toBe(false);
+
+  // "frequent" triggers with fewer messages and shorter idle time.
+  const frequentBatch = batch.slice(0, CHANNEL_SUMMARY_FREQUENCY_PRESETS.frequent.minNewMessages);
+  const frequentLastMs = baseMs + (frequentBatch.length - 1) * 1000;
+  expect(
+    evaluateChannelSummaryNeed({
+      channelKind: "channel",
+      messages: frequentBatch,
+      lastSummarizedSeq: 0,
+      nowMs: frequentLastMs + CHANNEL_SUMMARY_FREQUENCY_PRESETS.frequent.idleMs + 1000,
+      hasActiveTurn: false,
+      frequency: "frequent",
+    }).shouldSummarize,
+  ).toBe(true);
+
+  // "relaxed" does not trigger at the normal preset threshold.
+  expect(
+    evaluateChannelSummaryNeed({
+      channelKind: "channel",
+      messages: batch,
+      lastSummarizedSeq: 0,
+      nowMs: lastMs + CHANNEL_SUMMARY_AUTO_IDLE_MS + 1000,
+      hasActiveTurn: false,
+      frequency: "relaxed",
+    }).shouldSummarize,
+  ).toBe(false);
 
   const prompt = buildChannelSummaryPrompt({
     channelName: "大厅",
@@ -4930,6 +5078,118 @@ it.effect(
             return Effect.succeed({
               turnItems: ans === undefined ? [] : [said(1, ans)],
             } as unknown as OrchestrationV2ThreadProjection);
+          },
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "persists channel summaryConfig and launches summarizeChannel with the configured model",
+  () => {
+    const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+    const launchDeferred = Deferred.makeUnsafe<ModelSelection | undefined>();
+
+    return Effect.gen(function* () {
+      const bot = yield* Bot;
+      const initial = yield* bot.snapshot;
+      const channel = initial.channels.find((c) => c.kind !== "dm")!;
+
+      const withFreq = yield* bot.command({
+        type: "updateChannel",
+        channelId: channel.id,
+        summaryConfig: { frequency: "frequent" },
+      });
+      expect(withFreq.channels.find((c) => c.id === channel.id)?.summaryConfig).toEqual({
+        frequency: "frequent",
+      });
+
+      const withModel = yield* bot.command({
+        type: "updateChannel",
+        channelId: channel.id,
+        summaryConfig: {
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-mini" },
+        },
+      });
+      expect(withModel.channels.find((c) => c.id === channel.id)?.summaryConfig).toEqual({
+        frequency: "frequent",
+        modelSelection: { instanceId: "codex", model: "gpt-5-mini" },
+      });
+
+      yield* bot.command({
+        type: "postMessage",
+        channelId: channel.id,
+        text: "讨论一下下个版本的发布计划",
+      });
+
+      yield* bot.command({
+        type: "summarizeChannel",
+        channelId: channel.id,
+      });
+
+      const launchedModel = yield* Deferred.await(launchDeferred);
+      expect(launchedModel).toEqual({
+        instanceId: "codex",
+        model: "gpt-5-mini",
+      });
+
+      // Resetting both fields back to defaults omits summaryConfig cleanly.
+      const cleared = yield* bot.command({
+        type: "updateChannel",
+        channelId: channel.id,
+        summaryConfig: { frequency: "normal", modelSelection: null },
+      });
+      expect(cleared.channels.find((c) => c.id === channel.id)?.summaryConfig).toBeUndefined();
+    }).pipe(
+      Effect.provide(
+        makeBotTestLayer(events, {
+          providers: [
+            {
+              instanceId: modelSelection.instanceId,
+              driver: ProviderDriverKind.make("acpRegistry"),
+              status: "ready",
+              enabled: true,
+              installed: true,
+              auth: { status: "authenticated" },
+              checkedAt: DateTime.formatIso(at),
+              models: [
+                {
+                  slug: modelSelection.model,
+                  name: "Showcase",
+                  isCustom: false,
+                  isDefault: true,
+                  capabilities: null,
+                },
+              ],
+              slashCommands: [],
+              skills: [],
+            } as unknown as ServerProvider,
+            {
+              instanceId: ProviderInstanceId.make("codex"),
+              driver: ProviderDriverKind.make("codex"),
+              status: "ready",
+              enabled: true,
+              installed: true,
+              auth: { status: "authenticated" },
+              checkedAt: DateTime.formatIso(at),
+              models: [
+                {
+                  slug: "gpt-5-mini",
+                  name: "GPT-5 Mini",
+                  isCustom: false,
+                  isDefault: true,
+                  capabilities: null,
+                },
+              ],
+              slashCommands: [],
+              skills: [],
+            } as unknown as ServerProvider,
+          ],
+          onLaunch: ({ threadId, modelSelection: launched }) => {
+            if (threadId.includes("channel-summary:")) {
+              Deferred.doneUnsafe(launchDeferred, Exit.succeed(launched));
+            }
           },
         }),
       ),
