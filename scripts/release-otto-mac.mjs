@@ -144,6 +144,7 @@ async function publishWithGitHubApi({
   repo,
   tag,
   version,
+  targetCommit,
   notes,
   draft,
   prerelease,
@@ -172,6 +173,7 @@ async function publishWithGitHubApi({
       headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify({
         tag_name: tag,
+        target_commitish: targetCommit,
         name: `Otto ${version}`,
         body: notes || `Otto ${version}`,
         draft,
@@ -262,6 +264,8 @@ function publishWithGhCli({ ghBin, repo, tag, version, notes, draft, prerelease,
     "release",
     "create",
     tag,
+    "--target",
+    targetCommit,
     "--repo",
     repo,
     "--title",
@@ -323,6 +327,10 @@ async function main() {
   }
 
   const assets = collectReleaseAssets(opts.outputDir);
+  const headCommit = NodeChildProcess.spawnSync("git", ["rev-parse", "HEAD"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  }).stdout.trim();
   console.log("\nReady macOS release assets:");
   for (const file of assets) {
     const sizeMb = (NodeFS.statSync(file).size / (1024 * 1024)).toFixed(1);
@@ -342,6 +350,7 @@ async function main() {
       repo: opts.repo,
       tag,
       version: opts.version,
+      targetCommit: headCommit,
       notes,
       draft: opts.draft,
       prerelease: opts.prerelease,
@@ -358,6 +367,7 @@ async function main() {
       repo: opts.repo,
       tag,
       version: opts.version,
+      targetCommit: headCommit,
       notes,
       draft: opts.draft,
       prerelease: opts.prerelease,
