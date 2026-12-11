@@ -86,6 +86,7 @@ function ChatRouteLayout() {
     location.pathname === "/space"
       ? parseMessengerSearch(location.search as Record<string, unknown>)
       : {};
+  const indexSearch = location.pathname === "/" ? (location.search as Record<string, unknown>) : {};
   const showsSpaceList =
     spaceSearch.channel === undefined &&
     spaceSearch.thread === undefined &&
@@ -133,7 +134,10 @@ function ChatRouteLayout() {
         ) : null}
       </GlobalRightPanelHost>
       {modalOpen ? <Outlet /> : null}
-      {isMobile && !modalOpen && (location.pathname === "/" || showsSpaceList) ? (
+      {isMobile &&
+      !modalOpen &&
+      shownTarget === null &&
+      ((location.pathname === "/" && indexSearch.mode === "sessions") || showsSpaceList) ? (
         <MobileTabDock
           activeTab={
             location.pathname === "/" ? "sessions" : spaceSearch.tasks === "1" ? "tasks" : "space"

@@ -3915,7 +3915,7 @@ export default function ChatView(props: ChatViewProps) {
             className={cn(
               "relative bg-background [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
               isMobileShell
-                ? "mobile-glass-header flex min-h-[calc(54px+env(safe-area-inset-top))] shrink-0 items-center gap-2 pr-3 pl-2.5"
+                ? "pointer-events-none flex min-h-[calc(54px+env(safe-area-inset-top))] shrink-0 items-center gap-2 bg-transparent pr-3 pl-2.5"
                 : isElectron
                   ? cn(
                       "drag-region flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center px-3 sm:px-5",
@@ -3934,7 +3934,7 @@ export default function ChatView(props: ChatViewProps) {
                 onClick={() => {
                   void navigate({ to: "/", search: { mode: "sessions" } });
                 }}
-                className="mobile-glass-circle flex size-9 shrink-0 items-center justify-center rounded-full text-foreground transition-transform active:scale-95"
+                className="mobile-glass-circle pointer-events-auto flex size-9 shrink-0 items-center justify-center rounded-full text-foreground transition-transform active:scale-95"
               >
                 <ChevronLeftIcon className="size-5" strokeWidth={2} />
               </button>

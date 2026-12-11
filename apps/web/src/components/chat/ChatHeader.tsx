@@ -279,7 +279,7 @@ export const ChatHeader = memo(function ChatHeader({
   if (isMobile) {
     return (
       <div
-        className="flex min-w-0 flex-1 items-center justify-end pr-1"
+        className="pointer-events-auto flex min-w-0 flex-1 items-center justify-end pr-1"
         onContextMenu={handleHeaderContextMenu}
       >
         {isServerThread ? (
