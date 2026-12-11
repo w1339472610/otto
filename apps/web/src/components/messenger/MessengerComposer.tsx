@@ -183,7 +183,7 @@ export function MessengerComposer(props: {
     room.kind === "channel"
       ? space.assistants.filter((assistant) => room.members.includes(assistant.id))
       : space.assistants;
-  // A private chat goes to one assistant; naming another there would reroute the message.
+  // DM main timeline stays 1v1; DM topics can `@` any space assistant, while channels stay within their members.
   const items: ReadonlyArray<MentionItem> = [
     ...(room.kind === "channel" || props.thread !== undefined
       ? assistantMentions(channelAssistants)
@@ -661,20 +661,22 @@ export function MessengerComposer(props: {
           onHover={(index) => setPicker((current) => ({ ...current, picked: index }))}
         />
       )}
-      {props.replyTo !== undefined && props.replyTo !== null && (
-        <div className="mx-replying">
-          <div className="mx-quote">
-            <b>{speakerName(space, props.replyTo.by, props.userName)}</b>
-            <span>{oneLine(props.replyTo.text) || props.replyTo.task?.title || "[图片]"}</span>
-          </div>
-          <button type="button" aria-label="取消回复" onClick={props.onCancelReply}>
-            <XIcon />
-          </button>
-        </div>
-      )}
       <ComposerSurface.Shell>
         <ComposerSurface.Host>
           <div className="mx-composer">
+            {props.replyTo !== undefined && props.replyTo !== null && (
+              <div className="mx-replying">
+                <div className="mx-quote">
+                  <b>{speakerName(space, props.replyTo.by, props.userName)}</b>
+                  <span>
+                    {oneLine(props.replyTo.text) || props.replyTo.task?.title || "[图片]"}
+                  </span>
+                </div>
+                <button type="button" aria-label="取消回复" onClick={props.onCancelReply}>
+                  <XIcon />
+                </button>
+              </div>
+            )}
             {fileRefs.length > 0 && (
               <div className="mx-pending-refs" aria-label="已引用文件">
                 {fileRefs.map((ref) => (

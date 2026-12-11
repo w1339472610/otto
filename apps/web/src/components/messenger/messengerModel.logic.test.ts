@@ -4,6 +4,8 @@ import {
   ME,
   pipelineStepsForTopic,
   projectRoomMainFlow,
+  quoteChainMessages,
+  quoteChainRootSeq,
   resolveTaskModelDisplay,
   roomLatestSeq,
   spaceTasks,
@@ -153,5 +155,55 @@ describe("projectRoomMainFlow", () => {
       foldedToAnchorSeq: new Map(),
     });
     expect(pipelineStepsForTopic(space, room, 1)).toEqual([]);
+  });
+});
+
+describe("quoteChainRootSeq / quoteChainMessages", () => {
+  it("traces to the earliest root and collects the full branching main-flow quote chain", () => {
+    const space: MxSpace = {
+      assistants: [],
+      rooms: [
+        { id: "c-1", kind: "channel", title: "大厅", members: [ME, "lead"], lastAt: 0, unread: 0 },
+      ],
+      messages: [
+        { seq: 1, roomId: "c-1", by: ME, at: 1, text: "创建 handoff-live-test.txt", kind: "text" },
+        {
+          seq: 2,
+          roomId: "c-1",
+          by: "lead",
+          at: 2,
+          text: "开发助手先创建",
+          kind: "answer",
+          replyTo: 1,
+        },
+        {
+          seq: 3,
+          roomId: "c-1",
+          by: "lead",
+          at: 3,
+          text: "已创建并读回核对",
+          kind: "report",
+          replyTo: 1,
+        },
+        {
+          seq: 4,
+          roomId: "c-1",
+          by: "lead",
+          at: 4,
+          text: "开发阶段已完成",
+          kind: "answer",
+          replyTo: 3,
+        },
+        { seq: 5, roomId: "c-1", by: ME, at: 5, text: "不相关的另一条", kind: "text" },
+        { seq: 6, roomId: "c-1", by: ME, at: 6, text: "话题里的回复", kind: "text", thread: 1 },
+      ],
+      now: 10,
+    };
+
+    expect(quoteChainRootSeq(space, "c-1", 4)).toBe(1);
+    expect(quoteChainRootSeq(space, "c-1", 3)).toBe(1);
+    expect(quoteChainRootSeq(space, "c-1", 1)).toBe(1);
+    expect(quoteChainMessages(space, "c-1", 1).map((m) => m.seq)).toEqual([1, 2, 3, 4]);
+    expect(quoteChainMessages(space, "c-1", 5).map((m) => m.seq)).toEqual([5]);
   });
 });

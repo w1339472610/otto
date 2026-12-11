@@ -3135,7 +3135,8 @@ it.effect(
       const initialSnap = yield* bot.snapshot;
       const task = initialSnap.tasks.find((t) => t.title === "会失败的任务")!;
       const topicCardsBeforeFail = initialSnap.messages.filter(
-        (m) => m.channelId === task.channelId && m.thread === task.recordSeq,
+        (m) =>
+          m.channelId === task.channelId && m.thread === task.recordSeq && m.by === task.doerId,
       );
       expect(topicCardsBeforeFail).toHaveLength(1);
       const cardSeq = topicCardsBeforeFail[0]!.seq;
@@ -3160,7 +3161,8 @@ it.effect(
         ),
       ).pipe(Effect.map(Option.getOrThrow));
       const failedTopicCards = failedSnap.messages.filter(
-        (m) => m.channelId === task.channelId && m.thread === task.recordSeq,
+        (m) =>
+          m.channelId === task.channelId && m.thread === task.recordSeq && m.by === task.doerId,
       );
       expect(failedTopicCards).toHaveLength(1);
       expect(failedTopicCards[0]!.seq).toBe(cardSeq);
@@ -3172,7 +3174,8 @@ it.effect(
         seq: cardSeq,
       });
       const retriedTopicCards = retriedSnap.messages.filter(
-        (m) => m.channelId === task.channelId && m.thread === task.recordSeq,
+        (m) =>
+          m.channelId === task.channelId && m.thread === task.recordSeq && m.by === task.doerId,
       );
       expect(retriedTopicCards).toHaveLength(1);
       expect(retriedTopicCards[0]!.seq).toBe(cardSeq);
@@ -3211,7 +3214,8 @@ it.effect(
         ),
       ).pipe(Effect.map(Option.getOrThrow));
       const doneTopicCards = doneSnap.messages.filter(
-        (m) => m.channelId === task.channelId && m.thread === task.recordSeq,
+        (m) =>
+          m.channelId === task.channelId && m.thread === task.recordSeq && m.by === task.doerId,
       );
       expect(doneTopicCards).toHaveLength(1);
       expect(doneTopicCards[0]!.seq).toBe(cardSeq);
@@ -4487,6 +4491,18 @@ it("selects only unseen delta room messages and trims channelContext under budge
     }).map((m) => m.seq),
   ).toEqual([6]);
 
+  // DM topic follow-up includes other speakers so DM owner and `@`-mentioned guests stay in sync.
+  expect(
+    unseenRoomMessages({
+      messages: history,
+      assistantId: "lead",
+      channelKind: "dm",
+      isTopic: true,
+      isFirstTurn: false,
+      lastSeenSeq: 2,
+    }).map((m) => m.seq),
+  ).toEqual([3, 4, 6]);
+
   // Budget trimming drops oldest lines first while keeping the newest line.
   const trimmed = channelContext(
     [mk(1, "user", "A".repeat(40)), mk(2, "user", "B".repeat(40)), mk(3, "user", "C".repeat(40))],
@@ -5078,6 +5094,486 @@ it.effect(
               dispatched.push(command);
               return { sequence: 0, storedEvents: [] };
             }),
+          getThreadRecords: (threadId) => {
+            const ans = answersByThread.get(threadId);
+            return Effect.succeed({
+              turnItems: ans === undefined ? [] : [said(1, ans)],
+            } as unknown as OrchestrationV2ThreadProjection);
+          },
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "routes @-mentioned assistants in DM topics without shifting default DM owner reply and syncs topic context",
+  () => {
+    const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+    const promptsByThread = new Map<string, string[]>();
+    const runsByThread = new Map<string, OrchestrationV2Run>();
+    const answersByThread = new Map<string, string>();
+    let eventSeq = 0;
+    const finishTurn = (threadId: string, answerText: string) =>
+      Effect.gen(function* () {
+        answersByThread.set(threadId, answerText);
+        const tid = ThreadId.make(threadId);
+        const run = runsByThread.get(threadId) ?? makeBotRun(tid, MessageId.make("m"), "running");
+        const queue = events.get(tid)!;
+        eventSeq += 1;
+        yield* Queue.offer(queue, {
+          sequence: eventSeq,
+          commandId: null,
+          event: {
+            id: EventId.make(`done:${run.id}:${eventSeq}`),
+            occurredAt: at,
+            threadId: tid,
+            type: "run.updated",
+            payload: { ...run, status: "completed" },
+          },
+        });
+      });
+
+    return Effect.gen(function* () {
+      const bot = yield* Bot;
+      const waitFor = (
+        predicate: (snapshot: Effect.Success<Bot["Service"]["snapshot"]>) => boolean,
+      ) =>
+        Effect.gen(function* () {
+          const nowSnapshot = yield* bot.snapshot;
+          if (predicate(nowSnapshot)) return nowSnapshot;
+          return yield* Stream.runHead(bot.streamChanges.pipe(Stream.filter(predicate))).pipe(
+            Effect.map(Option.getOrThrow),
+          );
+        });
+      const opened = yield* bot.command({ type: "openDm", assistantId: "lead" });
+      const dmLead = opened.channels.find(
+        (candidate) => candidate.kind === "dm" && candidate.assistantId === "lead",
+      )!;
+
+      // Start a DM message and finish lead's main reply so we have a topic root.
+      const afterRoot = yield* bot.command({
+        type: "postMessage",
+        channelId: dmLead.id,
+        text: "先聊聊部署问题",
+      });
+      const rootMsg = afterRoot.messages.find(
+        (message) => message.channelId === dmLead.id && message.by === "user",
+      )!;
+      const leadMainThread = afterRoot.bindings.find(
+        (binding) => binding.channelId === dmLead.id && binding.assistantId === "lead",
+      )!.threadId;
+      yield* finishTurn(leadMainThread, "好的，我们展开说");
+      yield* waitFor((snapshot) =>
+        snapshot.messages.some(
+          (message) =>
+            message.channelId === dmLead.id &&
+            message.thread === undefined &&
+            message.by === "lead" &&
+            message.card?.state === "done",
+        ),
+      );
+
+      // First message in DM topic without `@` routes to DM owner (`lead`).
+      yield* bot.command({
+        type: "postMessage",
+        channelId: dmLead.id,
+        thread: rootMsg.seq,
+        text: "具体先看哪块？",
+      });
+      const afterLeadTopic = yield* waitFor((snapshot) =>
+        snapshot.messages.some(
+          (message) =>
+            message.channelId === dmLead.id &&
+            message.thread === rootMsg.seq &&
+            message.by === "lead" &&
+            message.card?.startedAt !== undefined,
+        ),
+      );
+      const leadTopicThread = afterLeadTopic.bindings.find(
+        (binding) =>
+          binding.channelId === dmLead.id &&
+          binding.thread === rootMsg.seq &&
+          binding.assistantId === "lead",
+      )!.threadId;
+      yield* finishTurn(leadTopicThread, "先看构建日志");
+      yield* waitFor((snapshot) =>
+        snapshot.messages.some(
+          (message) =>
+            message.channelId === dmLead.id &&
+            message.thread === rootMsg.seq &&
+            message.by === "lead" &&
+            message.card?.state === "done",
+        ),
+      );
+
+      // Mentioning `@dev` before `@lead` inside the DM topic routes to `dev` on its own topic binding.
+      yield* bot.command({
+        type: "postMessage",
+        channelId: dmLead.id,
+        thread: rootMsg.seq,
+        text: "@dev 参考 @lead 的意见查一下日志",
+      });
+      const afterDevTopic = yield* waitFor((snapshot) =>
+        snapshot.messages.some(
+          (message) =>
+            message.channelId === dmLead.id &&
+            message.thread === rootMsg.seq &&
+            message.by === "dev" &&
+            message.card?.startedAt !== undefined,
+        ),
+      );
+      const devTopicThread = afterDevTopic.bindings.find(
+        (binding) =>
+          binding.channelId === dmLead.id &&
+          binding.thread === rootMsg.seq &&
+          binding.assistantId === "dev",
+      )!.threadId;
+      expect(devTopicThread).not.toBe(leadTopicThread);
+      const devPrompt = promptsByThread.get(devTopicThread)?.[0] ?? "";
+      expect(devPrompt).toContain(`私信「${dmLead.name}」`);
+      expect(devPrompt).toContain("先看构建日志");
+
+      yield* finishTurn(devTopicThread, "日志里发现 3000 端口冲突");
+      yield* waitFor((snapshot) =>
+        snapshot.messages.some(
+          (message) =>
+            message.channelId === dmLead.id &&
+            message.thread === rootMsg.seq &&
+            message.by === "dev" &&
+            message.card?.state === "done",
+        ),
+      );
+
+      // Next message in the DM topic without `@` returns to DM owner (`lead`) and includes `dev`'s reply.
+      yield* bot.command({
+        type: "postMessage",
+        channelId: dmLead.id,
+        thread: rootMsg.seq,
+        text: "按开发助手刚才说的安排处理",
+      });
+      yield* waitFor(() => (promptsByThread.get(leadTopicThread)?.length ?? 0) >= 2);
+      expect(promptsByThread.get(devTopicThread)).toHaveLength(1);
+      const leadFollowUpPrompt = promptsByThread.get(leadTopicThread)!.at(-1)!;
+      expect(leadFollowUpPrompt).toContain("日志里发现 3000 端口冲突");
+      expect(leadFollowUpPrompt).toContain("按开发助手刚才说的安排处理");
+
+      yield* finishTurn(leadTopicThread, "收到，我来安排");
+      yield* waitFor(
+        (snapshot) =>
+          snapshot.messages.filter(
+            (message) =>
+              message.channelId === dmLead.id &&
+              message.thread === rootMsg.seq &&
+              message.by === "lead" &&
+              message.card?.state === "done",
+          ).length >= 2,
+      );
+    }).pipe(
+      Effect.provide(
+        makeBotTestLayer(events, {
+          onLaunch: ({ threadId, prompt }) => {
+            if (prompt !== undefined) {
+              const list = promptsByThread.get(threadId) ?? [];
+              list.push(prompt);
+              promptsByThread.set(threadId, list);
+            }
+          },
+          sendToThread: ({ threadId, messageId, text }) => {
+            const list = promptsByThread.get(threadId) ?? [];
+            list.push(text);
+            promptsByThread.set(threadId, list);
+            const run = makeBotRun(threadId, messageId, "running");
+            runsByThread.set(threadId, run);
+            return Effect.succeed({
+              message: { attachments: [] },
+              delivery: "started",
+              run,
+            } as unknown as ThreadManagementSendResult);
+          },
+          getThreadRecords: (threadId) => {
+            const ans = answersByThread.get(threadId);
+            return Effect.succeed({
+              turnItems: ans === undefined ? [] : [said(1, ans)],
+            } as unknown as OrchestrationV2ThreadProjection);
+          },
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "allows @-mentioning channel members inside a running task topic, preserves channel boundary, and respects autoReply default",
+  () => {
+    const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+    const promptsByThread = new Map<string, string[]>();
+    const runsByThread = new Map<string, OrchestrationV2Run>();
+    const answersByThread = new Map<string, string>();
+    let eventSeq = 0;
+    const finishTurn = (threadId: string, answerText: string) =>
+      Effect.gen(function* () {
+        answersByThread.set(threadId, answerText);
+        const tid = ThreadId.make(threadId);
+        const run = runsByThread.get(threadId) ?? makeBotRun(tid, MessageId.make("m"), "running");
+        const queue = events.get(tid)!;
+        eventSeq += 1;
+        yield* Queue.offer(queue, {
+          sequence: eventSeq,
+          commandId: null,
+          event: {
+            id: EventId.make(`done:${run.id}:${eventSeq}`),
+            occurredAt: at,
+            threadId: tid,
+            type: "run.updated",
+            payload: { ...run, status: "completed" },
+          },
+        });
+      });
+
+    return Effect.gen(function* () {
+      const bot = yield* Bot;
+      const waitFor = (
+        predicate: (snapshot: Effect.Success<Bot["Service"]["snapshot"]>) => boolean,
+      ) =>
+        Effect.gen(function* () {
+          const nowSnapshot = yield* bot.snapshot;
+          if (predicate(nowSnapshot)) return nowSnapshot;
+          return yield* Stream.runHead(bot.streamChanges.pipe(Stream.filter(predicate))).pipe(
+            Effect.map(Option.getOrThrow),
+          );
+        });
+      yield* bot.command({
+        type: "saveAssistant",
+        assistant: {
+          id: "reviewer",
+          name: "评审助手",
+          tagline: "代码评审",
+          job: "评审",
+          canDispatch: false,
+          workspaceRoot: "",
+          modelSelection: null,
+          runtimeMode: "full-access",
+        },
+      });
+      yield* bot.command({
+        type: "saveAssistant",
+        assistant: {
+          id: "outsider",
+          name: "外部助手",
+          tagline: "频道外助手",
+          job: "外部支持",
+          canDispatch: false,
+          workspaceRoot: "",
+          modelSelection: null,
+          runtimeMode: "full-access",
+        },
+      });
+      const created = yield* bot.command({
+        type: "createChannel",
+        name: "研发组",
+        memberIds: ["lead", "dev", "reviewer"],
+      });
+      const channel = created.channels.find((candidate) => candidate.name === "研发组")!;
+      yield* bot.command({
+        type: "updateChannel",
+        channelId: channel.id,
+        autoReplyAssistantId: "lead",
+        autoFollowUp: false,
+      });
+
+      // Trigger lead in the channel and dispatch a running task to `dev`.
+      const leadSnap = yield* bot.command({
+        type: "postMessage",
+        channelId: channel.id,
+        text: "派个登录改造任务",
+      });
+      const leadThread = leadSnap.bindings.find(
+        (binding) => binding.channelId === channel.id && binding.assistantId === "lead",
+      )!.threadId;
+      yield* bot.startTask(leadThread, {
+        assistant: "dev",
+        title: "登录改造",
+        brief: "实现 OAuth 登录",
+        say: "已派给开发助手",
+      });
+      const taskSnap = yield* bot.snapshot;
+      const task = taskSnap.tasks.find((candidate) => candidate.title === "登录改造")!;
+      expect(task.status).toBe("running");
+
+      // While `dev`'s task is still running, `@reviewer` inside the task topic runs independently.
+      yield* bot.command({
+        type: "postMessage",
+        channelId: channel.id,
+        thread: task.recordSeq,
+        text: "@reviewer 顺便看下安全风险",
+      });
+      const afterReviewer = yield* waitFor((snapshot) =>
+        snapshot.messages.some(
+          (message) =>
+            message.channelId === channel.id &&
+            message.thread === task.recordSeq &&
+            message.by === "reviewer" &&
+            message.card?.startedAt !== undefined,
+        ),
+      );
+      const reviewerThread = afterReviewer.bindings.find(
+        (binding) =>
+          binding.channelId === channel.id &&
+          binding.thread === task.recordSeq &&
+          binding.assistantId === "reviewer",
+      )!.threadId;
+      expect(reviewerThread).not.toBe(task.threadId);
+      expect(afterReviewer.tasks.find((candidate) => candidate.id === task.id)?.status).toBe(
+        "running",
+      );
+
+      yield* finishTurn(reviewerThread, "第 42 行有空指针风险");
+      yield* waitFor((snapshot) =>
+        snapshot.messages.some(
+          (message) =>
+            message.channelId === channel.id &&
+            message.thread === task.recordSeq &&
+            message.by === "reviewer" &&
+            message.card?.state === "done",
+        ),
+      );
+
+      // Mentioning an assistant outside channel members does NOT pull them in; falls back to task doer (`dev`).
+      const outsiderAttempt = yield* bot.command({
+        type: "postMessage",
+        channelId: channel.id,
+        thread: task.recordSeq,
+        text: "@outsider 你也来看看",
+      });
+      expect(
+        outsiderAttempt.messages.some(
+          (message) =>
+            message.channelId === channel.id &&
+            message.thread === task.recordSeq &&
+            message.by === "outsider",
+        ),
+      ).toBe(false);
+      expect(
+        outsiderAttempt.messages.some(
+          (message) =>
+            message.channelId === channel.id &&
+            message.thread === task.recordSeq &&
+            message.by === "dev" &&
+            message.card?.queued === true,
+        ),
+      ).toBe(true);
+
+      // Finish the running task; the queued message for `dev` starts and includes `reviewer`'s unseen reply.
+      yield* finishTurn(task.threadId!, "初版登录已完成");
+      yield* waitFor(() => (promptsByThread.get(task.threadId!)?.length ?? 0) >= 2);
+      const doerFollowUpPrompt = promptsByThread.get(task.threadId!)!.at(-1)!;
+      expect(doerFollowUpPrompt).toContain("第 42 行有空指针风险");
+
+      // In a non-task topic inside a channel with `autoReplyAssistantId = lead`:
+      // after `@dev` replies, an unmentioned follow-up returns to `lead`.
+      const regularRootSnap = yield* bot.command({
+        type: "postMessage",
+        channelId: channel.id,
+        text: "讨论发版节奏",
+      });
+      const regularRoot = regularRootSnap.messages.findLast(
+        (message) => message.channelId === channel.id && message.by === "user",
+      )!;
+      yield* bot.command({
+        type: "postMessage",
+        channelId: channel.id,
+        thread: regularRoot.seq,
+        text: "@dev 评估下构建耗时",
+      });
+      const afterDevRegular = yield* waitFor((snapshot) =>
+        snapshot.messages.some(
+          (message) =>
+            message.channelId === channel.id &&
+            message.thread === regularRoot.seq &&
+            message.by === "dev" &&
+            message.card?.startedAt !== undefined,
+        ),
+      );
+      const devRegularThread = afterDevRegular.bindings.find(
+        (binding) =>
+          binding.channelId === channel.id &&
+          binding.thread === regularRoot.seq &&
+          binding.assistantId === "dev",
+      )!.threadId;
+      yield* finishTurn(devRegularThread, "构建大约需要 5 分钟");
+      yield* waitFor((snapshot) =>
+        snapshot.messages.some(
+          (message) =>
+            message.channelId === channel.id &&
+            message.thread === regularRoot.seq &&
+            message.by === "dev" &&
+            message.card?.state === "done",
+        ),
+      );
+
+      yield* bot.command({
+        type: "postMessage",
+        channelId: channel.id,
+        thread: regularRoot.seq,
+        text: "那定在今晚八点发版吧",
+      });
+      const afterDefaultAutoReply = yield* waitFor((snapshot) =>
+        snapshot.messages.some(
+          (message) =>
+            message.channelId === channel.id &&
+            message.thread === regularRoot.seq &&
+            message.by === "lead" &&
+            message.card?.startedAt !== undefined,
+        ),
+      );
+      expect(
+        afterDefaultAutoReply.messages.some(
+          (message) =>
+            message.channelId === channel.id &&
+            message.thread === regularRoot.seq &&
+            message.by === "lead",
+        ),
+      ).toBe(true);
+
+      const leadRegularThread = afterDefaultAutoReply.bindings.find(
+        (binding) =>
+          binding.channelId === channel.id &&
+          binding.thread === regularRoot.seq &&
+          binding.assistantId === "lead",
+      )!.threadId;
+      yield* finishTurn(leadRegularThread, "好的，今晚八点发版");
+      yield* waitFor((snapshot) =>
+        snapshot.messages.some(
+          (message) =>
+            message.channelId === channel.id &&
+            message.thread === regularRoot.seq &&
+            message.by === "lead" &&
+            message.card?.state === "done",
+        ),
+      );
+    }).pipe(
+      Effect.provide(
+        makeBotTestLayer(events, {
+          onLaunch: ({ threadId, prompt }) => {
+            if (prompt !== undefined) {
+              const list = promptsByThread.get(threadId) ?? [];
+              list.push(prompt);
+              promptsByThread.set(threadId, list);
+            }
+          },
+          sendToThread: ({ threadId, messageId, text }) => {
+            const list = promptsByThread.get(threadId) ?? [];
+            list.push(text);
+            promptsByThread.set(threadId, list);
+            const run = makeBotRun(threadId, messageId, "running");
+            runsByThread.set(threadId, run);
+            return Effect.succeed({
+              message: { attachments: [] },
+              delivery: "started",
+              run,
+            } as unknown as ThreadManagementSendResult);
+          },
           getThreadRecords: (threadId) => {
             const ans = answersByThread.get(threadId);
             return Effect.succeed({

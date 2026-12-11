@@ -4,6 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { MessengerConversation } from "./MessengerConversation";
 import type { MxActions, MxRoom, MxSpace, MxTask } from "./messengerModel";
+import { togglePinMessage } from "./messengerUiStore";
 import type { BotSpaceConnection } from "./useBotSpace";
 import "./messenger.css";
 
@@ -615,4 +616,185 @@ it("clears previous jump highlight when jumping to another message and auto-clea
     },
     { timeout: 3000 },
   );
+});
+
+it("shows pinned messages inside the focus card popover and jumps to the original message on click", async () => {
+  const space: MxSpace = {
+    ...makeSpace([]),
+    messages: [
+      {
+        seq: 1,
+        roomId: ROOM.id,
+        by: "mira",
+        at: 1_700_000_000_000 - 120_000,
+        text: "重要结论：下周二统一升级数据库索引",
+        kind: "text",
+      },
+      {
+        seq: 2,
+        roomId: ROOM.id,
+        by: "me",
+        at: 1_700_000_000_000 - 60_000,
+        text: "收到，已经安排好了",
+        kind: "text",
+      },
+    ],
+  };
+
+  togglePinMessage(ROOM.id, 1);
+  try {
+    await using screen = await render(
+      <div className="mx-root" style={{ width: 900, height: 600 }}>
+        <MessengerConversation
+          space={space}
+          room={ROOM}
+          sessions={[]}
+          now={space.now}
+          userName="你"
+          actions={makeActions()}
+          replyTo={null}
+          tasksOpen={false}
+          settingsOpen={false}
+          mediaOpen={false}
+          rightPanelOpen={false}
+          showRightPanelToggle
+          rightPanelShortcutLabel={null}
+          botSpace={BOT_SPACE}
+          providers={[]}
+          onToggleSettings={vi.fn()}
+          onToggleMedia={vi.fn()}
+          onToggleRightPanel={vi.fn()}
+          demo={false}
+        />
+      </div>,
+      { router: false },
+    );
+
+    // No standalone header pin button anymore.
+    expect(screen.container.querySelector('header button[aria-label="置顶消息"]')).toBeNull();
+
+    // Open focus card popover, expand pinned messages, and jump to message 1.
+    const toggle = screen.container.querySelector<HTMLButtonElement>("[data-focus-card-toggle]")!;
+    await userEvent.click(toggle);
+
+    const focusCard = page.getByRole("complementary", { name: "对话事项" });
+    const pinToggle = focusCard.getByRole("button", { name: "置顶消息 1" });
+    await expect.element(pinToggle).toBeVisible();
+
+    await userEvent.click(pinToggle);
+    const pinItem = focusCard.getByRole("button", { name: /下周二统一升级数据库索引/ });
+    await expect.element(pinItem).toBeVisible();
+
+    await userEvent.click(pinItem);
+
+    // Popover closes and original message highlights.
+    await expect.poll(() => focusCard.query()).toBeNull();
+    const msg1 = screen.container.querySelector<HTMLElement>('[data-chat-msg="1"]');
+    expect(msg1?.dataset.jumpFlash).toBe("true");
+  } finally {
+    togglePinMessage(ROOM.id, 1);
+  }
+});
+
+it("unmounts the previous room scroll container when switching rooms with inline focus card open", async () => {
+  await page.viewport(1280, 720);
+  const codeRoom: MxRoom = {
+    id: "dm-code",
+    kind: "dm",
+    title: "开发助手",
+    assistantId: "code",
+    members: ["me", "code"],
+    lastAt: 2,
+    unread: 0,
+  };
+  const lobbyRoom: MxRoom = {
+    id: "lobby",
+    kind: "channel",
+    title: "大厅",
+    members: ["me", "mira", "code"],
+    lastAt: 3,
+    unread: 0,
+  };
+  const space: MxSpace = {
+    ...makeSpace([]),
+    rooms: [ROOM, codeRoom, lobbyRoom],
+    messages: [
+      {
+        seq: 1,
+        roomId: ROOM.id,
+        by: "mira",
+        at: 1_700_000_001_000,
+        kind: "text",
+        text: "主管房间独有消息",
+      },
+      {
+        seq: 2,
+        roomId: codeRoom.id,
+        by: "code",
+        at: 1_700_000_002_000,
+        kind: "text",
+        text: "开发助手房间独有消息",
+      },
+      {
+        seq: 3,
+        roomId: lobbyRoom.id,
+        by: "mira",
+        at: 1_700_000_003_000,
+        kind: "text",
+        text: "大厅房间独有消息",
+      },
+    ],
+  };
+
+  const renderForRoom = (room: MxRoom) => (
+    <div className="mx-root" style={{ width: 1120, height: 600 }}>
+      <MessengerConversation
+        space={space}
+        room={room}
+        sessions={[]}
+        now={space.now}
+        userName="你"
+        actions={makeActions()}
+        replyTo={null}
+        tasksOpen={false}
+        settingsOpen={false}
+        mediaOpen={false}
+        hasDrawer={false}
+        rightPanelOpen={false}
+        showRightPanelToggle
+        rightPanelShortcutLabel={null}
+        botSpace={BOT_SPACE}
+        providers={[]}
+        onToggleSettings={vi.fn()}
+        onToggleMedia={vi.fn()}
+        onToggleRightPanel={vi.fn()}
+        demo={false}
+      />
+    </div>
+  );
+
+  await using screen = await render(renderForRoom(ROOM), { router: false });
+
+  const convMain = screen.container.querySelector<HTMLElement>(".mx-conv-main")!;
+  if (convMain.dataset.focusInline !== "true") {
+    const toggle = screen.container.querySelector<HTMLButtonElement>("[data-focus-card-toggle]")!;
+    await userEvent.click(toggle);
+  }
+  await vi.waitFor(() => {
+    expect(convMain.dataset.focusInline).toBe("true");
+  });
+
+  await screen.rerender(renderForRoom(codeRoom));
+  await vi.waitFor(() => {
+    expect(screen.container.textContent).toContain("开发助手房间独有消息");
+  });
+  expect(screen.container.querySelectorAll(".mx-scroll")).toHaveLength(1);
+  expect(screen.container.textContent).not.toContain("主管房间独有消息");
+
+  await screen.rerender(renderForRoom(lobbyRoom));
+  await vi.waitFor(() => {
+    expect(screen.container.textContent).toContain("大厅房间独有消息");
+  });
+  expect(screen.container.querySelectorAll(".mx-scroll")).toHaveLength(1);
+  expect(screen.container.textContent).not.toContain("开发助手房间独有消息");
 });

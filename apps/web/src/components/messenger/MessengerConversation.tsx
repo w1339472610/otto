@@ -3,13 +3,12 @@ import {
   ArrowDownIcon,
   FileTextIcon,
   FolderOpenIcon,
+  GitBranchIcon,
   MessageSquareIcon,
   MoreHorizontalIcon,
   PanelRightIcon,
-  PinIcon,
   SearchIcon,
   SquareMenuIcon,
-  XIcon,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
@@ -28,7 +27,6 @@ import {
   assistantOf,
   dayLabel,
   isGrouped,
-  oneLine,
   roomMessages,
   spaceTasks,
   stepDoing,
@@ -88,7 +86,9 @@ export function MessengerConversation(props: {
   readonly settingsOpen: boolean;
   readonly mediaOpen: boolean;
   readonly summaryOpen?: boolean | undefined;
+  readonly timelineOpen?: boolean | undefined;
   readonly searchOpen?: boolean | undefined;
+  readonly activeThreadSeq?: number | undefined;
   readonly hasDrawer?: boolean | undefined;
   readonly rightPanelOpen: boolean;
   readonly showRightPanelToggle: boolean;
@@ -98,6 +98,7 @@ export function MessengerConversation(props: {
   readonly onToggleSettings: () => void;
   readonly onToggleMedia: () => void;
   readonly onToggleSummary?: (() => void) | undefined;
+  readonly onToggleTimeline?: (() => void) | undefined;
   readonly onToggleSearch?: (() => void) | undefined;
   readonly onToggleRightPanel: () => void;
   readonly onFocusMessageRef?: ((focus: (seq: number) => void) => void) | undefined;
@@ -107,7 +108,7 @@ export function MessengerConversation(props: {
 }) {
   const { space, room, now, actions } = props;
   const ui = useMessengerUiState();
-  const [openMenu, setOpenMenu] = useState<"focus" | "pins" | null>(null);
+  const [focusPopoverOpen, setFocusPopoverOpen] = useState(false);
   const [focusPopoverHandle] = useState(PopoverCreateHandle);
   const [convWidth, setConvWidth] = useState(0);
   const convMainRef = useRef<HTMLDivElement | null>(null);
@@ -139,26 +140,6 @@ export function MessengerConversation(props: {
       unobserve();
     };
   }, []);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes header popovers on outside click or Escape
-  useEffect(() => {
-    if (openMenu !== "pins") return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof HTMLElement && event.target.closest("[data-mx-head-popover]")) {
-        return;
-      }
-      setOpenMenu(null);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpenMenu(null);
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [openMenu]);
 
   const main = roomMessages(space, room.id);
   const folds = foldChoices(main);
@@ -222,6 +203,10 @@ export function MessengerConversation(props: {
         foldedChoice={folds.under.get(message.seq)}
         choiceFolded={folds.on.has(message.seq)}
         onExpandBody={pauseFollowing}
+        threadActive={
+          props.activeThreadSeq ===
+          (message.kind === "report" ? (message.task?.recordSeq ?? message.seq) : message.seq)
+        }
         onOpenThread={(seq) => actions.openThread(room.id, seq)}
         onMentionAssistant={
           room.kind === "dm" ? undefined : (assistantId) => assistantMentionRef.current(assistantId)
@@ -273,9 +258,13 @@ export function MessengerConversation(props: {
   const canPinFocusRail = !props.hasDrawer && convWidth >= 1012;
   const focusMode: "inline" | "popover" = canPinFocusRail ? "inline" : "popover";
   const focusInlineVisible = focusMode === "inline" && ui.focusRailOpen;
-  const focusPopoverVisible = focusMode === "popover" && openMenu === "focus";
-  const focusTogglePressed = focusMode === "inline" ? ui.focusRailOpen : openMenu === "focus";
+  const focusPopoverVisible = focusMode === "popover" && focusPopoverOpen;
+  const focusTogglePressed = focusMode === "inline" ? ui.focusRailOpen : focusPopoverOpen;
   const urgentCount = waitingTasks.length + unansweredChoices.length;
+  const pinnedSeqs = ui.pinnedMessageSeqs[room.id] ?? [];
+  const pinnedMessages = pinnedSeqs
+    .map((seq) => space.messages.find((m) => m.roomId === room.id && m.seq === seq))
+    .filter((m): m is MxMessage => m !== undefined);
 
   const collectFocusFaces = (ids: ReadonlyArray<string | undefined>) => {
     const seen = new Set<string>();
@@ -294,6 +283,7 @@ export function MessengerConversation(props: {
   if (urgentCount > 0) focusSummaryParts.push(`待处理 ${urgentCount}`);
   if (runningTasks.length > 0) focusSummaryParts.push(`进行中 ${runningTasks.length}`);
   if (queuedTasks.length > 0) focusSummaryParts.push(`排队中 ${queuedTasks.length}`);
+  if (pinnedMessages.length > 0) focusSummaryParts.push(`置顶 ${pinnedMessages.length}`);
   const focusSummaryTip =
     focusSummaryParts.length > 0
       ? `展开对话事项（${focusSummaryParts.join(" · ")}）`
@@ -329,7 +319,7 @@ export function MessengerConversation(props: {
     if (focusMode === "inline") {
       toggleFocusRailOpen();
     } else {
-      setOpenMenu((m) => (m === "focus" ? null : "focus"));
+      setFocusPopoverOpen((open) => !open);
     }
   };
 
@@ -428,11 +418,6 @@ export function MessengerConversation(props: {
     };
   }, []);
 
-  const pinnedSeqs = ui.pinnedMessageSeqs[room.id] ?? [];
-  const pinnedMessages = pinnedSeqs
-    .map((seq) => space.messages.find((m) => m.roomId === room.id && m.seq === seq))
-    .filter((m): m is MxMessage => m !== undefined);
-
   const autoReplyAssistant =
     room.kind === "channel" &&
     room.autoReplyAssistantId !== undefined &&
@@ -463,14 +448,7 @@ export function MessengerConversation(props: {
       ref={convMainRef}
       data-focus-inline={focusInlineVisible ? "true" : undefined}
     >
-      <header
-        ref={headerRef}
-        className={isElectron ? "mx-head drag-region" : "mx-head"}
-        data-sheet-open={openMenu === "pins" ? "true" : undefined}
-      >
-        {openMenu === "pins" && (
-          <div className="mx-sheet-backdrop" aria-hidden="true" onClick={() => setOpenMenu(null)} />
-        )}
+      <header ref={headerRef} className={isElectron ? "mx-head drag-region" : "mx-head"}>
         <button
           type="button"
           className="mx-head-agent-btn"
@@ -540,10 +518,13 @@ export function MessengerConversation(props: {
                     onPressedChange={focusMode === "popover" ? undefined : toggleFocusCard}
                     aria-label="展开 / 收起对话事项"
                     data-focus-card-toggle=""
-                    data-tip={focusPopoverVisible ? undefined : "展开 / 收起对话事项"}
+                    data-tip={focusPopoverVisible ? undefined : focusSummaryTip}
                     data-tip-pos="below"
                   >
                     <SquareMenuIcon className="size-4" />
+                    {pinnedMessages.length > 0 && !focusTogglePressed && (
+                      <span className="mx-pin-active-dot" />
+                    )}
                   </Toggle>
                 );
               return focusMode === "popover" ? (
@@ -566,6 +547,21 @@ export function MessengerConversation(props: {
               onClick={props.onToggleSearch}
             >
               <SearchIcon className="size-4" />
+            </button>
+          )}
+
+          {props.onToggleTimeline !== undefined && (
+            <button
+              type="button"
+              className="mx-icon-btn mx-desktop-only-action relative"
+              aria-label="话题脉络"
+              data-tip={props.timelineOpen ? "收起话题脉络" : "话题脉络"}
+              data-tip-pos="below"
+              data-on={props.timelineOpen || undefined}
+              data-timeline-drawer-toggle=""
+              onClick={props.onToggleTimeline}
+            >
+              <GitBranchIcon className="size-4" />
             </button>
           )}
 
@@ -600,52 +596,6 @@ export function MessengerConversation(props: {
             <FolderOpenIcon className="size-4" />
           </button>
 
-          <div className="mx-v2-popover-anchor" data-mx-head-popover="">
-            <button
-              type="button"
-              className="mx-icon-btn mx-desktop-only-action relative"
-              aria-label="置顶消息"
-              data-tip={openMenu === "pins" ? undefined : "查看当前对话置顶消息"}
-              data-tip-pos="below"
-              data-on={openMenu === "pins" || undefined}
-              onClick={() => setOpenMenu((m) => (m === "pins" ? null : "pins"))}
-            >
-              <PinIcon className="size-4" />
-              {pinnedMessages.length > 0 && <span className="mx-pin-active-dot" />}
-            </button>
-            {openMenu === "pins" && (
-              <div className="mx-head-popover mx-pins-popover" role="dialog" aria-label="置顶消息">
-                <div className="mx-rtp-head">
-                  <strong>置顶消息</strong>
-                  <span className="mx-rtp-summary">{pinnedMessages.length} 条</span>
-                </div>
-                {pinnedMessages.length === 0 ? (
-                  <div className="mx-rtp-empty">
-                    暂无置顶消息。可将重要结论置顶在这里方便随时回看。
-                  </div>
-                ) : (
-                  <div className="mx-rtp-list">
-                    {pinnedMessages.map((msg) => (
-                      <div key={msg.seq} className="mx-pin-item">
-                        <div className="mx-pin-item-text">
-                          {oneLine(msg.text) || "（卡片消息）"}
-                        </div>
-                        <button
-                          type="button"
-                          className="mx-icon-btn"
-                          aria-label="取消置顶"
-                          onClick={() => togglePinMessage(room.id, msg.seq)}
-                        >
-                          <XIcon className="size-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
           <Menu>
             <MenuTrigger
               render={
@@ -657,13 +607,18 @@ export function MessengerConversation(props: {
               }
             >
               <MoreHorizontalIcon className="size-4" />
-              {pinnedMessages.length > 0 && <span className="mx-pin-active-dot" />}
             </MenuTrigger>
             <MenuPopup align="end">
               {props.onToggleSearch !== undefined && (
                 <MenuItem onClick={props.onToggleSearch}>
                   <SearchIcon className="size-4" />
                   <MenuItemLabel>搜索聊天记录</MenuItemLabel>
+                </MenuItem>
+              )}
+              {props.onToggleTimeline !== undefined && (
+                <MenuItem onClick={props.onToggleTimeline}>
+                  <GitBranchIcon className="size-4" />
+                  <MenuItemLabel>话题脉络</MenuItemLabel>
                 </MenuItem>
               )}
               {room.kind === "channel" && props.onToggleSummary !== undefined && (
@@ -675,12 +630,6 @@ export function MessengerConversation(props: {
               <MenuItem onClick={props.onToggleMedia}>
                 <FolderOpenIcon className="size-4" />
                 <MenuItemLabel>图片、文件和链接</MenuItemLabel>
-              </MenuItem>
-              <MenuItem onClick={() => setOpenMenu("pins")}>
-                <PinIcon className="size-4" />
-                <MenuItemLabel>
-                  {pinnedMessages.length > 0 ? `置顶消息 (${pinnedMessages.length})` : "置顶消息"}
-                </MenuItemLabel>
               </MenuItem>
             </MenuPopup>
           </Menu>
@@ -705,7 +654,7 @@ export function MessengerConversation(props: {
         </div>
       </header>
       <div className="mx-scroll-wrap">
-        <div className="mx-scroll" key={room.id} ref={scrollRef}>
+        <div className="mx-scroll" key={`scroll-${room.id}`} ref={scrollRef}>
           <div className="mx-scroll-inner">
             <LoadEarlierMessages
               hiddenCount={hiddenCount}
@@ -727,7 +676,7 @@ export function MessengerConversation(props: {
         </div>
         {focusInlineVisible && (
           <ConversationFocusCard
-            key={room.id}
+            key={`focus-${room.id}`}
             space={space}
             waitingTasks={waitingTasks}
             unansweredChoices={unansweredChoices}
@@ -735,20 +684,18 @@ export function MessengerConversation(props: {
             queuedTasks={queuedTasks}
             completedTasks={completedRoomTasks}
             settledTasks={settledRoomTasks}
+            pinnedMessages={pinnedMessages}
+            userName={props.userName}
             mode="inline"
             actions={actions}
             onFocusMessage={focusMessage}
+            onUnpinMessage={(seq) => togglePinMessage(room.id, seq)}
           />
         )}
         <Popover
           handle={focusPopoverHandle}
           open={focusPopoverVisible}
-          onOpenChange={(open) => {
-            setOpenMenu((current) => {
-              if (open) return "focus";
-              return current === "focus" ? null : current;
-            });
-          }}
+          onOpenChange={setFocusPopoverOpen}
         >
           <PopoverPopup
             role="dialog"
@@ -772,10 +719,13 @@ export function MessengerConversation(props: {
                   queuedTasks={queuedTasks}
                   completedTasks={completedRoomTasks}
                   settledTasks={settledRoomTasks}
+                  pinnedMessages={pinnedMessages}
+                  userName={props.userName}
                   mode="popover"
                   actions={actions}
                   onFocusMessage={focusMessage}
-                  onDismissPopover={() => setOpenMenu(null)}
+                  onUnpinMessage={(seq) => togglePinMessage(room.id, seq)}
+                  onDismissPopover={() => setFocusPopoverOpen(false)}
                 />
               </div>
             ) : null}

@@ -74,12 +74,30 @@ export function ThreadPanel(props: {
   const [briefOpen, setBriefOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
-  const task = root.task;
+  const replies = threadReplies(space, root.seq, props.room.id);
+  const topicTasks = [
+    ...new Map(
+      replies
+        .map((reply) => reply.task)
+        .filter((item): item is NonNullable<MxMessage["task"]> => item !== undefined)
+        .map((item) => [item.id, item] as const),
+    ).values(),
+  ];
+  const task =
+    root.task ??
+    topicTasks.findLast(
+      (candidate) =>
+        candidate.status === "running" ||
+        candidate.status === "waiting" ||
+        candidate.status === "queued" ||
+        candidate.status === "waiting_dependency",
+    ) ??
+    topicTasks.findLast((candidate) => candidate.status === "failed") ??
+    topicTasks.at(-1);
   const taskModel =
     task?.modelSelection === undefined
       ? undefined
       : resolveTaskModelDisplay(task.modelSelection, props.providers);
-  const replies = threadReplies(space, root.seq, props.room.id);
   const {
     attach: scrollRef,
     isAway,
@@ -97,13 +115,26 @@ export function ThreadPanel(props: {
     onBeforeLoadEarlier: pauseFollowing,
   });
   const doer = task === undefined ? undefined : assistantOf(space, task.doerId);
+  const defaultRoomAssistant =
+    props.room.kind === "dm"
+      ? assistantOf(space, props.room.assistantId)
+      : props.room.autoReplyAssistantId !== undefined &&
+          props.room.members.includes(props.room.autoReplyAssistantId)
+        ? assistantOf(space, props.room.autoReplyAssistantId)
+        : undefined;
+  const requester = task === undefined ? undefined : assistantOf(space, task.requesterId);
   const topicRecipient =
+    (root.task !== undefined ? doer : undefined) ??
+    defaultRoomAssistant ??
+    requester ??
     doer ??
     assistantOf(
       space,
-      replies.findLast((reply) => assistantOf(space, reply.by) !== undefined)?.by ?? root.by,
+      replies.findLast(
+        (reply) =>
+          props.room.members.includes(reply.by) && assistantOf(space, reply.by) !== undefined,
+      )?.by ?? (props.room.members.includes(root.by) ? root.by : undefined),
     );
-  const requester = task === undefined ? undefined : assistantOf(space, task.requesterId);
   const working = replies.some((reply) => reply.state === "working" && reply.queued !== true);
   const pending =
     task !== undefined &&

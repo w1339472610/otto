@@ -70,6 +70,7 @@ import {
   elapsedText,
   hhmm,
   oneLine,
+  quoteChainRootSeq,
   speakerName,
   stampKeys,
   stepDid,
@@ -113,18 +114,34 @@ function Quote(props: {
   readonly space: MxSpace;
   readonly quoted: MxMessage;
   readonly userName: string;
+  readonly onOpenQuote?: ((quoted: MxMessage) => void) | undefined;
 }) {
   const text =
     oneLine(props.quoted.text) ||
     (props.quoted.task !== undefined ? props.quoted.task.title : "") ||
     props.quoted.files?.[0]?.attachment.name ||
     (props.quoted.pictures !== undefined && props.quoted.pictures.length > 0 ? "[图片]" : "");
-  return (
-    <div className="mx-quote">
+  const content = (
+    <>
       <b>{speakerName(props.space, props.quoted.by, props.userName)}</b>
       <span>{text}</span>
-    </div>
+    </>
   );
+  if (props.onOpenQuote !== undefined) {
+    return (
+      <button
+        type="button"
+        className="mx-quote mx-quote-btn"
+        aria-label={`查看引用链：${text || speakerName(props.space, props.quoted.by, props.userName)}`}
+        data-tip="查看引用链"
+        data-tip-pos="below"
+        onClick={() => props.onOpenQuote?.(props.quoted)}
+      >
+        {content}
+      </button>
+    );
+  }
+  return <div className="mx-quote">{content}</div>;
 }
 
 function StepList(props: { readonly trail: NonNullable<MxMessage["trail"]> }) {
@@ -178,12 +195,19 @@ function QuoteList(props: {
   readonly space: MxSpace;
   readonly quoted: ReadonlyArray<MxMessage>;
   readonly userName: string;
+  readonly onOpenQuote?: ((quoted: MxMessage) => void) | undefined;
 }) {
   if (props.quoted.length === 0) return null;
   return (
     <>
       {props.quoted.map((item) => (
-        <Quote key={item.seq} space={props.space} quoted={item} userName={props.userName} />
+        <Quote
+          key={item.seq}
+          space={props.space}
+          quoted={item}
+          userName={props.userName}
+          onOpenQuote={props.onOpenQuote}
+        />
       ))}
     </>
   );
@@ -193,12 +217,18 @@ function QueuedTopicReply(props: {
   readonly space: MxSpace;
   readonly quoted: ReadonlyArray<MxMessage>;
   readonly userName: string;
+  readonly onOpenQuote?: ((quoted: MxMessage) => void) | undefined;
   readonly onSteer?: (() => void) | undefined;
 }) {
   const gt = useGT();
   return (
     <div className="mx-bubble mx-queued-bubble w-fit max-w-full">
-      <QuoteList space={props.space} quoted={props.quoted} userName={props.userName} />
+      <QuoteList
+        space={props.space}
+        quoted={props.quoted}
+        userName={props.userName}
+        onOpenQuote={props.onOpenQuote}
+      />
       <div className="flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted-foreground">
         <span className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground">
           <span className="mx-wait-dots text-info-foreground" aria-hidden>
@@ -226,6 +256,7 @@ function LiveStatus(props: {
   readonly now: number;
   readonly userName: string;
   readonly quoted: ReadonlyArray<MxMessage>;
+  readonly onOpenQuote?: ((quoted: MxMessage) => void) | undefined;
   readonly onStop?: (() => void) | undefined;
 }) {
   const { message, now } = props;
@@ -247,7 +278,12 @@ function LiveStatus(props: {
   const counts = tally(trail);
   return (
     <div className="mx-bubble" data-kind="live" data-filled={notes.length > 0 || undefined}>
-      <QuoteList space={props.space} quoted={props.quoted} userName={props.userName} />
+      <QuoteList
+        space={props.space}
+        quoted={props.quoted}
+        userName={props.userName}
+        onOpenQuote={props.onOpenQuote}
+      />
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <button
           type="button"
@@ -396,24 +432,31 @@ function TaskMirrorCard(props: {
   );
 }
 
-/** Mira-style main-flow task bubble: dispatch shows natural copy (thread link below); report adds the compact topic chip. */
+/** Mira-style main-flow task bubble: dispatch shows natural copy (thread link below); report keeps the bubble clean (topic link sits below). */
 function TaskReportBubble(props: {
   readonly space: MxSpace;
   readonly message: MxMessage;
   readonly userName: string;
   readonly quoted: ReadonlyArray<MxMessage>;
   readonly actions: MxActions;
-  readonly onOpen: () => void;
+  readonly onOpenQuote?: ((quoted: MxMessage) => void) | undefined;
   readonly onExpandBody?: (() => void) | undefined;
-  readonly compact?: boolean | undefined;
   readonly markdownContext: MarkdownContext;
+  readonly dockedThreadEntry?: ReactNode;
 }) {
   const { space, message } = props;
-  const task = message.task;
-  const showTopicChip = props.compact !== true && message.kind === "report" && task !== undefined;
   return (
-    <div className="mx-bubble" data-kind={message.kind}>
-      <QuoteList space={space} quoted={props.quoted} userName={props.userName} />
+    <div
+      className="mx-bubble"
+      data-kind={message.kind}
+      data-has-thread={props.dockedThreadEntry !== undefined || undefined}
+    >
+      <QuoteList
+        space={space}
+        quoted={props.quoted}
+        userName={props.userName}
+        onOpenQuote={props.onOpenQuote}
+      />
       {message.text !== "" && (
         <CollapsibleMessageBody onExpand={props.onExpandBody}>
           <Markdown text={message.text} context={props.markdownContext} />
@@ -425,83 +468,153 @@ function TaskReportBubble(props: {
         threadRef={props.markdownContext.threadRef}
         cwd={props.markdownContext.cwd}
       />
-      {showTopicChip && (
-        <button type="button" className="mx-topic-chip" onClick={props.onOpen}>
-          <MessageSquareIcon className="mx-topic-chip-icon" />
-          <span>{task.title}</span>
-          <Chevron />
-        </button>
-      )}
       <Reactions
         space={space}
         message={message}
         userName={props.userName}
         actions={props.actions}
       />
+      {props.dockedThreadEntry}
     </div>
   );
 }
 
-/** The way into a topic, under the bubble it hangs under. */
+/** Strips inline markdown link targets and code backticks for clean topic preview lines. */
+function previewPlainText(text: string): string {
+  return oneLine(text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/`([^`]+)`/g, "$1"));
+}
+
+/** The way into a topic, docked inside or under the bubble it hangs under. */
 function ThreadEntry(props: {
   readonly space: MxSpace;
   readonly message: MxMessage;
+  readonly userName: string;
+  readonly docked?: boolean | undefined;
+  readonly active?: boolean | undefined;
   readonly onOpen: () => void;
 }) {
-  const { space, message } = props;
-  const task = message.task;
+  const { space, message, userName } = props;
   const replies = threadReplies(space, message.seq, message.roomId);
-  const doer = task === undefined ? undefined : assistantOf(space, task.doerId);
+  const topicTasks = [
+    ...new Map(
+      replies
+        .map((reply) => reply.task)
+        .filter((item): item is NonNullable<MxMessage["task"]> => item !== undefined)
+        .map((item) => [item.id, item] as const),
+    ).values(),
+  ];
+  const activeTask =
+    topicTasks.findLast(
+      (candidate) =>
+        candidate.status === "running" ||
+        candidate.status === "waiting" ||
+        candidate.status === "queued" ||
+        candidate.status === "waiting_dependency",
+    ) ??
+    topicTasks.findLast((candidate) => candidate.status === "failed") ??
+    message.task ??
+    topicTasks.at(-1);
+  const doer = activeTask === undefined ? undefined : assistantOf(space, activeTask.doerId);
   const pending =
-    task !== undefined &&
-    (task.status === "running" ||
-      task.status === "queued" ||
-      task.status === "waiting_dependency" ||
-      task.status === "waiting");
-  const failed = task?.status === "failed";
-  const authors = [...new Set(replies.map((reply) => reply.by))].filter((id) => id !== ME);
+    activeTask !== undefined &&
+    (activeTask.status === "running" ||
+      activeTask.status === "queued" ||
+      activeTask.status === "waiting_dependency" ||
+      activeTask.status === "waiting");
+  const failed = !pending && activeTask?.status === "failed";
+  const allDone =
+    !pending &&
+    !failed &&
+    topicTasks.length > 0 &&
+    topicTasks.every((item) => item.status === "done");
+  const authorIds = [
+    ...new Set([...replies.map((reply) => reply.by), ...topicTasks.map((item) => item.doerId)]),
+  ].filter((id) => id !== ME);
   const faces =
-    authors.length === 0 && doer !== undefined
+    authorIds.length === 0 && doer !== undefined
       ? [doer]
-      : authors
+      : authorIds
           .map((id) => assistantOf(space, id))
           .filter((assistant) => assistant !== undefined)
-          .slice(0, 3);
+          .slice(0, 4);
   let label: ReactNode;
-  if (pending && task !== undefined) {
+  if (pending && activeTask !== undefined) {
     label = (
-      <b data-warn={task.status !== "running" || undefined}>
-        {doer?.name ?? ""} {task.status === "running" ? "工作中" : TASK_WORDS[task.status]}
+      <b data-warn={activeTask.status !== "running" || undefined}>
+        {doer?.name ?? ""}{" "}
+        {activeTask.status === "running" ? "工作中" : TASK_WORDS[activeTask.status]}
       </b>
     );
   } else if (failed) {
     label = <b data-warn>{doer?.name ?? ""} 没做完</b>;
+  } else if (allDone && replies.length > 0) {
+    label = <b data-done>✓ 已完成 · {replies.length} 条</b>;
   } else if (replies.length > 0) {
-    label = <b>{replies.length} 条回复</b>;
+    label = <b>{replies.length} 条讨论</b>;
   } else {
     label = <b>{doer?.name ?? ""} 已完成</b>;
   }
+
+  const previewItems = replies
+    .map((reply) => {
+      const cleaned = previewPlainText(reply.text);
+      if (cleaned !== "") {
+        return {
+          seq: reply.seq,
+          who: speakerName(space, reply.by, userName),
+          text: cleaned,
+        };
+      }
+      if (reply.state === "working") {
+        const note = reply.notes?.at(-1);
+        return {
+          seq: reply.seq,
+          who: speakerName(space, reply.by, userName),
+          text: note ? previewPlainText(note) : "正在处理…",
+        };
+      }
+      return undefined;
+    })
+    .filter((item): item is { seq: number; who: string; text: string } => item !== undefined)
+    .slice(-3);
+
   return (
     <button
       type="button"
       className="mx-thread"
+      data-docked={props.docked || undefined}
+      data-active={props.active || undefined}
       data-working={pending || undefined}
+      data-has-preview={previewItems.length > 0 || undefined}
       onClick={props.onOpen}
     >
-      <span className="mx-thread-avs">
-        {faces.map((assistant) => (
-          <AssistantFace
-            key={assistant.id}
-            assistant={assistant}
-            size={18}
-            ring
-            working={pending}
-          />
-        ))}
+      <span className="mx-thread-row">
+        <span className="mx-thread-avs">
+          {faces.map((assistant) => (
+            <AssistantFace
+              key={assistant.id}
+              assistant={assistant}
+              size={18}
+              ring
+              working={pending}
+            />
+          ))}
+        </span>
+        {label}
+        {replies.length > 0 && (
+          <span className="mx-thread-time">{hhmm(replies.at(-1)?.at ?? message.at)}</span>
+        )}
+        <Chevron />
       </span>
-      {label}
-      {replies.length > 0 && <span>最后回复 {hhmm(replies.at(-1)?.at ?? message.at)}</span>}
-      <Chevron />
+      {previewItems.length > 0 && (
+        <span className="mx-thread-previews">
+          {previewItems.map((item) => (
+            <span key={item.seq} className="mx-thread-line">
+              <strong>{item.who}:</strong> {item.text}
+            </span>
+          ))}
+        </span>
+      )}
     </button>
   );
 }
@@ -1378,20 +1491,25 @@ function HoverBar(props: {
         <ThumbsUpIcon />
       </button>
       <i />
-      <button
-        type="button"
-        aria-label="回复"
-        data-tip="回复"
-        data-tip-pos="below"
-        onClick={() => {
-          actions.replyTo(message.roomId, message.seq);
-          if (room?.kind !== "dm" && message.by !== ME && message.by !== HOST) {
-            props.onMentionAssistant?.(message.by);
-          }
-        }}
-      >
-        <ReplyIcon />
-      </button>
+      {!props.inThread &&
+        !props.hasThread &&
+        message.kind !== "dispatch" &&
+        message.kind !== "task-mirror" && (
+          <button
+            type="button"
+            aria-label="回复"
+            data-tip="回复"
+            data-tip-pos="below"
+            onClick={() => {
+              actions.replyTo(message.roomId, message.seq);
+              if (room?.kind !== "dm" && message.by !== ME && message.by !== HOST) {
+                props.onMentionAssistant?.(message.by);
+              }
+            }}
+          >
+            <ReplyIcon />
+          </button>
+        )}
       {!props.inThread && (
         <button
           type="button"
@@ -1638,6 +1756,7 @@ export interface MessageItemProps {
   readonly choiceFolded?: boolean | undefined;
   readonly compact?: boolean | undefined;
   readonly avatarSize?: number | undefined;
+  readonly threadActive?: boolean | undefined;
   readonly onExpandBody?: (() => void) | undefined;
   readonly onOpenThread: (seq: number) => void;
   readonly onMentionAssistant?: ((assistantId: string) => boolean) | undefined;
@@ -1731,9 +1850,16 @@ export function MessageItem(props: MessageItemProps) {
   const quotedList = quotedSeqs
     .map((seq) => space.messages.find((item) => item.seq === seq && item.roomId === message.roomId))
     .filter((item): item is MxMessage => item !== undefined);
+  const onOpenQuote =
+    !props.inThread && props.compact !== true && actions.openQuoteChain !== undefined
+      ? (quoted: MxMessage) => {
+          const rootSeq = quoteChainRootSeq(space, message.roomId, quoted.seq);
+          actions.openQuoteChain?.(message.roomId, rootSeq);
+        }
+      : undefined;
   const quote =
-    quotedList.length > 0 && message.kind !== "text" ? (
-      <QuoteList space={space} quoted={quotedList} userName={userName} />
+    quotedList.length > 0 ? (
+      <QuoteList space={space} quoted={quotedList} userName={userName} onOpenQuote={onOpenQuote} />
     ) : null;
   const openThread = () => {
     if (message.kind === "task-mirror" && task !== undefined) {
@@ -1742,6 +1868,24 @@ export function MessageItem(props: MessageItemProps) {
     }
     props.onOpenThread(message.kind === "report" ? (task?.recordSeq ?? message.seq) : message.seq);
   };
+
+  const replies = props.inThread ? [] : threadReplies(space, message.seq, message.roomId);
+  const pendingTask =
+    task !== undefined &&
+    (task.status === "running" ||
+      task.status === "queued" ||
+      task.status === "waiting_dependency" ||
+      task.status === "waiting");
+  const showThread =
+    props.compact !== true &&
+    !props.inThread &&
+    message.kind !== "report" &&
+    message.kind !== "task-mirror" &&
+    (replies.length > 0 || pendingTask);
+  const dockedThread = showThread && !queued && !working && message.digest === undefined;
+
+  const showTopicChip =
+    props.compact !== true && !props.inThread && message.kind === "report" && task !== undefined;
 
   let bubble: ReactNode = null;
   if (message.kind === "task-mirror" && task !== undefined) {
@@ -1754,10 +1898,21 @@ export function MessageItem(props: MessageItemProps) {
         userName={userName}
         quoted={quotedList}
         actions={actions}
-        onOpen={openThread}
+        onOpenQuote={onOpenQuote}
         onExpandBody={props.onExpandBody}
-        compact={props.compact === true}
         markdownContext={markdownContext}
+        dockedThreadEntry={
+          dockedThread && message.kind === "dispatch" ? (
+            <ThreadEntry
+              space={space}
+              message={message}
+              userName={userName}
+              docked
+              active={props.threadActive}
+              onOpen={openThread}
+            />
+          ) : undefined
+        }
       />
     );
   } else if (queued) {
@@ -1766,6 +1921,7 @@ export function MessageItem(props: MessageItemProps) {
         space={space}
         quoted={quotedList}
         userName={userName}
+        onOpenQuote={onOpenQuote}
         onSteer={
           actions.steerTurn !== undefined && rootTask?.status !== "queued"
             ? () => actions.steerTurn?.(message.roomId, message.seq)
@@ -1781,6 +1937,7 @@ export function MessageItem(props: MessageItemProps) {
         now={now}
         userName={userName}
         quoted={quotedList}
+        onOpenQuote={onOpenQuote}
         onStop={
           actions.stopTurn === undefined
             ? undefined
@@ -1803,7 +1960,7 @@ export function MessageItem(props: MessageItemProps) {
     );
   } else if (message.kind === "answer") {
     bubble = (
-      <div className="mx-bubble">
+      <div className="mx-bubble" data-has-thread={dockedThread || undefined}>
         {quote}
         <WorkLine
           message={message}
@@ -1836,11 +1993,26 @@ export function MessageItem(props: MessageItemProps) {
           </div>
         )}
         <Reactions space={space} message={message} userName={userName} actions={actions} />
+        {dockedThread && (
+          <ThreadEntry
+            space={space}
+            message={message}
+            userName={userName}
+            docked
+            active={props.threadActive}
+            onOpen={openThread}
+          />
+        )}
       </div>
     );
   } else {
     bubble = (
-      <div className="mx-bubble" data-own={own || undefined}>
+      <div
+        className="mx-bubble"
+        data-own={own || undefined}
+        data-has-thread={dockedThread || undefined}
+      >
+        {quote}
         <MessageArtifacts
           message={message}
           environmentId={environmentId}
@@ -1857,19 +2029,19 @@ export function MessageItem(props: MessageItemProps) {
           </CollapsibleMessageBody>
         )}
         <Reactions space={space} message={message} userName={userName} actions={actions} />
+        {dockedThread && (
+          <ThreadEntry
+            space={space}
+            message={message}
+            userName={userName}
+            docked
+            active={props.threadActive}
+            onOpen={openThread}
+          />
+        )}
       </div>
     );
   }
-  const replies = props.inThread ? [] : threadReplies(space, message.seq, message.roomId);
-  const pendingTask =
-    task !== undefined &&
-    (task.status === "running" || task.status === "queued" || task.status === "waiting");
-  const showThread =
-    props.compact !== true &&
-    !props.inThread &&
-    message.kind !== "report" &&
-    message.kind !== "task-mirror" &&
-    (replies.length > 0 || pendingTask);
   const showChoice =
     message.choice !== undefined &&
     !props.choiceFolded &&
@@ -1995,7 +2167,27 @@ export function MessageItem(props: MessageItemProps) {
             />
           )}
           {own && props.foldedChoice !== undefined && <ChoiceCard choice={props.foldedChoice} />}
-          {showThread && <ThreadEntry space={space} message={message} onOpen={openThread} />}
+          {showThread && !dockedThread && (
+            <ThreadEntry
+              space={space}
+              message={message}
+              userName={userName}
+              active={props.threadActive}
+              onOpen={openThread}
+            />
+          )}
+          {showTopicChip && (
+            <button
+              type="button"
+              className="mx-topic-chip"
+              data-active={props.threadActive || undefined}
+              onClick={openThread}
+            >
+              <CornerDownRightIcon className="mx-topic-chip-icon" aria-hidden />
+              <span className="mx-topic-chip-title">{task.title}</span>
+              <Chevron />
+            </button>
+          )}
         </div>
       </div>
     </div>

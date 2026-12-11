@@ -337,3 +337,81 @@ it("shows a detail hover card for tasks and unanswered choices", async () => {
   expect(choicePopupText).toContain("等你选择");
   expect(choicePopupText).toContain("生产灰度");
 });
+
+it("renders pinned messages in a collapsible block that jumps to the original message and supports unpinning", async () => {
+  const actions = makeActions();
+  const onFocusMessage = vi.fn();
+  const onUnpinMessage = vi.fn();
+  const onDismissPopover = vi.fn();
+  const pinnedMessages: MxMessage[] = [
+    {
+      seq: 51,
+      roomId: "dm-mira",
+      by: "mira",
+      at: SPACE.now - 120_000,
+      text: "最终发布方案：先灰度 10%，观察 30 分钟无异常再全量。",
+      kind: "text",
+    },
+    {
+      seq: 52,
+      roomId: "dm-mira",
+      by: "me",
+      at: SPACE.now - 60_000,
+      text: "确认，今天晚上 8 点开始执行。",
+      kind: "text",
+    },
+  ];
+
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div className="mx-root" style={{ width: 280 }}>
+        <ConversationFocusCard
+          space={SPACE}
+          waitingTasks={[]}
+          unansweredChoices={[]}
+          runningTasks={[]}
+          queuedTasks={[]}
+          completedTasks={[]}
+          settledTasks={[]}
+          pinnedMessages={pinnedMessages}
+          userName="测试用户"
+          mode="popover"
+          actions={actions}
+          onFocusMessage={onFocusMessage}
+          onUnpinMessage={onUnpinMessage}
+          onDismissPopover={onDismissPopover}
+        />
+      </div>
+    </SharedTooltipProvider>,
+    { router: false },
+  );
+
+  // Collapsed by default.
+  const pinToggle = screen.getByRole("button", { name: "置顶消息 2" });
+  await expect.element(pinToggle).toBeVisible();
+  expect(screen.getByText(/最终发布方案/).query()).toBeNull();
+
+  // Expand pinned messages.
+  await userEvent.click(pinToggle);
+  await expect.element(screen.getByText(/最终发布方案/)).toBeVisible();
+  await expect.element(screen.getByText(/今天晚上 8 点开始执行/)).toBeVisible();
+
+  // Clicking a pinned message jumps to the original message and dismisses the popover.
+  await userEvent.click(screen.getByText(/最终发布方案/));
+  expect(onFocusMessage).toHaveBeenCalledWith(51);
+  expect(onDismissPopover).toHaveBeenCalledTimes(1);
+
+  // Hovering reveals the unpin button and does not trigger jump when clicked.
+  const secondPinRow = screen
+    .getByText(/今天晚上 8 点开始执行/)
+    .element()
+    .closest(".mx-fc-row-wrap")!;
+  const unpinBtn = secondPinRow.querySelector<HTMLButtonElement>("button[aria-label='取消置顶']")!;
+  await userEvent.hover(secondPinRow);
+  await expect
+    .poll(() => getComputedStyle(unpinBtn.closest(".mx-fc-hover-acts")!).opacity)
+    .toBe("1");
+  await userEvent.click(unpinBtn);
+  expect(onUnpinMessage).toHaveBeenCalledWith(52);
+  expect(onFocusMessage).toHaveBeenCalledTimes(1);
+});

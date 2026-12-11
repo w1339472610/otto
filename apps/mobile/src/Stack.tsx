@@ -44,6 +44,8 @@ import { IssueEditScreen } from "./features/issues/IssueEditScreen";
 import { IssueLabelsScreen } from "./features/issues/IssueLabelsScreen";
 import { IssueFilterSearchScreen } from "./features/issues/IssueFilterSearchScreen";
 import { IssueRouteScreen } from "./features/issues/IssueRouteScreen";
+import { SpaceRoomRouteScreen } from "./features/space/SpaceRoomRouteScreen";
+import { SettingsSpaceRouteScreen } from "./features/space/SettingsSpaceRouteScreen";
 import {
   RenderErrorBoundary,
   RenderFailureView,
@@ -202,6 +204,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsKeyboard: msg("Keyboard"),
   SettingsVoice: msg("Voice"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
+  SettingsSpace: msg("Space"),
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
@@ -380,6 +383,11 @@ const SETTINGS_SCREENS = {
   SettingsFollowUp: createNativeStackScreen({
     screen: SettingsFollowUpRouteScreen,
     linking: "settings/follow-ups",
+    options: settingsPage(),
+  }),
+  SettingsSpace: createNativeStackScreen({
+    screen: SettingsSpaceRouteScreen,
+    linking: "settings/space",
     options: settingsPage(),
   }),
   SettingsScheduledTasks: createNativeStackScreen({
@@ -666,6 +674,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     IssueFilterSearch: createNativeStackScreen({
       screen: IssueFilterSearchScreen,
       options: SEARCH_SHEET_ROUTE,
+    }),
+    SpaceRoom: createNativeStackScreen({
+      screen: SpaceRoomRouteScreen,
+      linking: "space/:environmentId/:channelId",
+      options: pageRoute({ duoMinimize: "never" }),
     }),
     Thread: createNativeStackScreen({
       screen: ThreadRouteScreen,

@@ -3,6 +3,7 @@ import {
   CheckIcon,
   ChevronRightIcon,
   CircleIcon,
+  PinIcon,
   RotateCcwIcon,
   XIcon,
 } from "lucide-react";
@@ -14,6 +15,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { AssistantFace } from "./Faces";
 import {
+  ME,
   assistantOf,
   elapsedText,
   listTime,
@@ -30,6 +32,7 @@ import { showUndoToast } from "./messengerUiStore";
 const INITIAL_VISIBLE_COUNT = 15;
 const LAZY_BATCH_SIZE = 15;
 const LOAD_MORE_SCROLL_THRESHOLD_PX = 80;
+const HOVER_CARD_OPEN_DELAY_MS = 150;
 
 export interface FocusTaskEntry {
   readonly task: MxTask;
@@ -44,9 +47,12 @@ export interface ConversationFocusCardProps {
   readonly queuedTasks: ReadonlyArray<FocusTaskEntry>;
   readonly completedTasks: ReadonlyArray<FocusTaskEntry>;
   readonly settledTasks: ReadonlyArray<FocusTaskEntry>;
+  readonly pinnedMessages?: ReadonlyArray<MxMessage> | undefined;
+  readonly userName?: string | undefined;
   readonly mode: "inline" | "popover";
   readonly actions: MxActions;
   readonly onFocusMessage?: ((seq: number) => void) | undefined;
+  readonly onUnpinMessage?: ((seq: number) => void) | undefined;
   readonly onDismissPopover?: (() => void) | undefined;
 }
 
@@ -207,6 +213,44 @@ function FocusChoiceHoverCard({ space, msg }: { space: MxSpace; msg: MxMessage }
   );
 }
 
+function FocusPinnedHoverCard({
+  space,
+  msg,
+  userName,
+}: {
+  space: MxSpace;
+  msg: MxMessage;
+  userName?: string | undefined;
+}) {
+  const author = msg.by === ME ? undefined : assistantOf(space, msg.by);
+  const authorName = msg.by === ME ? userName || "你" : (author?.name ?? msg.by);
+  const body = msg.text.trim() || "（卡片消息）";
+
+  return (
+    <div className="flex min-w-56 max-w-80 flex-col gap-2 px-1 py-1.5 text-left">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1 text-foreground/85">
+          {msg.by === ME ? (
+            <PinIcon className="size-3 text-muted-foreground" />
+          ) : (
+            <AssistantFace assistant={author} size={13} />
+          )}
+          <span>{authorName}</span>
+        </span>
+        {msg.at > 0 && (
+          <>
+            <span aria-hidden>·</span>
+            <span className="tabular-nums">{listTime(msg.at, space.now)}</span>
+          </>
+        )}
+      </div>
+      <p className="line-clamp-6 text-xs leading-snug whitespace-pre-wrap break-words text-foreground/90">
+        {body}
+      </p>
+    </div>
+  );
+}
+
 function FocusLoadMoreRow({
   remainingCount,
   onLoadMore,
@@ -234,13 +278,18 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
     queuedTasks,
     completedTasks,
     settledTasks,
+    pinnedMessages = [],
+    userName,
     mode,
     actions,
     onFocusMessage,
+    onUnpinMessage,
     onDismissPopover,
   } = props;
+  const [pinnedExpanded, setPinnedExpanded] = useState(false);
   const [settledExpanded, setSettledExpanded] = useState(false);
   const [completedLimit, setCompletedLimit] = useState(INITIAL_VISIBLE_COUNT);
+  const [pinnedLimit, setPinnedLimit] = useState(INITIAL_VISIBLE_COUNT);
   const [settledLimit, setSettledLimit] = useState(INITIAL_VISIBLE_COUNT);
 
   const hasOpenItems =
@@ -249,10 +298,13 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
     runningTasks.length > 0 ||
     queuedTasks.length > 0 ||
     completedTasks.length > 0;
+  const hasPinned = pinnedMessages.length > 0;
   const hasSettled = settledTasks.length > 0;
 
   const visibleCompletedTasks = completedTasks.slice(0, completedLimit);
   const remainingCompletedCount = Math.max(0, completedTasks.length - visibleCompletedTasks.length);
+  const visiblePinnedMessages = pinnedMessages.slice(0, pinnedLimit);
+  const remainingPinnedCount = Math.max(0, pinnedMessages.length - visiblePinnedMessages.length);
   const visibleSettledTasks = settledTasks.slice(0, settledLimit);
   const remainingSettledCount = Math.max(0, settledTasks.length - visibleSettledTasks.length);
 
@@ -260,8 +312,21 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
     setCompletedLimit((current) => Math.min(completedTasks.length, current + LAZY_BATCH_SIZE));
   };
 
+  const loadMorePinned = () => {
+    setPinnedLimit((current) => Math.min(pinnedMessages.length, current + LAZY_BATCH_SIZE));
+  };
+
   const loadMoreSettled = () => {
     setSettledLimit((current) => Math.min(settledTasks.length, current + LAZY_BATCH_SIZE));
+  };
+
+  const togglePinned = () => {
+    setPinnedExpanded((expanded) => {
+      if (expanded) {
+        setPinnedLimit(INITIAL_VISIBLE_COUNT);
+      }
+      return !expanded;
+    });
   };
 
   const toggleSettled = () => {
@@ -282,7 +347,9 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
     if (distanceToBottom > LOAD_MORE_SCROLL_THRESHOLD_PX) return;
     if (settledExpanded && remainingSettledCount > 0) {
       loadMoreSettled();
-    } else if (!settledExpanded && remainingCompletedCount > 0) {
+    } else if (pinnedExpanded && remainingPinnedCount > 0) {
+      loadMorePinned();
+    } else if (!settledExpanded && !pinnedExpanded && remainingCompletedCount > 0) {
       loadMoreCompleted();
     }
   };
@@ -290,6 +357,20 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
   const openTask = (entry: FocusTaskEntry) => {
     if (mode === "popover") onDismissPopover?.();
     actions.openThread(entry.task.roomId, entry.recordSeq);
+  };
+
+  const jumpToMessage = (seq: number) => {
+    if (mode === "popover") onDismissPopover?.();
+    onFocusMessage?.(seq);
+  };
+
+  const openPinnedMessage = (msg: MxMessage) => {
+    if (mode === "popover") onDismissPopover?.();
+    if (msg.thread !== undefined) {
+      actions.openThread(msg.roomId, msg.thread);
+      return;
+    }
+    onFocusMessage?.(msg.seq);
   };
 
   const archiveTask = (taskId: string, archived: boolean) => {
@@ -324,6 +405,7 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
                       side="left"
                       align="start"
                       sideOffset={8}
+                      delay={HOVER_CARD_OPEN_DELAY_MS}
                       card={<FocusTaskHoverCard space={space} task={entry.task} />}
                       render={<div className="mx-fc-row-wrap" />}
                     >
@@ -359,16 +441,14 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
                       side="left"
                       align="start"
                       sideOffset={8}
+                      delay={HOVER_CARD_OPEN_DELAY_MS}
                       card={<FocusChoiceHoverCard space={space} msg={msg} />}
                       render={<div className="mx-fc-row-wrap" />}
                     >
                       <button
                         type="button"
                         className="mx-fc-row-main"
-                        onClick={() => {
-                          if (mode === "popover") onDismissPopover?.();
-                          onFocusMessage?.(msg.seq);
-                        }}
+                        onClick={() => jumpToMessage(msg.seq)}
                       >
                         <span className="mx-fc-face">
                           <AssistantFace assistant={author} size={16} />
@@ -380,10 +460,7 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
                         type="button"
                         className="mx-fc-action"
                         data-tone="warn"
-                        onClick={() => {
-                          if (mode === "popover") onDismissPopover?.();
-                          onFocusMessage?.(msg.seq);
-                        }}
+                        onClick={() => jumpToMessage(msg.seq)}
                       >
                         去选择
                       </button>
@@ -402,6 +479,7 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
                       side="left"
                       align="start"
                       sideOffset={8}
+                      delay={HOVER_CARD_OPEN_DELAY_MS}
                       card={<FocusTaskHoverCard space={space} task={entry.task} />}
                       render={
                         <button
@@ -431,6 +509,7 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
                       side="left"
                       align="start"
                       sideOffset={8}
+                      delay={HOVER_CARD_OPEN_DELAY_MS}
                       card={<FocusTaskHoverCard space={space} task={entry.task} />}
                       render={
                         <button
@@ -462,6 +541,7 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
                       side="left"
                       align="start"
                       sideOffset={8}
+                      delay={HOVER_CARD_OPEN_DELAY_MS}
                       card={<FocusTaskHoverCard space={space} task={entry.task} />}
                       render={<div className="mx-fc-row-wrap" />}
                     >
@@ -532,6 +612,99 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
             )}
           </div>
 
+          {hasPinned && (
+            <div className="mx-fc-sec">
+              <button
+                type="button"
+                className="mx-fc-row"
+                aria-expanded={pinnedExpanded}
+                onClick={togglePinned}
+              >
+                <span className="mx-fc-icon">
+                  <PinIcon className="size-4" />
+                </span>
+                <span className="mx-fc-label" data-muted="">
+                  置顶消息
+                </span>
+                <span className="mx-fc-meta">
+                  <span>{pinnedMessages.length}</span>
+                  <ChevronRightIcon
+                    className="size-4 mx-fc-chevron"
+                    data-open={pinnedExpanded || undefined}
+                  />
+                </span>
+              </button>
+
+              {pinnedExpanded && (
+                <div className="mx-fc-sub-list">
+                  {visiblePinnedMessages.map((msg) => {
+                    const author = msg.by === ME ? undefined : assistantOf(space, msg.by);
+                    const authorName = msg.by === ME ? userName || "你" : (author?.name ?? msg.by);
+                    const preview = oneLine(msg.text) || "（卡片消息）";
+                    return (
+                      <ThreadHoverCardTrigger
+                        key={`pin-${msg.seq}`}
+                        side="left"
+                        align="start"
+                        sideOffset={8}
+                        delay={HOVER_CARD_OPEN_DELAY_MS}
+                        card={<FocusPinnedHoverCard space={space} msg={msg} userName={userName} />}
+                        render={<div className="mx-fc-row-wrap mx-fc-sub-row-wrap" />}
+                      >
+                        <button
+                          type="button"
+                          className="mx-fc-row-main mx-fc-sub-row"
+                          onClick={() => openPinnedMessage(msg)}
+                        >
+                          {msg.by === ME ? (
+                            <span className="mx-fc-icon">
+                              <PinIcon className="size-3.5" />
+                            </span>
+                          ) : (
+                            <span className="mx-fc-face">
+                              <AssistantFace assistant={author} size={16} />
+                            </span>
+                          )}
+                          <span className="mx-fc-label">{preview}</span>
+                        </button>
+                        <span className="mx-fc-status-slot">
+                          <span className="mx-fc-status">{authorName}</span>
+                          {onUnpinMessage !== undefined && (
+                            <span className="mx-fc-hover-acts">
+                              <SharedTooltipTrigger
+                                side="top"
+                                label="取消置顶"
+                                render={
+                                  <button
+                                    type="button"
+                                    className="mx-fc-hover-btn mx-fc-hover-btn-icon"
+                                    aria-label="取消置顶"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      onUnpinMessage(msg.seq);
+                                    }}
+                                  >
+                                    <XIcon className="size-3" aria-hidden="true" />
+                                  </button>
+                                }
+                              />
+                            </span>
+                          )}
+                        </span>
+                      </ThreadHoverCardTrigger>
+                    );
+                  })}
+                  {remainingPinnedCount > 0 && (
+                    <FocusLoadMoreRow
+                      remainingCount={remainingPinnedCount}
+                      onLoadMore={loadMorePinned}
+                    />
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {hasSettled && (
             <div className="mx-fc-sec">
               <button
@@ -565,6 +738,7 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
                         side="left"
                         align="start"
                         sideOffset={8}
+                        delay={HOVER_CARD_OPEN_DELAY_MS}
                         card={<FocusTaskHoverCard space={space} task={entry.task} />}
                         render={<div className="mx-fc-row-wrap mx-fc-sub-row-wrap" />}
                       >

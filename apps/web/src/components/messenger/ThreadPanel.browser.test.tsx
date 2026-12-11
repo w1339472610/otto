@@ -2,6 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { QuoteChainPanel } from "./QuoteChainPanel";
 import { ThreadPanel } from "./ThreadPanel";
 import {
   ME,
@@ -178,4 +179,178 @@ it("renders human-started topics directly without a brief card", async () => {
     .element(screen.getByText("今天下午的发版要不要等 iOS 审核结果再一起发？"))
     .toBeVisible();
   expect(document.querySelector(".mx-brief")).toBeNull();
+});
+
+it("keeps DM owner and channel auto-reply assistant as default topicRecipient after another assistant replies", async () => {
+  const actions = makeActions();
+  const dmRoom: MxRoom = {
+    id: "dm-lead",
+    kind: "dm",
+    title: "主管",
+    assistantId: "lead",
+    members: [ME, "lead"],
+    lastAt: 3_000,
+    unread: 0,
+  };
+  const dmRoot: MxMessage = {
+    seq: 1,
+    roomId: dmRoom.id,
+    by: ME,
+    at: 1_000,
+    text: "帮我查一下日志",
+    kind: "text",
+  };
+  const dmGuestReply: MxMessage = {
+    seq: 2,
+    roomId: dmRoom.id,
+    thread: 1,
+    by: "coder",
+    at: 2_000,
+    text: "发现端口冲突",
+    kind: "text",
+  };
+  const dmSpace: MxSpace = {
+    now: 3_000,
+    assistants: [LEAD, CODER],
+    rooms: [dmRoom],
+    messages: [dmRoot, dmGuestReply],
+  };
+
+  {
+    await using screen = await render(
+      <div className="mx-root" style={{ width: 420, height: 600 }}>
+        <ThreadPanel
+          space={dmSpace}
+          room={dmRoom}
+          sessions={[]}
+          root={dmRoot}
+          now={3_000}
+          userName="你"
+          actions={actions}
+        />
+      </div>,
+      { router: false },
+    );
+
+    await expect.element(screen.getByText("Keep going, 主管 will receive it…")).toBeVisible();
+  }
+
+  const autoChannel: MxRoom = {
+    ...ROOM,
+    autoReplyAssistantId: "lead",
+  };
+  const channelRoot: MxMessage = {
+    seq: 10,
+    roomId: autoChannel.id,
+    by: ME,
+    at: 1_000,
+    text: "讨论发版节奏",
+    kind: "text",
+  };
+  const channelDevReply: MxMessage = {
+    seq: 11,
+    roomId: autoChannel.id,
+    thread: 10,
+    by: "coder",
+    at: 2_000,
+    text: "构建要 5 分钟",
+    kind: "text",
+  };
+  const channelSpace: MxSpace = {
+    now: 3_000,
+    assistants: [LEAD, CODER],
+    rooms: [autoChannel],
+    messages: [channelRoot, channelDevReply],
+  };
+
+  {
+    await using screen = await render(
+      <div className="mx-root" style={{ width: 420, height: 600 }}>
+        <ThreadPanel
+          space={channelSpace}
+          room={autoChannel}
+          sessions={[]}
+          root={channelRoot}
+          now={3_000}
+          userName="你"
+          actions={actions}
+        />
+      </div>,
+      { router: false },
+    );
+
+    await expect.element(screen.getByText("Keep going, 主管 will receive it…")).toBeVisible();
+  }
+});
+
+it("stitches a multi-message quote chain in QuoteChainPanel and sends main-flow replies quoting the last message", async () => {
+  const send = vi.fn(async () => null);
+  const actions = { ...makeActions(), send };
+  const root: MxMessage = {
+    seq: 1,
+    roomId: ROOM.id,
+    by: ME,
+    at: 1_000,
+    text: "请先派开发助手创建文件",
+    kind: "text",
+  };
+  const step1: MxMessage = {
+    seq: 2,
+    roomId: ROOM.id,
+    by: "lead",
+    at: 2_000,
+    text: "已创建并读回核对",
+    kind: "answer",
+    replyTo: 1,
+  };
+  const step2: MxMessage = {
+    seq: 3,
+    roomId: ROOM.id,
+    by: "lead",
+    at: 3_000,
+    text: "开发阶段已完成，测试助手接手",
+    kind: "answer",
+    replyTo: 2,
+  };
+  const space: MxSpace = {
+    now: 4_000,
+    assistants: [LEAD, CODER],
+    rooms: [ROOM],
+    messages: [root, step1, step2],
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 420, height: 600 }}>
+      <QuoteChainPanel
+        space={space}
+        room={ROOM}
+        sessions={[]}
+        root={root}
+        now={4_000}
+        userName="你"
+        actions={actions}
+      />
+    </div>,
+    { router: false },
+  );
+
+  await expect.element(screen.getByRole("heading", { name: "引用链" })).toBeVisible();
+  await expect.element(screen.getByText("3 条")).toBeVisible();
+  await expect.element(screen.getByText("请先派开发助手创建文件").first()).toBeVisible();
+  await expect.element(screen.getByText("已创建并读回核对").first()).toBeVisible();
+  await expect.element(screen.getByText("开发阶段已完成，测试助手接手").first()).toBeVisible();
+  expect(document.querySelectorAll('button[aria-label="回复"]').length).toBe(0);
+  expect(document.querySelectorAll(".mx-quote-btn").length).toBe(0);
+
+  const textbox = screen.getByRole("combobox");
+  await userEvent.click(textbox);
+  await userEvent.keyboard("把测试结果也贴出来{Enter}");
+  expect(send).toHaveBeenCalledWith(
+    ROOM.id,
+    "把测试结果也贴出来",
+    undefined,
+    undefined,
+    undefined,
+    step2.seq,
+  );
 });

@@ -93,6 +93,14 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`microphone order`,
     msg({ context: "settings search keyword" })`bluetooth`,
   ],
+  SettingsSpace: [
+    msg({ context: "settings search keyword" })`assistants`,
+    msg({ context: "settings search keyword" })`proactive`,
+    msg({ context: "settings search keyword" })`briefing`,
+    msg({ context: "settings search keyword" })`memory`,
+    "feishu",
+    "otto",
+  ],
   SettingsScheduledTasks: [
     msg({ context: "settings search keyword" })`automations`,
     msg({ context: "settings search keyword" })`schedule`,

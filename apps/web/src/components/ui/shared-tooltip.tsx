@@ -45,6 +45,7 @@ interface SharedTooltipContent {
   readonly holdPositionOnExit?: boolean;
   readonly variant?: "default" | "glass" | "code";
   readonly className?: string;
+  readonly delay?: number;
 }
 
 interface SharedTooltipState extends SharedTooltipContent {
@@ -131,7 +132,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SharedTooltipState | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<SharedTooltipState | null>(null);
-  const lastClosedAt = useRef(0);
+  const lastClosedAt = useRef(-Infinity);
   const current = useRef<SharedTooltipState | null>(null);
   const hovered = useRef<WeakMap<HTMLElement, HoveredTrigger>>(new WeakMap());
   const popupRef = useRef<HTMLDivElement | null>(null);
@@ -188,7 +189,8 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       if (!current.current) flushSync(() => commit({ ...next, open: false }));
       const open = current.current?.open === true;
       const reopen = performance.now() - lastClosedAt.current < REOPEN_WINDOW_MS;
-      if (immediate || open || reopen) {
+      const openDelay = content.delay ?? OPEN_DELAY_MS;
+      if (immediate || open || reopen || openDelay <= 0) {
         commit(next);
         return;
       }
@@ -197,7 +199,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         const next = pending.current;
         pending.current = null;
         if (next) commit(next);
-      }, OPEN_DELAY_MS);
+      }, openDelay);
     };
     const hover: SharedTooltipApi["hover"] = (anchor, content, onHover) => {
       hovered.current.set(anchor, { content, onHover });
@@ -322,14 +324,14 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         if (safePolygon.current) {
           stopSafePolygon();
           if (current.current?.open) {
-            lastClosedAt.current = 0;
+            lastClosedAt.current = -Infinity;
             current.current.positionAnchor?.freeze();
             commit({ ...current.current, open: false });
           }
           return;
         }
         if (current.current?.anchor !== anchor) return;
-        if (current.current.open) lastClosedAt.current = 0;
+        if (current.current.open) lastClosedAt.current = -Infinity;
         current.current.positionAnchor?.freeze();
         commit({ ...current.current, open: false });
       },
@@ -513,6 +515,7 @@ export function SharedTooltipTrigger({
   holdPositionOnExit = false,
   variant,
   className,
+  delay,
   disabled = false,
 }: {
   render: ReactElement;
@@ -524,6 +527,7 @@ export function SharedTooltipTrigger({
   holdPositionOnExit?: boolean;
   variant?: SharedTooltipContent["variant"];
   className?: SharedTooltipContent["className"];
+  delay?: SharedTooltipContent["delay"];
   disabled?: boolean | undefined;
 }) {
   const inactive = disabled === true || renderedDisabled(render);
@@ -537,13 +541,16 @@ export function SharedTooltipTrigger({
       ...(sideOffset === undefined ? {} : { sideOffset }),
       ...(variant ? { variant } : {}),
       ...(className ? { className } : {}),
+      ...(delay === undefined ? {} : { delay }),
     },
     !inactive,
   );
   if (tooltip) return withSharedTooltip(render, tooltip, children);
   return (
     <Tooltip disabled={inactive}>
-      <TooltipTrigger render={render}>{children}</TooltipTrigger>
+      <TooltipTrigger render={render} {...(delay === undefined ? {} : { delay })}>
+        {children}
+      </TooltipTrigger>
       <TooltipPopup
         side={side}
         {...(align ? { align } : {})}

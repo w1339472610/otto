@@ -27,8 +27,10 @@ import { ChannelMediaDrawer } from "./ChannelMediaDrawer";
 import { ChannelSearchDrawer } from "./ChannelSearchDrawer";
 import { ChannelSettingsDrawer } from "./ChannelSettingsDrawer";
 import { ChannelSummaryDrawer } from "./ChannelSummaryDrawer";
+import { ChannelTimelineDrawer } from "./ChannelTimelineDrawer";
 import { MOCK_SESSIONS } from "./messengerMock";
 import { MessengerConversation } from "./MessengerConversation";
+import { QuoteChainPanel } from "./QuoteChainPanel";
 import { SessionDrawer } from "./SessionDrawer";
 import { TasksDrawer } from "./TasksDrawer";
 import { ThreadPanel } from "./ThreadPanel";
@@ -68,10 +70,12 @@ const MAIN_CONVERSATION_MIN_WIDTH = 320;
 export interface MessengerSearch {
   readonly channel?: string;
   readonly thread?: number;
+  readonly chain?: number;
   readonly tasks?: "1";
   readonly settings?: "1";
   readonly media?: "1";
   readonly summary?: "1";
+  readonly timeline?: "1";
   readonly search?: "1";
   /** Opens the blank assistant form inside the settings drawer. */
   readonly create?: "assistant";
@@ -84,10 +88,12 @@ export function parseMessengerSearch(raw: Record<string, unknown>): MessengerSea
     ...(typeof raw.thread === "number" && Number.isFinite(raw.thread)
       ? { thread: raw.thread }
       : {}),
+    ...(typeof raw.chain === "number" && Number.isFinite(raw.chain) ? { chain: raw.chain } : {}),
     ...(raw.tasks === "1" || raw.tasks === 1 ? { tasks: "1" } : {}),
     ...(raw.settings === "1" || raw.settings === 1 ? { settings: "1" } : {}),
     ...(raw.media === "1" || raw.media === 1 ? { media: "1" } : {}),
     ...(raw.summary === "1" || raw.summary === 1 ? { summary: "1" } : {}),
+    ...(raw.timeline === "1" || raw.timeline === 1 ? { timeline: "1" } : {}),
     ...(raw.search === "1" || raw.search === 1 ? { search: "1" } : {}),
     ...(raw.create === "assistant" ? { create: "assistant" } : {}),
     // The router reads a bare number as a number, so `mock=1` arrives as `1`.
@@ -102,7 +108,7 @@ export function parseMessengerSearchFromHref(href: string | null): MessengerSear
     if (!url.pathname.startsWith("/space")) return null;
     const raw: Record<string, unknown> = {};
     for (const [key, value] of url.searchParams.entries()) {
-      raw[key] = key === "thread" ? Number(value) : value;
+      raw[key] = key === "thread" || key === "chain" ? Number(value) : value;
     }
     return parseMessengerSearch(raw);
   } catch {
@@ -305,20 +311,33 @@ export function MessengerPage(props: {
           (message) => message.seq === search.thread && message.roomId === room?.id,
         )
       : undefined;
+  const chainRoot =
+    space !== null && search.chain !== undefined
+      ? space.messages.find(
+          (message) =>
+            message.seq === search.chain &&
+            message.roomId === room?.id &&
+            message.thread === undefined,
+        )
+      : undefined;
   const panel =
     root !== undefined
       ? "thread"
-      : search.tasks === "1"
-        ? "tasks"
-        : search.settings === "1"
-          ? "settings"
-          : search.media === "1"
-            ? "media"
-            : search.summary === "1"
-              ? "summary"
-              : search.search === "1"
-                ? "search"
-                : "none";
+      : chainRoot !== undefined
+        ? "chain"
+        : search.tasks === "1"
+          ? "tasks"
+          : search.settings === "1"
+            ? "settings"
+            : search.media === "1"
+              ? "media"
+              : search.summary === "1"
+                ? "summary"
+                : search.timeline === "1"
+                  ? "timeline"
+                  : search.search === "1"
+                    ? "search"
+                    : "none";
   const sessionEntry =
     sessionTarget?.kind === "task" && space !== null
       ? spaceTasks(space).find(({ task }) => task.id === sessionTarget.taskId)
@@ -337,7 +356,7 @@ export function MessengerPage(props: {
         ? 0.44
         : 0.46;
   const availableWidth = deskWidth ?? Infinity;
-  const showingTopic = panel === "thread" && !showingSession;
+  const showingTopic = (panel === "thread" || panel === "chain") && !showingSession;
   const topicFillsConversation =
     showingTopic && availableWidth < DRAWER_WIDTH_MIN + MAIN_CONVERSATION_MIN_WIDTH;
   const proportionalWidth = Math.floor(availableWidth * drawerFraction);
@@ -365,7 +384,7 @@ export function MessengerPage(props: {
     space !== null && reply !== null && reply.room === room?.id && reply.seq !== null
       ? (space.messages.find((message) => message.seq === reply.seq) ?? null)
       : null;
-  const topicVisible = panel === "thread" && !hidden && !sidebarIsMobile;
+  const topicVisible = (panel === "thread" || panel === "chain") && !hidden && !sidebarIsMobile;
   useTopicSidebarFold({
     deskRef,
     topicVisible,
@@ -461,6 +480,9 @@ export function MessengerPage(props: {
     openThread(roomId, seq) {
       go({ channel: roomId, thread: seq });
     },
+    openQuoteChain(roomId, seq) {
+      go({ channel: roomId, chain: seq });
+    },
     closePanel() {
       go(room === undefined ? {} : { channel: room.id });
     },
@@ -472,6 +494,23 @@ export function MessengerPage(props: {
       setSettingsAssistantId(assistantId);
     },
     replyTo(roomId, seq) {
+      if (seq !== null && space !== null) {
+        const target = space.messages.find(
+          (message) => message.roomId === roomId && message.seq === seq,
+        );
+        const isTopicMessage =
+          target !== undefined &&
+          (target.thread !== undefined ||
+            target.kind === "dispatch" ||
+            target.kind === "task-mirror" ||
+            space.messages.some(
+              (candidate) => candidate.roomId === roomId && candidate.thread === target.seq,
+            ));
+        if (isTopicMessage) {
+          flash("话题消息不能再被引用");
+          return;
+        }
+      }
       setReply({ room: roomId, seq });
     },
     toggleReaction(roomId, seq, word) {
@@ -627,10 +666,17 @@ export function MessengerPage(props: {
         else flash("已重命名");
       });
     },
-    async send(roomId, text, thread, attachments, delivery) {
+    async send(roomId, text, thread, attachments, delivery, explicitReplyToSeq) {
       const targetReplySeq =
-        reply !== null && reply.room === roomId && reply.seq !== null ? reply.seq : undefined;
-      setReply({ room: roomId, seq: null });
+        thread !== undefined
+          ? undefined
+          : (explicitReplyToSeq ??
+            (reply !== null && reply.room === roomId && reply.seq !== null
+              ? reply.seq
+              : undefined));
+      if (thread === undefined && explicitReplyToSeq === undefined) {
+        setReply({ room: roomId, seq: null });
+      }
       const carried = attachments ?? [];
       if (!isMock) {
         const clientRef = `c-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -649,9 +695,20 @@ export function MessengerPage(props: {
       }
       const currentRoom = space.rooms.find((item) => item.id === roomId);
       const seq = nextSeq(space);
-      const mentions = space.assistants
-        .filter((assistant) => text.includes(`@${assistant.name}`))
-        .map((assistant) => assistant.id);
+      const mentionPool =
+        currentRoom?.kind === "channel"
+          ? space.assistants.filter((assistant) => currentRoom.members.includes(assistant.id))
+          : thread !== undefined
+            ? space.assistants
+            : space.assistants.filter((assistant) => assistant.id === currentRoom?.assistantId);
+      const mentions = mentionPool
+        .map((assistant) => ({
+          assistant,
+          index: text.indexOf(`@${assistant.name}`),
+        }))
+        .filter((hit) => hit.index >= 0)
+        .toSorted((left, right) => left.index - right.index)
+        .map((hit) => hit.assistant.id);
       const { pictures, files } = splitAttachments(carried);
       const sent: MxMessage = {
         seq,
@@ -677,16 +734,21 @@ export function MessengerPage(props: {
         thread === undefined
           ? undefined
           : space.messages.find((message) => message.roomId === roomId && message.seq === thread);
-      const asked =
-        topicRoot?.task?.doerId ??
-        mentions[0] ??
-        space.assistants.find((assistant) => assistant.id === topicRoot?.by)?.id ??
-        (currentRoom?.kind === "dm"
+      const defaultAssistant =
+        currentRoom?.kind === "dm"
           ? currentRoom.assistantId
           : currentRoom?.autoReplyAssistantId !== undefined &&
               currentRoom.members.includes(currentRoom.autoReplyAssistantId)
             ? currentRoom.autoReplyAssistantId
-            : undefined);
+            : undefined;
+      const asked =
+        mentions[0] ??
+        topicRoot?.task?.doerId ??
+        defaultAssistant ??
+        space.assistants.find(
+          (assistant) =>
+            assistant.id === topicRoot?.by && (currentRoom?.members.includes(assistant.id) ?? true),
+        )?.id;
       if (asked !== undefined && text !== "") answerLater(roomId, seq, thread, asked);
       return null;
     },
@@ -1059,7 +1121,9 @@ export function MessengerPage(props: {
                 settingsOpen={panel === "settings"}
                 mediaOpen={panel === "media"}
                 summaryOpen={panel === "summary"}
+                timelineOpen={panel === "timeline"}
                 searchOpen={panel === "search"}
+                activeThreadSeq={panel === "thread" ? root?.seq : undefined}
                 hasDrawer={hasDrawer}
                 rightPanelOpen={globalRightPanelOpen}
                 showRightPanelToggle={!inlineRightPanelOpen && globalPanelRef !== null}
@@ -1078,6 +1142,11 @@ export function MessengerPage(props: {
                   panel === "summary"
                     ? actions.closePanel()
                     : go({ channel: room.id, summary: "1" })
+                }
+                onToggleTimeline={() =>
+                  panel === "timeline"
+                    ? actions.closePanel()
+                    : go({ channel: room.id, timeline: "1" })
                 }
                 onToggleSearch={() =>
                   panel === "search" ? actions.closePanel() : go({ channel: room.id, search: "1" })
@@ -1148,6 +1217,27 @@ export function MessengerPage(props: {
                   />
                 )
               )}
+              {!showingSession && panel === "chain" && chainRoot !== undefined && (
+                <QuoteChainPanel
+                  key={`chain:${room.id}:${chainRoot.seq}`}
+                  space={space}
+                  room={room}
+                  environmentId={environmentId}
+                  sessions={mentionSessions}
+                  root={chainRoot}
+                  now={now}
+                  userName="你"
+                  actions={actions}
+                  expanded={expandedDrawer}
+                  onRestoreDraftRef={(restore) => {
+                    threadRestoreDraftRef.current = restore;
+                  }}
+                  {...(topicFillsConversation || sidebarIsMobile
+                    ? {}
+                    : { onToggleExpand: () => setDrawerExpanded((value) => !value) })}
+                  demo={isMock}
+                />
+              )}
               {!showingSession && panel === "tasks" && (
                 <TasksDrawer
                   space={space}
@@ -1185,6 +1275,23 @@ export function MessengerPage(props: {
                     actions.summarizeChannel?.(roomId, postToChannel)
                   }
                   onSave={(roomId, text) => actions.saveChannelSummary?.(roomId, text)}
+                  onClose={actions.closePanel}
+                />
+              )}
+              {!showingSession && panel === "timeline" && (
+                <ChannelTimelineDrawer
+                  space={space}
+                  room={room}
+                  now={now}
+                  userName="你"
+                  actions={actions}
+                  onJumpToMessage={(seq, thread) => {
+                    if (thread !== undefined) {
+                      actions.openThread(room.id, thread);
+                    } else {
+                      focusMessageRef.current(seq);
+                    }
+                  }}
                   onClose={actions.closePanel}
                 />
               )}

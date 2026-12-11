@@ -1,0 +1,179 @@
+import { describe, expect, it } from "vite-plus/test";
+import type { BotSnapshot } from "@t3tools/contracts";
+
+import {
+  deriveSpaceMessages,
+  deriveSpaceRooms,
+  formatSpaceRelativeTime,
+  mergeEarlierMessages,
+} from "./spaceModel";
+
+function makeSnapshot(): BotSnapshot {
+  return {
+    seq: 10,
+    assistants: [
+      {
+        id: "lead",
+        name: "主管",
+        tagline: "统筹拆解与派单",
+        avatarShape: "squircle",
+        job: "Coordinate work",
+        canDispatch: true,
+        workspaceRoot: "",
+        modelSelection: null,
+        runtimeMode: "full-access",
+      },
+      {
+        id: "dev",
+        name: "开发助手",
+        tagline: "读代码与测试",
+        avatarShape: "bot",
+        job: "Write code",
+        canDispatch: false,
+        workspaceRoot: "",
+        modelSelection: null,
+        runtimeMode: "auto-accept-edits",
+      },
+    ],
+    channels: [
+      {
+        id: "dm-lead",
+        name: "主管",
+        kind: "dm",
+        assistantId: "lead",
+        readSeq: 1,
+        createdAt: "2026-12-10T08:00:00.000Z",
+      },
+      {
+        id: "lobby",
+        name: "核心协作大厅",
+        kind: "channel",
+        memberIds: ["lead", "dev"],
+        readSeq: 0,
+        createdAt: "2026-12-10T07:00:00.000Z",
+      },
+    ],
+    messages: [
+      {
+        seq: 1,
+        channelId: "dm-lead",
+        by: "user",
+        text: "帮我改通讯录顶栏",
+        mentions: [],
+        createdAt: "2026-12-10T08:01:00.000Z",
+      },
+      {
+        seq: 2,
+        channelId: "dm-lead",
+        by: "lead",
+        text: "已交给开发助手",
+        mentions: ["dev"],
+        card: {
+          kind: "task",
+          state: "working",
+          notes: [],
+          taskId: "task-1",
+          trail: [{ k: "edit", target: "InviteBanner.tsx" }],
+        },
+        createdAt: "2026-12-10T08:02:00.000Z",
+      },
+      {
+        seq: 3,
+        channelId: "lobby",
+        by: "dev",
+        text: "测试已通过",
+        mentions: [],
+        createdAt: "2026-12-10T08:00:30.000Z",
+      },
+    ],
+    tasks: [
+      {
+        id: "task-1",
+        title: "移除通讯录顶部 Now",
+        brief: "Update header",
+        requesterId: "lead",
+        doerId: "dev",
+        channelId: "dm-lead",
+        requestSeq: 1,
+        recordSeq: 2,
+        threadId: "thread-42",
+        projectId: "proj-1",
+        status: "running",
+        step: {
+          index: 2,
+          total: 4,
+          label: "编辑 InviteBanner.tsx",
+          since: "2026-12-10T08:02:00.000Z",
+        },
+        createdAt: "2026-12-10T08:02:00.000Z",
+      },
+    ],
+    inbox: [],
+    bindings: [],
+  };
+}
+
+describe("spaceModel", () => {
+  it("separates active rooms from idle rooms with unread counts and live step previews", () => {
+    const shelves = deriveSpaceRooms(makeSnapshot());
+    expect(shelves.active).toHaveLength(1);
+    expect(shelves.active[0]?.id).toBe("dm-lead");
+    expect(shelves.active[0]?.status).toBe("working");
+    expect(shelves.active[0]?.unread).toBe(1);
+    expect(shelves.active[0]?.preview).toContain("开发助手 · 2/4 · 编辑 InviteBanner.tsx");
+
+    expect(shelves.all).toHaveLength(1);
+    expect(shelves.all[0]?.id).toBe("lobby");
+    expect(shelves.all[0]?.preview).toBe("开发助手: 测试已通过");
+  });
+
+  it("filters rooms by search query across title and preview", () => {
+    const filtered = deriveSpaceRooms(makeSnapshot(), "大厅");
+    expect(filtered.active).toHaveLength(0);
+    expect(filtered.all.map((room) => room.id)).toEqual(["lobby"]);
+  });
+
+  it("derives main-flow messages with attached task route and thread id", () => {
+    const messages = deriveSpaceMessages(makeSnapshot(), "dm-lead");
+    expect(messages).toHaveLength(2);
+    expect(messages[0]?.isUser).toBe(true);
+    expect(messages[1]?.senderName).toBe("主管");
+    expect(messages[1]?.task?.routeLabel).toBe("主管 → 开发助手");
+    expect(messages[1]?.task?.threadId).toBe("thread-42");
+    expect(messages[1]?.task?.lastTrailText).toBe("edit InviteBanner.tsx");
+  });
+
+  it("merges earlier paged messages in ascending seq order without duplicates", () => {
+    const base = makeSnapshot();
+    const merged = mergeEarlierMessages(
+      { ...base, olderMessageCounts: { "dm-lead": 3 } },
+      {
+        "dm-lead": {
+          remaining: 1,
+          messages: [
+            {
+              seq: 0,
+              channelId: "dm-lead",
+              by: "lead",
+              text: "更早的一条消息",
+              mentions: [],
+              createdAt: "2026-12-10T07:59:00.000Z",
+            },
+            base.messages[0]!,
+          ],
+        },
+      },
+    );
+    expect(merged.messages.filter((m) => m.channelId === "dm-lead").map((m) => m.seq)).toEqual([
+      0, 1, 2,
+    ]);
+    expect(merged.olderMessageCounts?.["dm-lead"]).toBe(1);
+  });
+
+  it("formats compact relative times", () => {
+    const now = Date.parse("2026-12-10T10:00:00.000Z");
+    expect(formatSpaceRelativeTime(now - 20_000, now)).toBe("now");
+    expect(formatSpaceRelativeTime(now - 5 * 60_000, now)).toBe("5m");
+    expect(formatSpaceRelativeTime(now - 3 * 3600_000, now)).toBe("3h");
+  });
+});

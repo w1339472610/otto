@@ -292,6 +292,7 @@ export interface MxSpace {
 export interface MxActions {
   openRoom(roomId: string): void;
   openThread(roomId: string, seq: number): void;
+  openQuoteChain?: (roomId: string, seq: number) => void;
   closePanel(): void;
   openTasks(): void;
   replyTo(roomId: string, seq: number | null): void;
@@ -313,6 +314,7 @@ export interface MxActions {
     thread?: number,
     attachments?: ReadonlyArray<MxOutgoingAttachment>,
     delivery?: BotMessageDeliveryMode,
+    replyToSeq?: number,
   ): Promise<string | null>;
   openSession(taskId: string): void;
   openThreadSession?: (threadId: string, title: string, subtitle?: string) => void;
@@ -414,6 +416,74 @@ export function threadReplies(space: MxSpace, root: number, roomId?: string): Mx
       (message) => message.thread === root && (roomId === undefined || message.roomId === roomId),
     )
     .sort((left, right) => left.seq - right.seq);
+}
+
+function quotedParentSeqs(message: MxMessage): ReadonlyArray<number> {
+  if (message.replyToSeqs !== undefined && message.replyToSeqs.length > 0) {
+    return message.replyToSeqs;
+  }
+  return message.replyTo === undefined ? [] : [message.replyTo];
+}
+
+/**
+ * Walks upward along main-flow `replyTo` / `replyToSeqs` links to find the earliest root message
+ * of a quote chain in `roomId`.
+ */
+export function quoteChainRootSeq(space: MxSpace, roomId: string, startSeq: number): number {
+  const mainBySeq = new Map<number, MxMessage>();
+  for (const message of space.messages) {
+    if (message.roomId === roomId && message.thread === undefined) {
+      mainBySeq.set(message.seq, message);
+    }
+  }
+  let current = startSeq;
+  const visited = new Set<number>();
+  while (!visited.has(current)) {
+    visited.add(current);
+    const message = mainBySeq.get(current);
+    if (message === undefined) break;
+    const parent = quotedParentSeqs(message).find((seq) => seq !== current && mainBySeq.has(seq));
+    if (parent === undefined) break;
+    current = parent;
+  }
+  return current;
+}
+
+/**
+ * Collects all main-flow messages belonging to the quote chain rooted at `rootSeq`, sorted
+ * chronologically by `seq`.
+ */
+export function quoteChainMessages(space: MxSpace, roomId: string, rootSeq: number): MxMessage[] {
+  const mainMessages = space.messages
+    .filter((message) => message.roomId === roomId && message.thread === undefined)
+    .toSorted((left, right) => left.seq - right.seq);
+  const mainBySeq = new Map<number, MxMessage>(
+    mainMessages.map((message) => [message.seq, message]),
+  );
+  if (!mainBySeq.has(rootSeq)) return [];
+
+  const included = new Set<number>([rootSeq]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const message of mainMessages) {
+      const parents = quotedParentSeqs(message);
+      if (parents.length === 0) continue;
+      const connects = included.has(message.seq) || parents.some((seq) => included.has(seq));
+      if (!connects) continue;
+      if (!included.has(message.seq)) {
+        included.add(message.seq);
+        changed = true;
+      }
+      for (const parentSeq of parents) {
+        if (mainBySeq.has(parentSeq) && !included.has(parentSeq)) {
+          included.add(parentSeq);
+          changed = true;
+        }
+      }
+    }
+  }
+  return mainMessages.filter((message) => included.has(message.seq));
 }
 
 /**

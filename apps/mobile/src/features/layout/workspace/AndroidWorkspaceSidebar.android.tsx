@@ -12,6 +12,7 @@ import { ScreenContent } from "../../../components/ui/ScreenContent";
 import { PullRequestsScreen } from "../../pull-requests/PullRequestsScreen";
 import { ListSearchToolbar } from "./ListSearchToolbar.android";
 import { IssuesScreen } from "../../issues/IssuesScreen";
+import { SpaceScreen } from "../../space/SpaceScreen";
 import { selectedIssueKey } from "../../issues/issueParams";
 import { selectedPullRequestKey } from "../../pull-requests/pullRequestSelection";
 import { AndroidHomeFabLayout } from "../../home/AndroidHomeFab";
@@ -51,7 +52,11 @@ export function AndroidWorkspaceSidebar() {
         tabs={NAVIGATION_TAB_ORDER}
         selected={selectedTab}
         renderTab={(tab) =>
-          tab === "threads" ? (
+          tab === "space" ? (
+            <WorkspaceTabsContext value={context}>
+              <SpaceScreen />
+            </WorkspaceTabsContext>
+          ) : tab === "threads" ? (
             <AndroidHomeFabLayout sidebar disabled={coveredByPage} onStartNewTask={startNewTask}>
               <WorkspaceThreadSidebar />
             </AndroidHomeFabLayout>

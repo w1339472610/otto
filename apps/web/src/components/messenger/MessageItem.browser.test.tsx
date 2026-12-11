@@ -969,3 +969,190 @@ it("offers steering a queued topic reply into the active session and renders ste
   expect(steerTurn).toHaveBeenCalledWith(room.id, reply.seq);
   await expect.element(screen.getByText("Steered into session")).toBeVisible();
 });
+
+it("opens the quote-chain root topic when clicking a quote bar, and hides reply button on topic messages", async () => {
+  const root: MxMessage = {
+    seq: 1,
+    roomId: room.id,
+    by: ME,
+    at: 1_000,
+    text: "请先创建文件",
+    kind: "text",
+  };
+  const mid: MxMessage = {
+    seq: 2,
+    roomId: room.id,
+    by: "lead",
+    at: 1_100,
+    text: "已创建完成",
+    kind: "answer",
+    replyTo: 1,
+  };
+  const leaf: MxMessage = {
+    seq: 3,
+    roomId: room.id,
+    by: "lead",
+    at: 1_200,
+    text: "测试已接手",
+    kind: "answer",
+    replyTo: 2,
+  };
+  const topicReply: MxMessage = {
+    seq: 4,
+    roomId: room.id,
+    by: ME,
+    at: 1_300,
+    text: "话题内追问",
+    kind: "text",
+    thread: 1,
+  };
+  const openQuoteChain = vi.fn();
+  const actions = { ...makeActions(), openQuoteChain };
+  const fullSpace: MxSpace = { ...space, messages: [root, mid, leaf, topicReply] };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 680 }}>
+      <MessageItem
+        space={fullSpace}
+        message={leaf}
+        now={2_000}
+        userName="你"
+        actions={actions}
+        onOpenThread={vi.fn()}
+      />
+      <MessageItem
+        space={fullSpace}
+        message={root}
+        now={2_000}
+        userName="你"
+        actions={actions}
+        onOpenThread={vi.fn()}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const quoteBtn = screen.container.querySelector(".mx-quote-btn");
+  expect(quoteBtn).not.toBeNull();
+  await userEvent.click(quoteBtn!);
+  expect(openQuoteChain).toHaveBeenCalledExactlyOnceWith(room.id, root.seq);
+
+  // `root` already has a topic reply (`seq: 4`), so it should not show a quote/reply button,
+  // whereas `leaf` (no topic replies yet) still shows its quote/reply button.
+  const replyButtons = screen.container.querySelectorAll('button[aria-label="回复"]');
+  expect(replyButtons.length).toBe(1);
+});
+
+it("places the task report topic link below the bubble instead of inside it", async () => {
+  const onOpenThread = vi.fn();
+  const reportMessage: MxMessage = {
+    seq: 20,
+    roomId: room.id,
+    by: assistant.id,
+    at: 2_000,
+    text: "收到，可以尝试派活；开发助手通常能读代码、修改实现、补充测试并验证结果。",
+    kind: "report",
+    task: {
+      id: "task-20",
+      title: "核对派活流程",
+      brief: "核对派活流程",
+      requesterId: assistant.id,
+      doerId: assistant.id,
+      roomId: room.id,
+      recordSeq: 12,
+      status: "done",
+      startedAt: 1_500,
+    },
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 680 }}>
+      <MessageItem
+        space={{ ...space, messages: [reportMessage] }}
+        message={reportMessage}
+        now={3_000}
+        userName="你"
+        actions={makeActions()}
+        threadActive
+        onOpenThread={onOpenThread}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const bubble = screen.container.querySelector(".mx-bubble");
+  const topicChip = screen.container.querySelector<HTMLButtonElement>(".mx-topic-chip");
+  expect(bubble).not.toBeNull();
+  expect(topicChip).not.toBeNull();
+  expect(bubble!.contains(topicChip)).toBe(false);
+  expect(topicChip!.getAttribute("data-active")).toBe("true");
+
+  await userEvent.click(topicChip!);
+  expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(12);
+});
+
+it("vertically aligns mention pills with surrounding message text", async () => {
+  const mentionMessage: MxMessage = {
+    seq: 21,
+    roomId: room.id,
+    by: ME,
+    at: 2_000,
+    text: "@主管 你能 @其他助手干活吗 ？ @会话[调试] @话题[对齐] @文件[/tmp/demo.ts]",
+    kind: "text",
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 960 }}>
+      <style>{appStyles}</style>
+      <div className="mx-scroll-inner">
+        <MessageItem
+          space={{ ...space, messages: [mentionMessage] }}
+          environmentId={EnvironmentId.make("env-local")}
+          message={mentionMessage}
+          now={3_000}
+          userName="你"
+          actions={makeActions()}
+          onOpenThread={vi.fn()}
+        />
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const textContainer = screen.container.querySelector<HTMLElement>(".mx-text");
+  expect(textContainer).not.toBeNull();
+
+  const textNodes = Array.from(textContainer!.childNodes).filter(
+    (node): node is Text =>
+      node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "",
+  );
+  expect(textNodes.length).toBeGreaterThan(0);
+
+  const textRange = document.createRange();
+  textRange.selectNodeContents(textNodes[0]!);
+  const textRect = textRange.getBoundingClientRect();
+  const textCenterY = (textRect.top + textRect.bottom) / 2;
+
+  const pills = Array.from(textContainer!.querySelectorAll<HTMLElement>(".mx-mention"));
+  expect(pills.length).toBe(5);
+  expect(pills.at(-1)?.tagName).toBe("BUTTON");
+
+  for (const pill of pills) {
+    const pillRect = pill.getBoundingClientRect();
+    const pillCenterY = (pillRect.top + pillRect.bottom) / 2;
+    const label = pill.querySelector<HTMLElement>(".mx-mention-pill-label")!;
+    const labelRange = document.createRange();
+    labelRange.selectNodeContents(label);
+    const labelRect = labelRange.getBoundingClientRect();
+    const labelCenterY = (labelRect.top + labelRect.bottom) / 2;
+
+    expect(
+      Math.abs(pillCenterY - textCenterY),
+      `pill ${pill.dataset.kind} (${label.textContent}) centerY=${pillCenterY} vs textCenterY=${textCenterY}`,
+    ).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(labelCenterY - textCenterY),
+      `label ${pill.dataset.kind} (${label.textContent}) centerY=${labelCenterY} vs textCenterY=${textCenterY}`,
+    ).toBeLessThanOrEqual(1);
+  }
+});

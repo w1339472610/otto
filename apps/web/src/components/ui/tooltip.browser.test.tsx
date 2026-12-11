@@ -542,3 +542,25 @@ it("keeps a shared hover card open during diagonal travel across a lower sibling
   await userEvent.click(bottomLink);
   expect(onSelectBottom).toHaveBeenCalledOnce();
 });
+
+it("respects a custom delay on SharedTooltipTrigger", async () => {
+  using _timers = fakeTimers();
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <SharedTooltipTrigger label="Quick details" delay={150} render={<button type="button" />}>
+        Item
+      </SharedTooltipTrigger>
+    </SharedTooltipProvider>,
+  );
+
+  const trigger = screen.getByRole("button", { name: "Item" }).element();
+  await act(() => {
+    trigger.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
+  });
+
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(page.getByText("Quick details").query()).toBeNull();
+
+  await act(() => vi.advanceTimersByTimeAsync(60));
+  expect(page.getByText("Quick details").query()).not.toBeNull();
+});

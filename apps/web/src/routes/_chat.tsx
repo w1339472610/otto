@@ -22,6 +22,7 @@ function messengerSearchKey(search: MessengerSearch | null): string | null {
   return JSON.stringify([
     search.channel ?? "",
     search.thread ?? "",
+    search.chain ?? "",
     search.tasks ?? "",
     search.settings ?? "",
     search.create ?? "",
