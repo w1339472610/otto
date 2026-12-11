@@ -244,7 +244,17 @@ function resolveGhBinary() {
   return null;
 }
 
-function publishWithGhCli({ ghBin, repo, tag, version, notes, draft, prerelease, assets }) {
+function publishWithGhCli({
+  ghBin,
+  repo,
+  tag,
+  version,
+  targetCommit,
+  notes,
+  draft,
+  prerelease,
+  assets,
+}) {
   const view = NodeChildProcess.spawnSync(ghBin, ["release", "view", tag, "--repo", repo], {
     stdio: "ignore",
   });
