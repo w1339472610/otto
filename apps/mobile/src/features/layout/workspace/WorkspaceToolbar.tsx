@@ -26,6 +26,7 @@ import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
 
 const SEARCH_LABELS = {
   space: msg("Search space"),
+  tasks: msg("Search tasks"),
   threads: msg("Search threads"),
   pullRequests: msg("Search pull requests"),
   issues: msg("Search issues"),

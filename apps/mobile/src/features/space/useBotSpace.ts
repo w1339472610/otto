@@ -92,32 +92,30 @@ export function useBotSpace(requestedEnvironmentId?: EnvironmentId | null): Mobi
   ): Promise<BotEarlierMessagesResult | null> => {
     if (environmentId === null) return null;
     setLoadingEarlierChannelId(input.channelId);
-    try {
-      const result = await runEarlier({ environmentId, input });
-      if (result._tag !== "Success") return null;
-      const fetched = result.value;
-      setEarlierByChannel((previous) => {
-        const existing = previous[input.channelId]?.messages ?? [];
-        const seen = new Set<number>();
-        const merged: BotMessage[] = [];
-        for (const message of [...fetched.messages, ...existing]) {
-          if (seen.has(message.seq)) continue;
-          seen.add(message.seq);
-          merged.push(message);
-        }
-        merged.sort((left, right) => left.seq - right.seq);
-        return {
-          ...previous,
-          [input.channelId]: {
-            messages: merged,
-            remaining: fetched.remaining,
-          },
-        };
-      });
-      return fetched;
-    } finally {
+    const result = await runEarlier({ environmentId, input }).finally(() => {
       setLoadingEarlierChannelId((current) => (current === input.channelId ? null : current));
-    }
+    });
+    if (result._tag !== "Success") return null;
+    const fetched = result.value;
+    setEarlierByChannel((previous) => {
+      const existing = previous[input.channelId]?.messages ?? [];
+      const seen = new Set<number>();
+      const merged: BotMessage[] = [];
+      for (const message of [...fetched.messages, ...existing]) {
+        if (seen.has(message.seq)) continue;
+        seen.add(message.seq);
+        merged.push(message);
+      }
+      merged.sort((left, right) => left.seq - right.seq);
+      return {
+        ...previous,
+        [input.channelId]: {
+          messages: merged,
+          remaining: fetched.remaining,
+        },
+      };
+    });
+    return fetched;
   };
 
   const snapshot = live.data === null ? null : mergeEarlierMessages(live.data, earlierByChannel);

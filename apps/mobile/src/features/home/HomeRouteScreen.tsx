@@ -1,3 +1,7 @@
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { uuidv4 } from "../../lib/uuid";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
 import { use } from "react";
@@ -56,9 +60,16 @@ export function HomeRouteScreen() {
   const projects = useProjects();
   // Stop rebuilding the streaming thread list while Thread covers Home.
   const visible = useHomeRouteVisible();
-  const threads = useLaunchingThreads(
+  const allThreads = useLaunchingThreads(
     useAtomValueWhileVisible(steadyNavigationThreadShellsAtom, visible),
   );
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const hideAssistantThreads =
+    !AsyncResult.isSuccess(preferences) || preferences.value.hideAssistantThreads !== false;
+  const threads = hideAssistantThreads
+    ? allThreads.filter((thread) => !thread.botOrigin && !String(thread.id).startsWith("bot:"))
+    : allThreads;
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const { savedConnectionsById } = useSavedRemoteConnections();
   const navigation = useNavigation();
@@ -180,17 +191,26 @@ export function HomeRouteScreen() {
           }}
           filter={{
             customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
-            items: buildHomeListFilterMenuItems(
+            items: [
               {
-                environments,
-                projects: projectFilterOptions,
-                selectedEnvironmentId,
-                selectedProjectKey,
-                onEnvironmentChange: setSelectedEnvironmentId,
-                onProjectChange: setSelectedProjectKey,
+                id: "hide-assistant-threads",
+                title: gt`Hide assistant threads`,
+                selected: hideAssistantThreads,
+                onPress: () =>
+                  void savePreferences({ hideAssistantThreads: !hideAssistantThreads }),
               },
-              m,
-            ),
+              ...buildHomeListFilterMenuItems(
+                {
+                  environments,
+                  projects: projectFilterOptions,
+                  selectedEnvironmentId,
+                  selectedProjectKey,
+                  onEnvironmentChange: setSelectedEnvironmentId,
+                  onProjectChange: setSelectedProjectKey,
+                },
+                m,
+              ),
+            ],
           }}
         />
 

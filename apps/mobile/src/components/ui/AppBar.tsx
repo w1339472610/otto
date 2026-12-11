@@ -157,7 +157,12 @@ export function AppBar(props: AppBarProps) {
   return (
     <>
       <NativeStackScreenOptions
-        optionsVersion={[props.optionsVersion, compactSearch ? menu : undefined, locale]}
+        optionsVersion={[
+          props.optionsVersion,
+          props.titleContent,
+          compactSearch ? menu : undefined,
+          locale,
+        ]}
         options={{
           headerShown: true,
           headerBackVisible:
@@ -167,6 +172,7 @@ export function AppBar(props: AppBarProps) {
             !(props.guardBack && props.onBack),
           ...(props.guardBack ? { gestureEnabled: false } : undefined),
           title: props.title,
+          ...(props.titleContent ? { headerTitle: () => props.titleContent } : {}),
           unstable_headerSubtitle: props.subtitle || undefined,
           ...(props.matchSearchSurface
             ? { contentStyle: { backgroundColor: themeVariables["--color-sheet-solid"] } }

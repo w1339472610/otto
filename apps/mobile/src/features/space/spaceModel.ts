@@ -1,7 +1,9 @@
 import type {
   BotAssistant,
+  BotAvatarEyes,
   BotAvatarShape,
   BotChannel,
+  BotChannelAvatar,
   BotChoiceCard,
   BotMessage,
   BotSnapshot,
@@ -9,14 +11,39 @@ import type {
   BotWorkStep,
 } from "@t3tools/contracts";
 
+import { defaultChannelInk } from "./botLook";
+
 export type SpaceRoomStatus = "working" | "waiting" | "idle";
+
+/** What a room shows as its avatar, resolved the same way as the desktop room face. */
+export type SpaceRoomAvatar =
+  | { readonly kind: "face"; readonly face: SpaceGroupFace }
+  | { readonly kind: "cluster"; readonly faces: readonly SpaceGroupFace[] }
+  | { readonly kind: "image"; readonly image: string }
+  | { readonly kind: "emoji"; readonly emoji: string; readonly ink: string }
+  | {
+      readonly kind: "glyph";
+      readonly label: string;
+      readonly ink: string | null;
+      readonly toneKey: string;
+    }
+  | { readonly kind: "hash" };
+
+export interface SpaceGroupFace {
+  readonly id: string;
+  readonly avatarShape?: BotAvatarShape | null;
+  readonly avatarInk?: string | null;
+  readonly avatarEyes?: BotAvatarEyes | null;
+  readonly avatarEmoji?: string | null;
+  readonly avatarImage?: string | null;
+}
 
 export interface SpaceRoomItem {
   readonly id: string;
   readonly kind: "dm" | "channel";
   readonly title: string;
   readonly assistantId: string | null;
-  readonly avatarShape: BotAvatarShape | null;
+  readonly avatar: SpaceRoomAvatar;
   readonly status: SpaceRoomStatus;
   readonly preview: string;
   readonly lastAtMs: number;
@@ -39,6 +66,8 @@ export interface SpaceMessageItem {
   readonly senderId: string;
   readonly senderName: string;
   readonly senderShape: BotAvatarShape | null;
+  readonly senderColor: string | null;
+  readonly senderEyes: BotAvatarEyes | null;
   readonly text: string;
   readonly mentionsUser: boolean;
   readonly createdAtMs: number;
@@ -58,6 +87,38 @@ export interface SpaceMessageItem {
     readonly lastTrailText: string | null;
   } | null;
   readonly choice: BotChoiceCard | null;
+  readonly reactions: NonNullable<BotMessage["reacts"]>;
+}
+
+export interface SpaceTaskItem {
+  readonly id: string;
+  readonly kind: "task" | "choice";
+  readonly taskId: string | null;
+  readonly channelId: string;
+  readonly roomTitle: string;
+  readonly seq: number | null;
+  readonly title: string;
+  readonly detail: string;
+  readonly routeLabel: string;
+  readonly doerId: string;
+  readonly doerName: string;
+  readonly doerShape: BotAvatarShape | null;
+  readonly doerColor: string | null;
+  readonly doerEyes: BotAvatarEyes | null;
+  readonly status: BotTask["status"] | "choice";
+  readonly archived: boolean;
+  readonly stepIndex: number | null;
+  readonly stepTotal: number | null;
+  readonly stepLabel: string | null;
+  readonly threadId: string | null;
+  readonly updatedAtMs: number;
+  readonly choice: BotChoiceCard | null;
+}
+
+export interface SpaceTaskGroups {
+  readonly needsYou: readonly SpaceTaskItem[];
+  readonly inProgress: readonly SpaceTaskItem[];
+  readonly settled: readonly SpaceTaskItem[];
 }
 
 function parseTimeMs(iso: string | undefined): number {
@@ -77,6 +138,72 @@ function summarizeText(raw: string): string {
 
 export function resolveChannelKind(channel: BotChannel): "dm" | "channel" {
   return channel.kind === "dm" || channel.assistantId !== undefined ? "dm" : "channel";
+}
+
+function spaceGroupFace(assistant: BotAssistant): SpaceGroupFace {
+  return {
+    id: assistant.id,
+    avatarShape: assistant.avatarShape ?? null,
+    avatarInk: assistant.avatarInk ?? null,
+    avatarEyes: assistant.avatarEyes ?? null,
+    avatarEmoji: assistant.avatarEmoji ?? null,
+    avatarImage: assistant.avatarImage ?? null,
+  };
+}
+
+export function isLobbySpaceChannel(channel: BotChannel): boolean {
+  return channel.id === "general" || channel.id === "ch-hall" || channel.name.trim() === "大厅";
+}
+
+export function resolveSpaceRoomAvatar(
+  channel: BotChannel,
+  assistantById: ReadonlyMap<string, BotAssistant>,
+): SpaceRoomAvatar {
+  const assistant = channel.assistantId ? assistantById.get(channel.assistantId) : undefined;
+  if (resolveChannelKind(channel) === "dm") {
+    return {
+      kind: "face",
+      face: assistant ? spaceGroupFace(assistant) : { id: channel.assistantId ?? channel.id },
+    };
+  }
+  const avatar: BotChannelAvatar | undefined = channel.avatar;
+  if (avatar?.kind === "image" && avatar.image.trim() !== "") {
+    return { kind: "image", image: avatar.image };
+  }
+  const toneKey = channel.id || channel.name;
+  if (avatar?.kind === "emoji" && avatar.emoji.trim() !== "") {
+    return {
+      kind: "emoji",
+      emoji: avatar.emoji,
+      ink: avatar.ink?.trim() || defaultChannelInk(toneKey),
+    };
+  }
+  const members = (channel.memberIds ?? [])
+    .filter((id) => id !== "me")
+    .map((id) => assistantById.get(id))
+    .filter((entry): entry is BotAssistant => entry !== undefined);
+  const cluster = (members.length > 0 ? members : [...assistantById.values()])
+    .slice(0, 4)
+    .map(spaceGroupFace);
+  if ((avatar?.kind === "cluster" || isLobbySpaceChannel(channel)) && cluster.length > 0) {
+    return cluster.length === 1
+      ? { kind: "face", face: cluster[0]! }
+      : { kind: "cluster", faces: cluster };
+  }
+  const firstChar = [...channel.name.trim()][0]?.toUpperCase() ?? "#";
+  if (avatar?.kind === "text") {
+    const text = avatar.text?.trim() ?? "";
+    return {
+      kind: "glyph",
+      label: text === "" ? firstChar : [...text].slice(0, 2).join(""),
+      ink: avatar.ink ?? null,
+      toneKey,
+    };
+  }
+  if (channel.name.trim() !== "") {
+    return { kind: "glyph", label: firstChar, ink: null, toneKey };
+  }
+  return { kind: "hash" };
 }
 
 export function mergeEarlierMessages(
@@ -220,7 +347,7 @@ export function deriveSpaceRooms(snapshot: BotSnapshot, query = ""): SpaceRoomSh
       kind,
       title,
       assistantId: assistant?.id ?? channel.assistantId ?? null,
-      avatarShape: assistant?.avatarShape ?? null,
+      avatar: resolveSpaceRoomAvatar(channel, assistantById),
       status,
       preview,
       lastAtMs,
@@ -245,6 +372,122 @@ export function deriveSpaceRooms(snapshot: BotSnapshot, query = ""): SpaceRoomSh
   const all = items.filter((item) => item.status === "idle");
 
   return { active, all };
+}
+
+export function deriveSpaceTasks(snapshot: BotSnapshot, query = ""): SpaceTaskGroups {
+  const assistantById = new Map<string, BotAssistant>(
+    snapshot.assistants.map((assistant) => [assistant.id, assistant]),
+  );
+  const channelById = new Map<string, BotChannel>(
+    snapshot.channels.map((channel) => [channel.id, channel]),
+  );
+  const roomTitleOf = (channelId: string) => {
+    const channel = channelById.get(channelId);
+    if (!channel) return channelId;
+    if (resolveChannelKind(channel) === "dm" && channel.assistantId) {
+      return assistantById.get(channel.assistantId)?.name ?? channel.name;
+    }
+    return channel.name;
+  };
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const matchesQuery = (haystack: string) =>
+    normalizedQuery.length === 0 || haystack.toLowerCase().includes(normalizedQuery);
+
+  const needsYou: SpaceTaskItem[] = [];
+  const inProgress: SpaceTaskItem[] = [];
+  const settled: SpaceTaskItem[] = [];
+
+  for (const task of snapshot.tasks) {
+    const doer = assistantById.get(task.doerId);
+    const requester = assistantById.get(task.requesterId);
+    const doerName = doer?.name ?? task.doerId;
+    const requesterName = requester?.name ?? task.requesterId;
+    const routeLabel = requesterName === doerName ? doerName : `${requesterName} → ${doerName}`;
+    const roomTitle = roomTitleOf(task.channelId);
+    const detail = task.step?.label ?? task.brief ?? "";
+    const item: SpaceTaskItem = {
+      id: `task:${task.id}`,
+      kind: "task",
+      taskId: task.id,
+      channelId: task.channelId,
+      roomTitle,
+      seq: task.recordSeq ?? null,
+      title: task.title,
+      detail,
+      routeLabel,
+      doerId: task.doerId,
+      doerName,
+      doerShape: doer?.avatarShape ?? null,
+      doerColor: doer?.avatarInk ?? null,
+      doerEyes: doer?.avatarEyes ?? null,
+      status: task.status,
+      archived: task.archived === true,
+      stepIndex: task.step?.index ?? null,
+      stepTotal: task.step?.total ?? null,
+      stepLabel: task.step?.label ?? null,
+      threadId: task.threadId ?? null,
+      updatedAtMs: parseTimeMs(task.endedAt ?? task.createdAt),
+      choice: null,
+    };
+    if (!matchesQuery(`${item.title} ${item.detail} ${item.routeLabel} ${item.roomTitle}`)) {
+      continue;
+    }
+    if (item.archived) {
+      settled.push(item);
+    } else if (
+      item.status === "running" ||
+      item.status === "queued" ||
+      item.status === "waiting_dependency"
+    ) {
+      inProgress.push(item);
+    } else {
+      needsYou.push(item);
+    }
+  }
+
+  for (const message of snapshot.messages) {
+    if (!message.choice || message.choice.answer !== undefined) continue;
+    const sender = assistantById.get(message.by);
+    const doerName = sender?.name ?? message.by;
+    const roomTitle = roomTitleOf(message.channelId);
+    const item: SpaceTaskItem = {
+      id: `choice:${message.channelId}:${message.seq}`,
+      kind: "choice",
+      taskId: null,
+      channelId: message.channelId,
+      roomTitle,
+      seq: message.seq,
+      title: message.choice.title,
+      detail: summarizeText(message.text),
+      routeLabel: doerName,
+      doerId: message.by,
+      doerName,
+      doerShape: sender?.avatarShape ?? null,
+      doerColor: sender?.avatarInk ?? null,
+      doerEyes: sender?.avatarEyes ?? null,
+      status: "choice",
+      archived: false,
+      stepIndex: null,
+      stepTotal: null,
+      stepLabel: null,
+      threadId: null,
+      updatedAtMs: parseTimeMs(message.createdAt),
+      choice: message.choice,
+    };
+    if (!matchesQuery(`${item.title} ${item.detail} ${item.routeLabel} ${item.roomTitle}`)) {
+      continue;
+    }
+    needsYou.push(item);
+  }
+
+  const byNewest = (left: SpaceTaskItem, right: SpaceTaskItem) =>
+    right.updatedAtMs - left.updatedAtMs;
+  needsYou.sort(byNewest);
+  inProgress.sort(byNewest);
+  settled.sort(byNewest);
+
+  return { needsYou, inProgress, settled };
 }
 
 export function deriveSpaceMessages(
@@ -287,6 +530,9 @@ export function deriveSpaceMessages(
         senderId: message.by,
         senderName: isUser ? "You" : (sender?.name ?? message.by),
         senderShape: sender?.avatarShape ?? null,
+        senderEyes: sender?.avatarEyes ?? null,
+        senderColor: sender?.avatarInk ?? null,
+        reactions: message.reacts ?? [],
         text: message.text,
         mentionsUser: !isUser && message.mentions.includes("user"),
         createdAtMs: parseTimeMs(message.createdAt),
@@ -318,8 +564,7 @@ export function formatSpaceRelativeTime(timestampMs: number, nowMs = Date.now())
   if (deltaMin < 60) return `${deltaMin}m`;
   const deltaHr = Math.floor(deltaMin / 60);
   if (deltaHr < 24) return `${deltaHr}h`;
-  const deltaDay = Math.floor(deltaHr / 24);
-  if (deltaDay < 7) return `${deltaDay}d`;
-  const date = new Date(timestampMs);
-  return `${date.getMonth() + 1}/${date.getDate()}`;
+  const deltaDays = Math.floor(deltaHr / 24);
+  if (deltaDays < 30) return `${deltaDays}d`;
+  return new Date(timestampMs).toLocaleDateString();
 }

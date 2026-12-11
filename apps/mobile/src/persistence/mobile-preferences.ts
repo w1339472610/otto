@@ -125,7 +125,18 @@ const ThreadProject = Schema.Struct({
 });
 const isThreadProject = Schema.is(ThreadProject);
 
+const SpaceRoomPreferences = Schema.Record(
+  Schema.String,
+  Schema.Struct({
+    pinned: Schema.Boolean,
+    dismissedAt: Schema.optional(Schema.Number),
+  }),
+);
+const isSpaceRoomPreferences = Schema.is(SpaceRoomPreferences);
+
 export interface Preferences {
+  readonly spaceRoomPreferences?: typeof SpaceRoomPreferences.Type;
+  readonly hideAssistantThreads?: boolean;
   readonly navigationTabOrder?: readonly string[];
   readonly hiddenNavigationTabs?: readonly string[];
   /** Whether pull requests or issues last held the tab bar slot they share. */
@@ -234,6 +245,8 @@ const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
+    spaceRoomPreferences?: typeof SpaceRoomPreferences.Type;
+    hideAssistantThreads?: boolean;
     navigationTabOrder?: readonly string[];
     hiddenNavigationTabs?: readonly string[];
     sharedSlotTab?: "pullRequests" | "issues";
@@ -285,6 +298,14 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
   } = {};
+
+  if (isSpaceRoomPreferences(parsed.spaceRoomPreferences)) {
+    preferences.spaceRoomPreferences = parsed.spaceRoomPreferences;
+  }
+
+  if (typeof parsed.hideAssistantThreads === "boolean") {
+    preferences.hideAssistantThreads = parsed.hideAssistantThreads;
+  }
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
     preferences.hiddenNavigationTabs = parsed.hiddenNavigationTabs.filter(

@@ -1,8 +1,18 @@
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { BotCommand, EnvironmentId } from "@t3tools/contracts";
+import * as Clipboard from "expo-clipboard";
+import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
-import { Platform, Pressable, TextInput, View, type ScrollViewInstance } from "react-native";
+import {
+  ActionSheetIOS,
+  Alert,
+  Platform,
+  Pressable,
+  TextInput,
+  View,
+  type ScrollViewInstance,
+} from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -19,9 +29,10 @@ import { useControlTheme } from "../../components/ui/useControlTheme";
 import { uuidv4 } from "../../lib/uuid";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { openSettings } from "../settings/settings-navigation";
-import { BotFaceIcon } from "./BotFaceIcon";
+import { BotFaceIcon, SpaceRoomAvatarView } from "./BotFaceIcon";
 import {
   deriveSpaceMessages,
+  resolveSpaceRoomAvatar,
   latestChannelSeq,
   resolveChannelKind,
   type SpaceMessageItem,
@@ -39,15 +50,33 @@ function SpaceMessageRow(props: {
   readonly onAnswerChoice: (seq: number, answer: string) => void;
   readonly onStopTurn: (seq: number) => void;
   readonly onOpenThread: (threadId: string) => void;
+  readonly onLongPress: (item: SpaceMessageItem) => void;
 }) {
   const gt = useGT();
   const { item } = props;
 
   if (item.isUser) {
     return (
-      <View className="max-w-[82%] self-end rounded-[18px] rounded-br-[6px] bg-user-bubble px-3.5 py-2.5">
-        <Text className="text-[14px] leading-[21px] text-user-bubble-foreground">{item.text}</Text>
-      </View>
+      <Pressable
+        onLongPress={() => {
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          props.onLongPress(item);
+        }}
+        className="max-w-[82%] self-end rounded-[18px] rounded-br-[6px] bg-user-bubble px-3.5 py-2.5 active:opacity-85"
+      >
+        <Text className="text-[14.5px] leading-[21px] text-user-bubble-foreground">
+          {item.text}
+        </Text>
+        {item.reactions.length > 0 ? (
+          <View className="mt-1 flex-row flex-wrap gap-2">
+            {item.reactions.map((reaction) => (
+              <Text key={reaction.word} className="text-xs text-user-bubble-foreground">
+                {reaction.word} {reaction.who.length}
+              </Text>
+            ))}
+          </View>
+        ) : null}
+      </Pressable>
     );
   }
 
@@ -59,10 +88,24 @@ function SpaceMessageRow(props: {
         : 0.35;
 
   return (
-    <View className="max-w-[96%] gap-2">
-      <View className="flex-row items-center gap-1.5">
-        <BotFaceIcon shape={item.senderShape} size={17} />
-        <Text className="text-[12px] font-t3-medium text-foreground-muted">{item.senderName}</Text>
+    <Pressable
+      onLongPress={() => {
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        props.onLongPress(item);
+      }}
+      className="max-w-[96%] gap-2 active:opacity-90"
+    >
+      <View className="flex-row items-center gap-2">
+        <BotFaceIcon
+          seed={item.senderId}
+          shape={item.senderShape}
+          color={item.senderColor}
+          eyes={item.senderEyes}
+          size={22}
+        />
+        <Text className="text-[12.5px] font-t3-medium text-foreground-muted">
+          {item.senderName}
+        </Text>
         {item.mentionsUser ? (
           <View className="rounded-md bg-warning/15 px-1.5 py-0.5">
             <Text className="text-[11px] font-t3-semibold text-warning-foreground">@我</Text>
@@ -72,7 +115,7 @@ function SpaceMessageRow(props: {
       </View>
 
       {item.text.trim().length > 0 ? (
-        <Text className="pl-0.5 text-[14px] leading-[22px] text-foreground">
+        <Text className="pl-0.5 text-[14.5px] leading-[22px] text-foreground">
           {item.mentionsUser
             ? (() => {
                 const nodes: Array<string | React.ReactElement> = [];
@@ -100,8 +143,20 @@ function SpaceMessageRow(props: {
         <Text className="pl-0.5 text-[13px] text-foreground-muted">{item.statusText}</Text>
       ) : null}
 
+      {item.reactions.length > 0 ? (
+        <View className="flex-row flex-wrap gap-1.5">
+          {item.reactions.map((reaction) => (
+            <View key={reaction.word} className="rounded-full bg-primary/10 px-2.5 py-1">
+              <Text className="text-xs text-primary">
+                {reaction.word} {reaction.who.length}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+
       {item.task ? (
-        <View className="gap-1.5 rounded-[14px] border border-border bg-grouped-card px-3.5 py-3">
+        <View className="gap-1.5 rounded-[16px] border border-border bg-grouped-card px-3.5 py-3">
           <View className="flex-row items-center justify-between gap-2">
             <Text className="flex-1 text-[11.5px] text-foreground-muted" numberOfLines={1}>
               {item.task.routeLabel}
@@ -112,7 +167,7 @@ function SpaceMessageRow(props: {
                 : item.task.status}
             </Text>
           </View>
-          <Text className="text-[13.5px] font-t3-semibold text-foreground">{item.task.title}</Text>
+          <Text className="text-[14px] font-t3-semibold text-foreground">{item.task.title}</Text>
           {item.task.status === "running" ? (
             <View className="h-[2.5px] overflow-hidden rounded-full bg-border">
               <View
@@ -146,7 +201,7 @@ function SpaceMessageRow(props: {
                   onPress={() => props.onOpenThread(item.task!.threadId!)}
                   className="active:opacity-60"
                 >
-                  <Text className="text-[12px] font-t3-medium text-foreground">
+                  <Text className="text-[12px] font-t3-semibold text-primary">
                     {gt`View thread ›`}
                   </Text>
                 </Pressable>
@@ -183,15 +238,15 @@ function SpaceMessageRow(props: {
                   onPress={() => props.onAnswerChoice(item.seq, answerValue)}
                   className={
                     prominent
-                      ? "rounded-full bg-prominent-action px-3.5 py-2 active:opacity-75"
+                      ? "rounded-full border border-primary/30 bg-primary/15 px-3.5 py-2 active:opacity-75"
                       : "rounded-full border border-border bg-grouped-card px-3.5 py-2 active:opacity-75"
                   }
                 >
                   <Text
                     className={
                       prominent
-                        ? "text-[12.5px] font-t3-medium text-prominent-action-foreground"
-                        : "text-[12.5px] font-t3-medium text-foreground"
+                        ? "text-[13px] font-t3-semibold text-primary"
+                        : "text-[13px] font-t3-medium text-foreground"
                     }
                   >
                     {option.label}
@@ -202,7 +257,7 @@ function SpaceMessageRow(props: {
           </View>
         )
       ) : null}
-    </View>
+    </Pressable>
   );
 }
 
@@ -229,6 +284,12 @@ export function SpaceRoomRouteScreen({ route }: StaticScreenProps<SpaceRoomParam
     isDm && channel?.assistantId
       ? space.snapshot?.assistants.find((item) => item.id === channel.assistantId)
       : undefined;
+  const assistantById = new Map(
+    (space.snapshot?.assistants ?? []).map((assistant) => [assistant.id, assistant]),
+  );
+  const roomAvatar = channel
+    ? resolveSpaceRoomAvatar(channel, assistantById)
+    : { kind: "hash" as const };
   const title = dmAssistant?.name ?? channel?.name ?? gt`Space`;
   const messages = space.snapshot ? deriveSpaceMessages(space.snapshot, channelId) : [];
   const olderCount = space.snapshot?.olderMessageCounts?.[channelId] ?? 0;
@@ -285,6 +346,90 @@ export function SpaceRoomRouteScreen({ route }: StaticScreenProps<SpaceRoomParam
     );
   };
 
+  const handleMessageLongPress = (item: SpaceMessageItem) => {
+    const actions: Array<{
+      readonly label: string;
+      readonly destructive?: boolean;
+      readonly onPress: () => void;
+    }> = [];
+
+    const runAction = async (input: BotCommand) => {
+      const error = await space.command(input);
+      if (error) setActionError(error);
+    };
+    for (const word of ["👍", "❤️", "🎉"]) {
+      actions.push({
+        label: word,
+        onPress: () => void runAction({ type: "toggleReaction", channelId, seq: item.seq, word }),
+      });
+    }
+    if (item.text.trim().length > 0) {
+      actions.push({
+        label: gt`Copy message`,
+        onPress: () => void Clipboard.setStringAsync(item.text),
+      });
+      actions.push({
+        label: gt`Quote reply`,
+        onPress: () => {
+          const excerpt = item.text.trim().split("\n")[0]?.slice(0, 80) ?? "";
+          setDraft((current) => `${current ? `${current}\n` : ""}> ${excerpt}\n`);
+        },
+      });
+    }
+    if (item.task?.threadId) {
+      actions.push({
+        label: gt`View thread`,
+        onPress: () => handleOpenThread(item.task!.threadId!),
+      });
+    }
+    if (item.working) {
+      actions.push({
+        label: gt`Stop`,
+        destructive: true,
+        onPress: () => void handleStopTurn(item.seq),
+      });
+    }
+    if (item.isUser) {
+      actions.push({
+        label: gt`Recall message`,
+        destructive: true,
+        onPress: () => void runAction({ type: "recallMessage", channelId, seq: item.seq }),
+      });
+    }
+    actions.push({
+      label: gt`Delete message`,
+      destructive: true,
+      onPress: () => void runAction({ type: "deleteMessage", channelId, seq: item.seq }),
+    });
+
+    const destructiveIndices = actions.flatMap((action, index) =>
+      action.destructive ? [index] : [],
+    );
+    if (Platform.OS === "ios") {
+      ActionSheetIOS.showActionSheetWithOptions(
+        {
+          title: item.senderName,
+          options: [...actions.map((action) => action.label), gt`Cancel`],
+          cancelButtonIndex: actions.length,
+          destructiveButtonIndex: destructiveIndices,
+        },
+        (buttonIndex) => {
+          actions[buttonIndex]?.onPress();
+        },
+      );
+      return;
+    }
+
+    Alert.alert(item.senderName, undefined, [
+      ...actions.map((action) => ({
+        text: action.label,
+        ...(action.destructive ? { style: "destructive" as const } : {}),
+        onPress: action.onPress,
+      })),
+      { text: gt`Cancel`, style: "cancel" },
+    ]);
+  };
+
   const mentionAssistants = space.snapshot?.assistants ?? [];
   const composerBottomGap = Math.max(insets.bottom, 12);
 
@@ -293,6 +438,17 @@ export function SpaceRoomRouteScreen({ route }: StaticScreenProps<SpaceRoomParam
       <View className="flex-1 bg-screen">
         <AppBar
           title={title}
+          titleContent={
+            <GlassSurface className="max-w-[220px] flex-row items-center gap-2 rounded-full px-3 py-1.5">
+              <SpaceRoomAvatarView avatar={roomAvatar} size={24} />
+              <Text
+                className="shrink text-[13.5px] font-t3-semibold text-foreground"
+                numberOfLines={1}
+              >
+                {title}
+              </Text>
+            </GlassSurface>
+          }
           onBack={() => navigation.goBack()}
           hideBottomBorder
           actions={[
@@ -312,7 +468,7 @@ export function SpaceRoomRouteScreen({ route }: StaticScreenProps<SpaceRoomParam
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             paddingTop: topInset + 10,
-            paddingBottom: composerBottomGap + 88,
+            paddingBottom: composerBottomGap + 92,
             paddingHorizontal: 16,
             gap: 18,
             flexGrow: 1,
@@ -360,6 +516,7 @@ export function SpaceRoomRouteScreen({ route }: StaticScreenProps<SpaceRoomParam
                 onAnswerChoice={(seq, answer) => void handleAnswerChoice(seq, answer)}
                 onStopTurn={(seq) => void handleStopTurn(seq)}
                 onOpenThread={handleOpenThread}
+                onLongPress={handleMessageLongPress}
               />
             ))
           )}
@@ -386,11 +543,17 @@ export function SpaceRoomRouteScreen({ route }: StaticScreenProps<SpaceRoomParam
                     setDraft((current) => `${current}@${assistant.name} `);
                     setMentionsOpen(false);
                   }}
-                  className="flex-row items-center justify-between rounded-[12px] px-3 py-2 active:bg-row-hover"
+                  className="flex-row items-center justify-between rounded-[12px] px-3 py-2.5 active:bg-row-hover"
                 >
-                  <View className="flex-row items-center gap-2">
-                    <BotFaceIcon shape={assistant.avatarShape} size={17} />
-                    <Text className="text-[13px] font-t3-medium text-foreground">
+                  <View className="flex-row items-center gap-2.5">
+                    <BotFaceIcon
+                      seed={assistant.id}
+                      shape={assistant.avatarShape}
+                      color={assistant.avatarInk}
+                      eyes={assistant.avatarEyes}
+                      size={22}
+                    />
+                    <Text className="text-[13.5px] font-t3-medium text-foreground">
                       @{assistant.name}
                     </Text>
                   </View>
@@ -408,16 +571,16 @@ export function SpaceRoomRouteScreen({ route }: StaticScreenProps<SpaceRoomParam
           ) : null}
 
           <GlassSurface
-            className="flex-row items-center gap-1.5 rounded-full py-1 pl-2 pr-1.5"
+            className="flex-row items-center gap-1.5 rounded-full py-1.5 pl-2.5 pr-1.5"
             style={{ borderRadius: 999 }}
           >
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={gt`Mention assistant`}
               onPress={() => setMentionsOpen((open) => !open)}
-              className="h-8 w-8 items-center justify-center rounded-full active:bg-row-hover"
+              className="h-9 w-9 items-center justify-center rounded-full active:bg-row-hover"
             >
-              <Text className="text-[15px] font-t3-medium text-foreground-muted">@</Text>
+              <Text className="text-[16px] font-t3-medium text-foreground-muted">@</Text>
             </Pressable>
 
             <TextInput
@@ -426,7 +589,7 @@ export function SpaceRoomRouteScreen({ route }: StaticScreenProps<SpaceRoomParam
               placeholder={gt`Message or @mention…`}
               placeholderTextColor={colors["--color-placeholder"]}
               multiline
-              className="max-h-24 min-h-[34px] flex-1 py-1.5 text-[14px] text-foreground"
+              className="max-h-24 min-h-[36px] flex-1 py-1.5 text-[15px] text-foreground"
             />
 
             <Pressable
@@ -434,13 +597,13 @@ export function SpaceRoomRouteScreen({ route }: StaticScreenProps<SpaceRoomParam
               accessibilityLabel={gt`Send`}
               disabled={!draft.trim() || sending}
               onPress={() => void handleSend()}
-              className="h-[34px] w-[34px] items-center justify-center rounded-full bg-prominent-action active:opacity-75"
+              className="h-9 w-9 items-center justify-center rounded-full bg-primary active:opacity-75"
               style={{ opacity: !draft.trim() || sending ? 0.35 : 1 }}
             >
               <SymbolView
                 name="arrow.up"
                 size={15}
-                tintColor={colors["--color-prominent-action-foreground"]}
+                tintColor={colors["--color-primary-foreground"]}
               />
             </Pressable>
           </GlassSurface>

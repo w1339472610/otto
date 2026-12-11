@@ -82,6 +82,7 @@ function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
   const stored = Atom.make(initialWorkspaceTabsState(selectedTab));
   const scrollOffsets: Record<WorkspaceSearchTab, number> = {
     space: 0,
+    tasks: 0,
     threads: 0,
     pullRequests: 0,
     issues: 0,

@@ -1,0 +1,90 @@
+import type { BotAvatarShape } from "@t3tools/contracts";
+
+const BLOUB_PALETTE = [
+  "#9a74f7",
+  "#36c78c",
+  "#f08324",
+  "#e64a94",
+  "#fbbf24",
+  "#60a5fa",
+  "#34d399",
+  "#94a3b8",
+  "#c084fc",
+  "#38bdf8",
+  "#fb7185",
+  "#a3e635",
+] as const;
+
+const BLOUB_VARIANTS: ReadonlyArray<BotAvatarShape> = [
+  "blob",
+  "squircle",
+  "capsule",
+  "orb",
+  "pillow",
+  "cat",
+  "ghost",
+  "bot",
+  "star",
+  "clover",
+];
+
+const SEED_PRESETS: Readonly<
+  Record<string, { readonly ink: string; readonly variant: BotAvatarShape }>
+> = {
+  lead: { ink: "#9a74f7", variant: "blob" },
+  research: { ink: "#36c78c", variant: "squircle" },
+  dev: { ink: "#f08324", variant: "capsule" },
+  social: { ink: "#e64a94", variant: "orb" },
+  pm: { ink: "#fbbf24", variant: "pillow" },
+  ops: { ink: "#34d399", variant: "blob" },
+  mac: { ink: "#94a3b8", variant: "pillow" },
+  report: { ink: "#60a5fa", variant: "pillow" },
+  content: { ink: "#c084fc", variant: "orb" },
+  qa: { ink: "#38bdf8", variant: "squircle" },
+};
+
+/** Channel tiles without a custom ink fall back to one of these, picked the way desktop picks. */
+const CHANNEL_TONES: ReadonlyArray<readonly [string, string]> = [
+  ["#4b8f48", "#2f6b33"],
+  ["#7c5988", "#583c63"],
+  ["#5668c9", "#3b4999"],
+  ["#c78532", "#985f1b"],
+  ["#2d8b8b", "#1d6464"],
+  ["#b85175", "#893453"],
+];
+
+function hashSeed(seed: string): number {
+  let hash = 0;
+  for (const char of seed) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return hash;
+}
+
+function isBloubVariant(value: string | null | undefined): value is BotAvatarShape {
+  return BLOUB_VARIANTS.some((variant) => variant === value);
+}
+
+/** A stable ink and silhouette for an assistant, resolved exactly as the desktop resolves it. */
+export function resolveBotLook(
+  seed: string,
+  color?: string | null,
+  shape?: BotAvatarShape | null,
+): { readonly ink: string; readonly variant: BotAvatarShape } {
+  const preset = SEED_PRESETS[seed];
+  const hash = hashSeed(seed);
+  const customInk = color && color.trim() !== "" ? color.trim() : undefined;
+  const ink = customInk ?? preset?.ink ?? BLOUB_PALETTE[hash % BLOUB_PALETTE.length]!;
+  const variant = isBloubVariant(shape)
+    ? shape
+    : (preset?.variant ?? BLOUB_VARIANTS[(hash >>> 3) % BLOUB_VARIANTS.length] ?? "pillow");
+  return { ink, variant };
+}
+
+/** A channel tile that names no ink gets a palette colour, picked the way desktop picks it. */
+export function defaultChannelInk(seed: string): string {
+  return BLOUB_PALETTE[hashSeed(seed) % BLOUB_PALETTE.length]!;
+}
+
+/** The two ends of a letter tile's gradient, for a channel that names no ink of its own. */
+export function channelTone(seed: string): readonly [string, string] {
+  return CHANNEL_TONES[hashSeed(seed) % CHANNEL_TONES.length]!;
+}

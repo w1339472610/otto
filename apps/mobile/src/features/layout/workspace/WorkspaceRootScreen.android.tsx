@@ -16,6 +16,7 @@ import { HomeRouteScreen } from "../../home/HomeRouteScreen";
 import { PullRequestsScreen } from "../../pull-requests/PullRequestsScreen";
 import { ListSearchToolbar } from "./ListSearchToolbar.android";
 import { IssuesScreen } from "../../issues/IssuesScreen";
+import { SpaceTasksScreen } from "../../space/SpaceTasksScreen";
 import { SpaceScreen } from "../../space/SpaceScreen";
 import { useAdaptiveWorkspaceLayout } from "../AdaptiveWorkspaceLayout";
 import { WorkspaceSettledContentWidthContext } from "../workspace-content-width";
@@ -101,6 +102,8 @@ function WorkspaceRoot() {
       ) : (
         <SpaceScreen />
       )
+    ) : tab === "tasks" ? (
+      <SpaceTasksScreen />
     ) : tab === "threads" ? (
       <HomeRouteScreen />
     ) : tab === "usage" || tab === "workflows" ? (

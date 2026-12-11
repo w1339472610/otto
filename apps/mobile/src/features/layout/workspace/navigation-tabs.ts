@@ -25,6 +25,7 @@ export const WORKSPACE_TAB_LABELS = {
 };
 
 export const NAVIGATION_TAB_ICONS = {
+  tasks: "checkmark.circle",
   space: "bubble.left.and.bubble.right",
   threads: "text.bubble",
   pullRequests: PullRequestGlyph.pullRequest,
