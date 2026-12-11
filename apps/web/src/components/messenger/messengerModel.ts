@@ -394,6 +394,10 @@ export function speakerName(space: MxSpace, by: string, userName: string): strin
   return assistantOf(space, by)?.name ?? by;
 }
 
+export function roomMessage(space: MxSpace, roomId: string, seq: number): MxMessage | undefined {
+  return space.messages.find((message) => message.roomId === roomId && message.seq === seq);
+}
+
 export function roomMessages(space: MxSpace, roomId: string, thread?: number): MxMessage[] {
   return space.messages
     .filter((message) => message.roomId === roomId && message.superseded !== true)

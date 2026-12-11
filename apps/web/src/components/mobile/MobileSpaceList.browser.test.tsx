@@ -171,8 +171,9 @@ it("keeps the 3-tab liquid glass dock centered and stable across Messages, Tasks
   const tasksRect = nav.element().getBoundingClientRect();
   expect(tasksRect.left).toBe(spaceRect.left);
   expect(tasksRect.width).toBe(spaceRect.width);
-  const slidingIndicator = nav.element().querySelector(".mobile-dock-indicator-slide");
-  expect(slidingIndicator).not.toBeNull();
+  const indicator = nav.element().querySelector<HTMLElement>(".mobile-glass-active-pill");
+  expect(indicator?.style.transform).toBe("translateX(100%)");
+  expect(getComputedStyle(indicator!).transitionProperty).toContain("transform");
 
   await screen.rerender(<MobileTabDock activeTab="sessions" sessionsWorking />);
   const sessionsRect = nav.element().getBoundingClientRect();

@@ -82,3 +82,30 @@ describe("keybindings update toast", () => {
     });
   });
 });
+
+it("does not toast unsupported commands, but still warns about invalid entries", () => {
+  const controller = createKeybindingsUpdateToastController({});
+  const event = keybindingsUpdated([]);
+  if (event.type !== "keybindingsUpdated") throw new Error("Expected update");
+  const unsupported = {
+    kind: "keybindings.unsupported-command" as const,
+    index: 0,
+    command: "future.command",
+    message: "Command not supported by this server version.",
+  };
+  expect(
+    controller.handle({ ...event, payload: { ...event.payload, issues: [unsupported] } }),
+  ).not.toMatchObject({ _tag: "InvalidConfiguration" });
+  expect(
+    controller.handle({
+      ...event,
+      payload: {
+        ...event.payload,
+        issues: [
+          unsupported,
+          { kind: "keybindings.invalid-entry", index: 1, message: "Invalid shortcut" },
+        ],
+      },
+    }),
+  ).toEqual({ _tag: "InvalidConfiguration", message: "Invalid shortcut" });
+});

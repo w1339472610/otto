@@ -3,10 +3,10 @@ import { useSyncExternalStore } from "react";
 export type MobileSettingsView = "list" | "detail";
 export type MobileDockTab = "space" | "tasks" | "sessions";
 
-export interface MobileDockTransition {
-  readonly fromTab: MobileDockTab;
-  readonly toTab: MobileDockTab;
-  readonly seq: number;
+export interface MobileDockStatus {
+  readonly spaceBadge: number;
+  readonly tasksBadge: number;
+  readonly sessionsWorking: boolean;
 }
 
 const PINNED_ROOMS_STORAGE_KEY = "t3code:mobile:pinned-rooms";
@@ -16,7 +16,7 @@ interface MobileNavState {
   readonly settingsView: MobileSettingsView;
   readonly pinnedRoomIds: ReadonlyArray<string>;
   readonly dismissedRooms: Readonly<Record<string, number>>;
-  readonly dockTransition: MobileDockTransition | null;
+  readonly dockStatus: MobileDockStatus;
 }
 
 function readStoredPinnedRoomIds(): ReadonlyArray<string> {
@@ -73,7 +73,7 @@ let state: MobileNavState = {
   settingsView: "detail",
   pinnedRoomIds: readStoredPinnedRoomIds(),
   dismissedRooms: readStoredDismissedRooms(),
-  dockTransition: null,
+  dockStatus: { spaceBadge: 0, tasksBadge: 0, sessionsWorking: false },
 };
 
 const listeners = new Set<() => void>();
@@ -150,19 +150,20 @@ export function useMobileDismissedRooms(): Readonly<Record<string, number>> {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot).dismissedRooms;
 }
 
-export function recordMobileDockTransition(fromTab: MobileDockTab, toTab: MobileDockTab): void {
-  if (fromTab === toTab) return;
-  state = {
-    ...state,
-    dockTransition: {
-      fromTab,
-      toTab,
-      seq: (state.dockTransition?.seq ?? 0) + 1,
-    },
-  };
+export function setMobileDockStatus(status: Partial<MobileDockStatus>): void {
+  const current = state.dockStatus;
+  const next = { ...current, ...status };
+  if (
+    current.spaceBadge === next.spaceBadge &&
+    current.tasksBadge === next.tasksBadge &&
+    current.sessionsWorking === next.sessionsWorking
+  ) {
+    return;
+  }
+  state = { ...state, dockStatus: next };
   emit();
 }
 
-export function useMobileDockTransition(): MobileDockTransition | null {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot).dockTransition;
+export function useMobileDockStatus(): MobileDockStatus {
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot).dockStatus;
 }

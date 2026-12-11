@@ -385,6 +385,13 @@ it("renders pinned messages in a collapsible block that jumps to the original me
     },
   ];
 
+  const settledTask = makeTask({
+    id: "t-settled-for-pin-order",
+    title: "整理发布记录",
+    status: "done",
+    archived: true,
+  });
+
   await using screen = await render(
     <SharedTooltipProvider>
       <div className="mx-root" style={{ width: 280 }}>
@@ -395,7 +402,7 @@ it("renders pinned messages in a collapsible block that jumps to the original me
           runningTopics={[]}
           queuedTopics={[]}
           completedTopics={[]}
-          settledTopics={[]}
+          settledTopics={[makeTopic(settledTask, 50)]}
           pinnedMessages={pinnedMessages}
           userName="测试用户"
           mode="popover"
@@ -403,11 +410,20 @@ it("renders pinned messages in a collapsible block that jumps to the original me
           onFocusMessage={onFocusMessage}
           onUnpinMessage={onUnpinMessage}
           onDismissPopover={onDismissPopover}
+          onToggleTimeline={vi.fn()}
+          onToggleSummary={vi.fn()}
+          onToggleMedia={vi.fn()}
         />
       </div>
     </SharedTooltipProvider>,
     { router: false },
   );
+
+  // Pinned messages section sits at the very bottom after settled and drawer actions.
+  const sectionFirstLabels = [...screen.container.querySelectorAll(".mx-fc-sec")].map(
+    (section) => section.querySelector(".mx-fc-label")?.textContent,
+  );
+  expect(sectionFirstLabels).toStrictEqual(["当前无待办", "已收尾", "话题脉络", "置顶消息"]);
 
   // Collapsed by default.
   const pinToggle = screen.getByRole("button", { name: "置顶消息 2" });

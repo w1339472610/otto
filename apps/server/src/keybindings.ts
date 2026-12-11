@@ -1,5 +1,6 @@
 import {
   KeybindingRule,
+  TrimmedNonEmptyString,
   KeybindingsConfigError,
   KeybindingShortcut,
   KeybindingWhenNode,
@@ -175,6 +176,9 @@ function encodeWhenAst(node: KeybindingWhenNode): string {
 const RawKeybindingsEntries = fromLenientJson(Schema.Array(Schema.Unknown));
 const RawKeybindingsEntriesPrettyJson = fromJsonStringPretty(Schema.Array(Schema.Unknown));
 const decodeKeybindingRuleExit = Schema.decodeUnknownExit(KeybindingRule);
+const decodeCompatibleKeybindingRuleExit = Schema.decodeUnknownExit(
+  Schema.Struct({ ...KeybindingRule.fields, command: TrimmedNonEmptyString }),
+);
 const decodeResolvedKeybindingFromConfigExit = Schema.decodeExit(ResolvedKeybindingFromConfig);
 const decodeRawKeybindingsEntriesExit = Schema.decodeUnknownExit(RawKeybindingsEntries);
 const encodeRawKeybindingsEntriesPrettyJson = Schema.encodeEffect(RawKeybindingsEntriesPrettyJson);
@@ -356,6 +360,22 @@ const make = Effect.gen(function* () {
     for (const [index, entry] of decodedEntries.value.entries()) {
       const decodedRule = decodeKeybindingRuleExit(entry);
       if (decodedRule._tag === "Failure") {
+        const compatible = decodeCompatibleKeybindingRuleExit(entry);
+        if (
+          compatible._tag === "Success" &&
+          parseKeybindingShortcut(compatible.value.key) !== null &&
+          (compatible.value.when === undefined ||
+            parseKeybindingWhenExpression(compatible.value.when) !== null)
+        ) {
+          issues.push({
+            kind: "keybindings.unsupported-command",
+            index,
+            command: compatible.value.command,
+            message:
+              "Command not supported by this server version. Check the command name or update the server.",
+          });
+          continue;
+        }
         const detail = Cause.pretty(decodedRule.cause);
         issues.push(invalidEntryIssue(index, detail));
         yield* Effect.logWarning("ignoring invalid keybinding entry", {

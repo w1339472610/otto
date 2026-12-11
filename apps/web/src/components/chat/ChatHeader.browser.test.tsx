@@ -24,7 +24,7 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
 import { render, stubGlobal } from "../../../test/render";
 import { ChatHeader } from "./ChatHeader";
 
-function header(title: string) {
+function header(title: string, options: { isMobile?: boolean } = {}) {
   return (
     <>
       <ChatHeader
@@ -36,6 +36,7 @@ function header(title: string) {
         parentThreadLink={null}
         onOpenThread={() => {}}
         rightPanelOpen={false}
+        isMobile={options.isMobile === true}
         onNewThreadInProject={() => {}}
       />
       <div tabIndex={0}>Outside rename</div>
@@ -79,6 +80,20 @@ it("opens the thread menu on a desktop title click without waiting", async () =>
   await using screen = await render(header("New thread"));
   await screen.getByRole("button", { name: "Thread actions for New thread" }).click();
   expect(openMenu).toHaveBeenCalledOnce();
+});
+
+it("hides the mobile title and opens the more menu", async () => {
+  openMenu.mockClear();
+  using _bridge = stubGlobal("desktopBridge", {});
+  await using screen = await render(header("New thread", { isMobile: true }));
+  expect(document.body).not.toHaveTextContent("New thread");
+  const more = screen.getByRole("button", { name: "More" });
+  await more.click();
+  expect(openMenu).toHaveBeenCalledOnce();
+  const position = openMenu.mock.calls[0]?.[0] as { x: number; y: number };
+  const rect = more.element().getBoundingClientRect();
+  expect(position.x).toBe(rect.left);
+  expect(position.y).toBe(rect.bottom + 4);
 });
 
 it("keeps the Escape that cancels a rename from also reaching window shortcuts", async () => {

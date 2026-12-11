@@ -43,6 +43,7 @@ import { useNow } from "./messengerHooks";
 import {
   ME,
   roomLatestSeq,
+  roomMessage,
   spaceTasks,
   splitAttachments,
   type MxActions,
@@ -425,7 +426,7 @@ export function MessengerPage(props: {
   });
   const replyTo =
     space !== null && reply !== null && reply.room === room?.id && reply.seq !== null
-      ? (space.messages.find((message) => message.seq === reply.seq) ?? null)
+      ? (roomMessage(space, reply.room, reply.seq) ?? null)
       : null;
   const topicVisible = (panel === "thread" || panel === "chain") && !hidden && !sidebarIsMobile;
   useTopicSidebarFold({
@@ -548,9 +549,7 @@ export function MessengerPage(props: {
     },
     replyTo(roomId, seq) {
       if (seq !== null && space !== null) {
-        const target = space.messages.find(
-          (message) => message.roomId === roomId && message.seq === seq,
-        );
+        const target = roomMessage(space, roomId, seq);
         const isTopicMessage =
           target !== undefined &&
           (target.thread !== undefined ||

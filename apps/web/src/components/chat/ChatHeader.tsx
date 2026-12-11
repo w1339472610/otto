@@ -17,7 +17,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, EllipsisIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -66,6 +66,7 @@ interface ChatHeaderProps {
   onOpenThread: (threadId: ThreadId) => void;
   rightPanelOpen: boolean;
   hideRightPanelInset?: boolean;
+  isMobile?: boolean;
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
@@ -93,6 +94,7 @@ export const ChatHeader = memo(function ChatHeader({
   onOpenThread,
   rightPanelOpen,
   hideRightPanelInset = false,
+  isMobile = false,
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
@@ -258,6 +260,10 @@ export const ChatHeader = memo(function ChatHeader({
     }
     openMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
   };
+  const openMenuFromMoreButton = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    openMenu({ x: rect.left, y: rect.bottom + 4 }, contextMenuSourceOf(event));
+  };
   const handleRenameKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
@@ -270,6 +276,31 @@ export const ChatHeader = memo(function ChatHeader({
       titleButtonRef.current?.focus({ preventScroll: true });
     }
   };
+  if (isMobile) {
+    return (
+      <div
+        className="flex min-w-0 flex-1 items-center justify-end pr-1"
+        onContextMenu={handleHeaderContextMenu}
+      >
+        {isServerThread ? (
+          <SharedTooltipTrigger
+            render={
+              <button
+                type="button"
+                aria-label={gt`More`}
+                aria-haspopup="menu"
+                onClick={openMenuFromMoreButton}
+                className="mobile-glass-circle flex size-9 shrink-0 items-center justify-center rounded-full text-foreground transition-transform active:scale-95"
+              />
+            }
+            label={gt`Thread actions`}
+          >
+            <EllipsisIcon className="size-5" />
+          </SharedTooltipTrigger>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <div
       ref={breadcrumbContainerRef}

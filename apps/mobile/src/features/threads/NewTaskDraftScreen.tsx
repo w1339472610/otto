@@ -506,7 +506,9 @@ export function NewTaskDraftScreen(props: {
     const selection = resolveDraftProjectSelection(
       selectedProjectKey,
       projects,
-      pickableProjectGroups(projectScopes),
+      pickableProjectGroups(projectScopes, {
+        includeBotWorkspaces: saved?.hideBotWorkspaces !== false,
+      }),
       {
         incomingShareId: props.incomingShareId,
         pickerClosed: initialPickerRef.current === "open" && isFocused,

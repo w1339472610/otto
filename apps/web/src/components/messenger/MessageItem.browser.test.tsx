@@ -1262,7 +1262,7 @@ it("highlights @我 inline inside assistant markdown replies and marks the bubbl
   expect(screen.container.querySelector("code")?.textContent).toBe("@我");
 });
 
-it("hides the desktop hover bar on mobile and opens the bottom action sheet on touch long press", async () => {
+it("hides the desktop hover bar on mobile and opens the bottom action sheet on a non-interactive touch tap", async () => {
   const previousViewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(390, 844);
   try {
@@ -1297,12 +1297,70 @@ it("hides the desktop hover bar on mobile and opens the bottom action sheet on t
         clientY: 120,
       }),
     );
+    msgEl.dispatchEvent(
+      new PointerEvent("pointerup", {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: "touch",
+        clientX: 120,
+        clientY: 120,
+      }),
+    );
 
     const likeButton = page.getByRole("button", { name: "赞" });
     await expect.element(likeButton).toBeVisible();
     await expect.element(page.getByRole("button", { name: "复制文字" })).toBeVisible();
     await userEvent.click(likeButton);
     expect(actions.toggleReaction).toHaveBeenCalledWith(room.id, message.seq, "赞");
+  } finally {
+    await page.viewport(previousViewport.width, previousViewport.height);
+  }
+});
+
+it("does not open the message action sheet from an existing interactive touch target", async () => {
+  const previousViewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(390, 844);
+  try {
+    const quoted = { ...message, seq: 11, text: "上一条" };
+    const reply = { ...message, seq: 12, replyTo: quoted.seq };
+    await using screen = await render(
+      <div className="mx-root" data-mobile-layout="true" style={{ width: 390 }}>
+        <style>{appStyles}</style>
+        <div className="mx-scroll-inner">
+          <MessageItem
+            space={{ ...space, messages: [quoted, reply] }}
+            message={reply}
+            now={2_000}
+            userName="你"
+            actions={{ ...makeActions(), openQuoteChain: vi.fn() }}
+            onOpenThread={vi.fn()}
+          />
+        </div>
+      </div>,
+      { router: false },
+    );
+
+    const quoteButton = screen.container.querySelector<HTMLElement>(".mx-quote-btn")!;
+    quoteButton.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: "touch",
+        clientX: 120,
+        clientY: 120,
+      }),
+    );
+    quoteButton.dispatchEvent(
+      new PointerEvent("pointerup", {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: "touch",
+        clientX: 120,
+        clientY: 120,
+      }),
+    );
+
+    await expect.element(page.getByRole("button", { name: "复制文字" })).not.toBeInTheDocument();
   } finally {
     await page.viewport(previousViewport.width, previousViewport.height);
   }

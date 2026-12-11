@@ -1,5 +1,6 @@
 import { scopedProjectKey, scopeProjectRef } from "../environment/scoped.ts";
 import {
+  BOT_PROJECT_ID_PREFIX,
   repositoryGroupingDisplayNameOf,
   repositoryGroupingKeyOf,
   type EnvironmentId,
@@ -14,6 +15,9 @@ import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 const SCRATCH_PROJECT_SCOPE_KEY = "\0no-project";
+
+const isBotProject = (project: Pick<EnvironmentProject, "id">) =>
+  project.id.startsWith(BOT_PROJECT_ID_PREFIX);
 
 export interface ProjectGroupingSettings {
   readonly sidebarProjectGroupingMode: SidebarProjectGroupingMode;
@@ -365,13 +369,22 @@ export interface ProjectGroup<TProject extends EnvironmentProject = EnvironmentP
   /** Clients write every member together. When members still disagree, the project stays visible. */
   readonly pinned: boolean;
   readonly archived: boolean;
+  /** Bot-created projects keep their threads listed but leave workspace pickers. */
+  readonly hidden?: boolean;
 }
 
-/** The groups a project picker offers: archived groups left out, pinned ones first. */
+/** The groups a project picker offers: archived and bot-created groups left out, pinned ones first. */
 export function pickableProjectGroups<
-  TGroup extends { readonly pinned: boolean; readonly archived: boolean },
->(groups: ReadonlyArray<TGroup>): TGroup[] {
-  const open = groups.filter((group) => !group.archived);
+  TGroup extends {
+    readonly pinned: boolean;
+    readonly archived: boolean;
+    readonly hidden?: boolean;
+  },
+>(groups: ReadonlyArray<TGroup>, options?: { readonly includeBotWorkspaces?: boolean }): TGroup[] {
+  const includeBotWorkspaces = options?.includeBotWorkspaces === true;
+  const open = groups.filter(
+    (group) => !group.archived && (includeBotWorkspaces || group.hidden !== true),
+  );
   return [...open.filter((group) => group.pinned), ...open.filter((group) => !group.pinned)];
 }
 
@@ -545,6 +558,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
       memberProjectRefs: projectRefsByLogicalKey.get(key) ?? [],
       pinned: members.some((member) => member.project.pinnedAt != null),
       archived: !members.some(({ project }) => isPickableProjectMember(project)),
+      hidden: members.every(({ project }) => isBotProject(project)),
     };
   });
 }

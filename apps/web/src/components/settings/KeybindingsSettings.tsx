@@ -1530,6 +1530,13 @@ export function KeybindingsSettingsPanel() {
     connectedEnvironments.every((target) => writableIds.has(target.environmentId));
   const keybindingsConfigPath = primaryEnvironment?.serverConfig?.keybindingsConfigPath ?? null;
   const availableEditors = primaryEnvironment?.serverConfig?.availableEditors ?? [];
+  const unsupportedCommands = connectedEnvironments.flatMap((environment) =>
+    (environment.serverConfig?.issues ?? []).flatMap((issue) =>
+      issue.kind === "keybindings.unsupported-command"
+        ? [{ environmentId: environment.environmentId, ...issue }]
+        : [],
+    ),
+  );
   const upsertKeybinding = useAtomCommand(serverEnvironment.upsertKeybinding, {
     reportFailure: false,
   });
@@ -1733,6 +1740,23 @@ export function KeybindingsSettingsPanel() {
           />
         </div>
       </SettingsSection>
+
+      {unsupportedCommands.length > 0 ? (
+        <div role="status" className="space-y-2 text-sm text-muted-foreground">
+          <p>
+            <T>
+              Some keybinding commands are not supported by the connected server version. They
+              remain in your configuration but are skipped. Check the command names or update the
+              server to use them.
+            </T>
+          </p>
+          <ul className="list-inside list-disc font-mono text-xs">
+            {unsupportedCommands.map((issue) => (
+              <li key={`${issue.environmentId}:${issue.index}`}>{issue.command}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       {!canWriteSettings ? (
         <p className="text-xs text-muted-foreground">

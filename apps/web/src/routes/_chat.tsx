@@ -1,4 +1,11 @@
-import { Outlet, createFileRoute, redirect, useMatches, useNavigate } from "@tanstack/react-router";
+import {
+  Outlet,
+  createFileRoute,
+  redirect,
+  useLocation,
+  useMatches,
+  useNavigate,
+} from "@tanstack/react-router";
 import { useState } from "react";
 
 import { GlobalRightPanelHost } from "../components/GlobalRightPanelHost";
@@ -11,7 +18,8 @@ import {
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { getAppModalReturnHref, isAppModalPage } from "../components/sidebar/mainAppLocation";
-import { SidebarInset } from "../components/ui/sidebar";
+import { MobileTabDock } from "../components/mobile/MobileTabDock";
+import { SidebarInset, useSidebarMobile } from "../components/ui/sidebar";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
@@ -55,6 +63,8 @@ function ChatRouteLayout() {
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
   const shownSpaceSearch = useShownSpaceSearch(modalOpen);
   const navigate = useNavigate();
+  const location = useLocation();
+  const { isMobile } = useSidebarMobile();
 
   const [cachedTarget, setCachedTarget] = useState<ThreadRouteTarget | null>(shownTarget);
   if (shownTarget !== null && shownTarget !== cachedTarget) {
@@ -72,6 +82,19 @@ function ChatRouteLayout() {
 
   const activeTarget = shownTarget ?? (shownSpaceSearch !== null ? cachedTarget : null);
   const activeSpaceSearch = shownSpaceSearch ?? (shownTarget !== null ? cachedSpaceSearch : null);
+  const spaceSearch =
+    location.pathname === "/space"
+      ? parseMessengerSearch(location.search as Record<string, unknown>)
+      : {};
+  const showsSpaceList =
+    spaceSearch.channel === undefined &&
+    spaceSearch.thread === undefined &&
+    spaceSearch.chain === undefined &&
+    spaceSearch.settings !== "1" &&
+    spaceSearch.media !== "1" &&
+    spaceSearch.summary !== "1" &&
+    spaceSearch.timeline !== "1" &&
+    spaceSearch.search !== "1";
 
   return (
     <>
@@ -110,6 +133,13 @@ function ChatRouteLayout() {
         ) : null}
       </GlobalRightPanelHost>
       {modalOpen ? <Outlet /> : null}
+      {isMobile && !modalOpen && (location.pathname === "/" || showsSpaceList) ? (
+        <MobileTabDock
+          activeTab={
+            location.pathname === "/" ? "sessions" : spaceSearch.tasks === "1" ? "tasks" : "space"
+          }
+        />
+      ) : null}
       <GlobalVoiceInputIndicator hidden={modalOpen} />
     </>
   );

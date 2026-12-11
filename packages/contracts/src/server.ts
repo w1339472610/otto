@@ -43,7 +43,15 @@ const KeybindingsInvalidEntryIssue = Schema.Struct({
   index: Schema.Number,
 });
 
+const KeybindingsUnsupportedCommandIssue = Schema.Struct({
+  kind: Schema.Literal("keybindings.unsupported-command"),
+  message: TrimmedNonEmptyString,
+  index: Schema.Number,
+  command: TrimmedNonEmptyString,
+});
+
 export const ServerConfigIssue = Schema.Union([
+  KeybindingsUnsupportedCommandIssue,
   KeybindingsMalformedConfigIssue,
   KeybindingsInvalidEntryIssue,
 ]);

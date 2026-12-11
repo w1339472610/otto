@@ -8,11 +8,37 @@ import {
   quoteChainRootSeq,
   resolveTaskModelDisplay,
   roomLatestSeq,
+  roomMessage,
   spaceTasks,
   type MxSpace,
   type MxTask,
 } from "./messengerModel";
 import type { ServerProvider } from "@t3tools/contracts";
+
+describe("roomMessage", () => {
+  it("resolves a quote in its room when message sequences overlap", () => {
+    const other = {
+      seq: 1,
+      roomId: "other",
+      by: ME,
+      at: 0,
+      text: "另一会话",
+      kind: "text",
+    } as const;
+    const selected = { ...other, roomId: "selected", text: "实际引用" };
+    const space: MxSpace = {
+      assistants: [],
+      rooms: [],
+      messages: [other, selected],
+      now: 0,
+    };
+
+    expect(roomMessage(space, selected.roomId, selected.seq)).toBe(selected);
+    expect(roomMessage(space, other.roomId, other.seq)).toBe(other);
+    expect(roomMessage(space, "unloaded", selected.seq)).toBeUndefined();
+    expect(roomMessage(space, selected.roomId, 2)).toBeUndefined();
+  });
+});
 
 describe("spaceTasks", () => {
   it("roots a task at its dispatch card, not at the report echoed to the main flow", () => {

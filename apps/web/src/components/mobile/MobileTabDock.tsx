@@ -9,11 +9,7 @@ import {
 } from "react";
 
 import { cn } from "~/lib/utils";
-import {
-  recordMobileDockTransition,
-  useMobileDockTransition,
-  type MobileDockTab,
-} from "./mobileNavStore";
+import { useMobileDockStatus, type MobileDockTab } from "./mobileNavStore";
 
 export type MobilePrimaryTab = MobileDockTab;
 
@@ -37,7 +33,7 @@ export function MobileTabDock(props: {
 }) {
   const gt = useGT();
   const navigate = useNavigate();
-  const dockTransition = useMobileDockTransition();
+  const dockStatus = useMobileDockStatus();
   const navRef = useRef<HTMLElement>(null);
   const dragSessionRef = useRef<{
     readonly pointerId: number;
@@ -47,6 +43,9 @@ export function MobileTabDock(props: {
     dragging: boolean;
   } | null>(null);
   const suppressNextClickRef = useRef(false);
+  const spaceBadge = props.spaceBadge ?? dockStatus.spaceBadge;
+  const tasksBadge = props.tasksBadge ?? dockStatus.tasksBadge;
+  const sessionsWorking = props.sessionsWorking ?? dockStatus.sessionsWorking;
 
   const [dragState, setDragState] = useState<{
     readonly percent: number;
@@ -55,7 +54,6 @@ export function MobileTabDock(props: {
 
   const selectTab = (tab: MobilePrimaryTab) => {
     if (tab === props.activeTab) return;
-    recordMobileDockTransition(props.activeTab, tab);
     if (tab === "space") {
       void navigate({ to: "/space", search: {} });
       return;
@@ -125,43 +123,29 @@ export function MobileTabDock(props: {
       id: "space",
       label: gt({ context: "mobile bottom navigation tab for Otto Space" })`Messages`,
       icon: MessagesSquareIcon,
-      ...(props.spaceBadge && props.spaceBadge > 0
-        ? { badge: props.spaceBadge, dotTone: "primary" as const }
-        : {}),
+      ...(spaceBadge > 0 ? { badge: spaceBadge, dotTone: "primary" as const } : {}),
     },
     {
       id: "tasks",
       label: gt({ context: "mobile bottom navigation tab for assistant tasks" })`Tasks`,
       icon: ListTodoIcon,
-      ...(props.tasksBadge && props.tasksBadge > 0
-        ? { badge: props.tasksBadge, dotTone: "warning" as const }
-        : {}),
+      ...(tasksBadge > 0 ? { badge: tasksBadge, dotTone: "warning" as const } : {}),
     },
     {
       id: "sessions",
       label: gt({ context: "mobile bottom navigation tab for coding sessions" })`Chats`,
       icon: TerminalIcon,
-      ...(props.sessionsWorking ? { dotTone: "primary" as const } : {}),
+      ...(sessionsWorking ? { dotTone: "primary" as const } : {}),
     },
   ];
 
   const activeIndex = tabIndexOf(props.activeTab);
   const visualActiveTab = dragState?.hoverTab ?? props.activeTab;
-  const shouldSlide =
-    dragState === null &&
-    dockTransition !== null &&
-    dockTransition.toTab === props.activeTab &&
-    dockTransition.fromTab !== props.activeTab;
 
   const indicatorStyle: CSSProperties =
     dragState !== null
       ? { transform: `translateX(${dragState.percent}%) scaleX(1.04) scaleY(0.96)` }
-      : shouldSlide
-        ? ({
-            "--mobile-dock-from": `${tabIndexOf(dockTransition.fromTab) * 100}%`,
-            "--mobile-dock-to": `${activeIndex * 100}%`,
-          } as CSSProperties)
-        : { transform: `translateX(${activeIndex * 100}%)` };
+      : { transform: `translateX(${activeIndex * 100}%)` };
 
   return (
     <>
@@ -183,16 +167,11 @@ export function MobileTabDock(props: {
           className="mobile-glass-dock-pill pointer-events-auto relative grid h-[60px] w-full max-w-[312px] touch-none grid-cols-3 items-stretch rounded-full p-1.25 select-none"
         >
           <span
-            key={shouldSlide ? `slide-${dockTransition.seq}` : "idle"}
             aria-hidden="true"
             style={indicatorStyle}
             className={cn(
               "mobile-glass-active-pill pointer-events-none absolute top-1.25 bottom-1.25 left-1.25 z-0 w-[calc((100%-10px)/3)] rounded-full",
-              shouldSlide
-                ? "mobile-dock-indicator-slide"
-                : dragState === null
-                  ? "transition-transform duration-300 ease-out"
-                  : undefined,
+              dragState === null ? "transition-transform duration-300 ease-out" : undefined,
             )}
           />
           {tabs.map((tab) => {

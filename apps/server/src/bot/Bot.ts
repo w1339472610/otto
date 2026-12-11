@@ -26,6 +26,7 @@ import {
   type BotTaskMode,
   type BotWorkStep,
   type ChatAttachment,
+  BOT_PROJECT_ID_PREFIX,
   CommandId,
   MessageId,
   type ModelSelection,
@@ -1472,7 +1473,7 @@ const make = Effect.gen(function* () {
           .getByWorkspaceRoot(root)
           .pipe(Effect.orElseSucceed((): Option.Option<Project> => Option.none()));
         if (Option.isSome(existing) && existing.value.deletedAt === null) return existing.value;
-        const commandId = CommandId.make(`bot:project:${assistant.id}:${yield* uuid}`);
+        const commandId = CommandId.make(`${BOT_PROJECT_ID_PREFIX}${assistant.id}:${yield* uuid}`);
         return yield* projects
           .create({
             commandId,

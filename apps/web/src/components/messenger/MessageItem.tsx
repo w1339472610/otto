@@ -35,14 +35,7 @@ import {
   Undo2Icon,
   XIcon,
 } from "lucide-react";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import ChatMarkdown from "~/components/ChatMarkdown";
@@ -395,6 +388,25 @@ function WorkLine(props: {
 }
 
 export { TASK_WORDS };
+
+const TOUCH_TAP_SLOP_SQUARED = 64;
+const MESSAGE_TAP_INTERACTIVE_SELECTOR = [
+  "a",
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "iframe",
+  "[aria-haspopup]",
+  "[contenteditable='true']",
+  "[role='button']",
+  "[role='menuitem']",
+  "[role='option']",
+].join(", ");
+
+function isInteractiveMessageTapTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(MESSAGE_TAP_INTERACTIVE_SELECTOR) !== null;
+}
 
 function TaskMirrorCard(props: {
   readonly space: MxSpace;
@@ -2056,26 +2068,16 @@ export function MessageItem(props: MessageItemProps) {
   const rootTask = props.rootTask;
   const projects = useProjects();
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
-  const longPressTimerRef = useRef<number | null>(null);
-  const longPressOriginRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
+  const touchTapRef = useRef<{
+    readonly x: number;
+    readonly y: number;
+    readonly target: Element;
+  } | null>(null);
 
-  const cancelLongPress = () => {
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
-    longPressOriginRef.current = null;
+  const cancelTouchTap = () => {
+    touchTapRef.current = null;
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears any pending touch long-press timer when the message row unmounts
-  useEffect(() => {
-    return () => {
-      if (longPressTimerRef.current !== null) {
-        window.clearTimeout(longPressTimerRef.current);
-        longPressTimerRef.current = null;
-      }
-    };
-  }, []);
   const task = message.task;
   const environmentId = props.environmentId ?? undefined;
   const room = space.rooms.find((candidate) => candidate.id === message.roomId);
@@ -2384,33 +2386,40 @@ export function MessageItem(props: MessageItemProps) {
       data-mention-me={mentionsMe || undefined}
       onPointerDown={(event) => {
         if (props.compact || event.pointerType !== "touch") return;
-        const target = event.target as HTMLElement | null;
-        if (target?.closest("button, a, input, textarea, [role='button'], [role='menuitem']")) {
+        if (isInteractiveMessageTapTarget(event.target)) {
           return;
         }
-        cancelLongPress();
-        longPressOriginRef.current = { x: event.clientX, y: event.clientY };
-        longPressTimerRef.current = window.setTimeout(() => {
-          longPressTimerRef.current = null;
-          longPressOriginRef.current = null;
-          window.getSelection()?.removeAllRanges();
-          if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-            navigator.vibrate(10);
-          }
-          setMobileSheetOpen(true);
-        }, 420);
+        touchTapRef.current = {
+          x: event.clientX,
+          y: event.clientY,
+          target: event.target instanceof Element ? event.target : event.currentTarget,
+        };
       }}
       onPointerMove={(event) => {
-        const origin = longPressOriginRef.current;
+        const origin = touchTapRef.current;
         if (origin === null) return;
         const dx = event.clientX - origin.x;
         const dy = event.clientY - origin.y;
-        if (dx * dx + dy * dy > 100) {
-          cancelLongPress();
+        if (dx * dx + dy * dy > TOUCH_TAP_SLOP_SQUARED) {
+          cancelTouchTap();
         }
       }}
-      onPointerUp={cancelLongPress}
-      onPointerCancel={cancelLongPress}
+      onPointerUp={(event) => {
+        const origin = touchTapRef.current;
+        if (origin === null || event.pointerType !== "touch") return;
+        cancelTouchTap();
+        const dx = event.clientX - origin.x;
+        const dy = event.clientY - origin.y;
+        if (
+          dx * dx + dy * dy > TOUCH_TAP_SLOP_SQUARED ||
+          isInteractiveMessageTapTarget(origin.target) ||
+          isInteractiveMessageTapTarget(event.target)
+        ) {
+          return;
+        }
+        setMobileSheetOpen(true);
+      }}
+      onPointerCancel={cancelTouchTap}
     >
       <div className="mx-gutter">
         {grouped ? (

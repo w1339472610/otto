@@ -75,6 +75,8 @@ const STEP_ROW_H = 32;
 const X_MAIN = 12;
 const LANE_GAP = 14;
 const MAX_ACTIVE_LANES = 3;
+const POPOVER_OPEN_DELAY_MS = 400;
+const POPOVER_HIDE_DELAY_MS = 150;
 
 /** Builds a vertical-then-compact-S-curve SVG path so long vertical spans never become diagonal slashes. */
 function gitBranchUpPath(xFrom: number, yFrom: number, xTo: number, yTo: number): string {
@@ -128,14 +130,14 @@ export function ChannelTimelineDrawer(props: {
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [hoverQuotePair, setHoverQuotePair] = useState<readonly [string, string] | null>(null);
   const [hoverCard, setHoverCard] = useState<HoverCardState | null>(null);
-  const hideTimerRef = useRef<number | null>(null);
+  const popoverTimerRef = useRef<number | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending hover-popover timeout on unmount
   useEffect(() => {
     return () => {
-      if (hideTimerRef.current !== null) {
-        window.clearTimeout(hideTimerRef.current);
-        hideTimerRef.current = null;
+      if (popoverTimerRef.current !== null) {
+        window.clearTimeout(popoverTimerRef.current);
+        popoverTimerRef.current = null;
       }
     };
   }, []);
@@ -366,27 +368,27 @@ export function ChannelTimelineDrawer(props: {
     });
   }
 
-  const clearHideTimer = () => {
-    if (hideTimerRef.current !== null) {
-      window.clearTimeout(hideTimerRef.current);
-      hideTimerRef.current = null;
+  const clearPopoverTimer = () => {
+    if (popoverTimerRef.current !== null) {
+      window.clearTimeout(popoverTimerRef.current);
+      popoverTimerRef.current = null;
     }
   };
 
   const scheduleHidePopover = (immediate = false) => {
-    clearHideTimer();
+    clearPopoverTimer();
     if (immediate) {
       setHoverCard(null);
       return;
     }
-    hideTimerRef.current = window.setTimeout(() => {
+    popoverTimerRef.current = window.setTimeout(() => {
       setHoverCard(null);
-      hideTimerRef.current = null;
-    }, 150);
+      popoverTimerRef.current = null;
+    }, POPOVER_HIDE_DELAY_MS);
   };
 
   const openPopoverForRow = (anchor: HTMLElement, row: LayoutRow) => {
-    clearHideTimer();
+    clearPopoverTimer();
     const rect = anchor.getBoundingClientRect();
     const cardWidth = 268;
     const left = Math.max(8, Math.min(window.innerWidth - cardWidth - 8, rect.left + 54));
@@ -443,11 +445,24 @@ export function ChannelTimelineDrawer(props: {
         }
       }
     }
-    openPopoverForRow(anchor, row);
+    clearPopoverTimer();
+    // Once a card is showing, sliding to a neighbouring row swaps it instantly; only the first open waits.
+    if (hoverCard !== null) {
+      openPopoverForRow(anchor, row);
+      return;
+    }
+    popoverTimerRef.current = window.setTimeout(() => {
+      popoverTimerRef.current = null;
+      if (anchor.isConnected) openPopoverForRow(anchor, row);
+    }, POPOVER_OPEN_DELAY_MS);
   };
 
   const handleRowLeave = () => {
     setHoverQuotePair(null);
+    if (hoverCard === null) {
+      clearPopoverTimer();
+      return;
+    }
     scheduleHidePopover(false);
   };
 
@@ -850,7 +865,7 @@ export function ChannelTimelineDrawer(props: {
           className="mx-tl-popover"
           role="tooltip"
           style={{ left: hoverCard.left, top: hoverCard.top }}
-          onMouseEnter={clearHideTimer}
+          onMouseEnter={clearPopoverTimer}
           onMouseLeave={() => scheduleHidePopover(false)}
         >
           <div className="mx-tl-pop-head">

@@ -205,6 +205,9 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           { key: "mod+", command: "sidebar.toggle" },
           { key: "mod+a+++", command: "sidebar.toggle" },
           { key: "mod+shift k", command: "commandPalette.toggle" },
+          { key: "mod+shift+d+o", command: "future.command" },
+          { key: "mod+k", command: "future.command", when: "focus && (" },
+          { key: "mod+k", command: 42 },
         ]),
       );
 
@@ -224,7 +227,8 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           message: configState.issues[0]?.message ?? "",
         },
         {
-          kind: "keybindings.invalid-entry",
+          kind: "keybindings.unsupported-command",
+          command: "invalid.command",
           index: 2,
           message: configState.issues[1]?.message ?? "",
         },
@@ -243,6 +247,11 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           index: 5,
           message: configState.issues[4]?.message ?? "",
         },
+        ...[6, 7, 8].map((index, offset) => ({
+          kind: "keybindings.invalid-entry" as const,
+          index,
+          message: configState.issues[5 + offset]?.message ?? "",
+        })),
       ]);
       assert.deepEqual(
         configState.keybindings
@@ -679,6 +688,12 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       );
       const keybindings = yield* Keybindings.Keybindings;
       const persisted = Effect.map(fs.readFileString(keybindingsConfigPath), JSON.parse);
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      assert.deepEqual(yield* persisted, [
+        { key: "mod+r", command: "script.run-tests.run" },
+        futureCommand,
+        badShortcut,
+      ]);
 
       const saved = yield* keybindings.upsertKeybindingRule({
         key: "mod+shift+r",
@@ -704,7 +719,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       const { issues } = yield* keybindings.loadConfigState;
       assert.deepEqual(removed.issues, issues);
       assert.deepEqual(
-        issues.map((issue) => issue.kind === "keybindings.invalid-entry" && issue.index),
+        issues.map((issue) => "index" in issue && issue.index),
         [0, 1],
       );
     }).pipe(Effect.provide(layerKeybindings())),

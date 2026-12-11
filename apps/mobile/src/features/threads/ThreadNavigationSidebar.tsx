@@ -17,6 +17,7 @@ import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
 import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
 import { use, useMemo, useRef, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
@@ -53,6 +54,7 @@ import { requestThreadMessageJump } from "./threadMessageJump";
 import { useThreadListSearchMatches } from "./useThreadListSearchMatches";
 import { useHomeListOptions } from "../home/home-list-options";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import {
   buildHomeListFilterMenuItems,
   homeListFilterEnvironments,
@@ -156,6 +158,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const workspace = useWorkspaceTabControls();
   const listRef = useRef<LegendListRef>(null);
   const projects = useProjects();
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const hideBotWorkspaces =
+    !AsyncResult.isSuccess(preferences) || preferences.value.hideBotWorkspaces !== false;
   const threads = useAtomValueWhileVisible(
     steadyNavigationThreadShellsAtom,
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
@@ -224,6 +229,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       pendingTasks: [],
       projectSortOrder: "updated_at",
     }),
+    { includeBotWorkspaces: !hideBotWorkspaces },
   ).map((scope) => ({
     key: scope.key,
     label: scope.title,

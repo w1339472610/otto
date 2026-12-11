@@ -13,7 +13,7 @@ import {
   SearchIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
@@ -36,7 +36,7 @@ import {
   MobileBottomSheetSeparator,
 } from "./MobileBottomSheet";
 import { MobileLeftDrawer } from "./MobileLeftDrawer";
-import { MobileTabDock } from "./MobileTabDock";
+import { setMobileDockStatus } from "./mobileNavStore";
 
 type MobileTaskFilter = "all" | "waiting" | "running" | "settled";
 
@@ -177,6 +177,14 @@ export function MobileTasksTab(props: {
 
   const totalUnread = space.rooms.reduce((sum, room) => sum + room.unread, 0);
   const globalWaitingBadge = countSpaceWaitingItems(space);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the layout-owned dock badges in step with the visible tab
+  useLayoutEffect(() => {
+    setMobileDockStatus({
+      spaceBadge: totalUnread,
+      tasksBadge: globalWaitingBadge,
+    });
+  }, [globalWaitingBadge, totalUnread]);
 
   const setTopicArchived = (topic: FocusTopicEntry, archived: boolean) => {
     for (const task of topic.tasks) {
@@ -725,8 +733,6 @@ export function MobileTasksTab(props: {
           </>
         ) : null}
       </MobileBottomSheet>
-
-      <MobileTabDock activeTab="tasks" spaceBadge={totalUnread} tasksBadge={globalWaitingBadge} />
     </div>
   );
 }

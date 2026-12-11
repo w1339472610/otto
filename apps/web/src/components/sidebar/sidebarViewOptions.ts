@@ -14,6 +14,14 @@ export function parseSidebarBotFilter(value: string): SidebarBotFilter {
   return value === "hide-bot" ? "hide-bot" : "all";
 }
 
+export type SidebarBotWorkspacesFilter = "all" | "hide-bot";
+
+export const SIDEBAR_BOT_WORKSPACES_FILTER_STORAGE_KEY = "t3code:sidebar-bot-workspaces-filter:v1";
+
+export function parseSidebarBotWorkspacesFilter(value: string): SidebarBotWorkspacesFilter {
+  return value === "all" ? "all" : "hide-bot";
+}
+
 export interface SidebarBotThread {
   readonly id: string;
   readonly botOrigin?: { readonly assistantId: string } | null | undefined;

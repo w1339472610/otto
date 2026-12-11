@@ -12,7 +12,7 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
@@ -33,12 +33,12 @@ import {
   dismissMobileRoom,
   restoreAllMobileRooms,
   restoreMobileRoom,
+  setMobileDockStatus,
   toggleMobilePinnedRoom,
   useMobileDismissedRooms,
   useMobilePinnedRoomIds,
 } from "./mobileNavStore";
 import { MobileSwipeableRow } from "./MobileSwipeableRow";
-import { MobileTabDock } from "./MobileTabDock";
 import { countSpaceWaitingItems } from "./MobileTasksTab";
 
 type MobileSpaceFilter = "all" | "dm" | "channel" | "unread";
@@ -248,7 +248,7 @@ export function MobileSpaceList(props: {
   const undoTimerRef = useRef<number | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the auto-dismiss undo timer on unmount
-  useEffect(() => {
+  useLayoutEffect(() => {
     return () => {
       if (undoTimerRef.current !== null) {
         window.clearTimeout(undoTimerRef.current);
@@ -333,6 +333,11 @@ export function MobileSpaceList(props: {
   const totalUnread = space.rooms.reduce((sum, room) => sum + room.unread, 0);
   const waitingBadge = countSpaceWaitingItems(space);
   const hasAny = activeRooms.length > 0 || otherRooms.length > 0 || freshAssistants.length > 0;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the layout-owned dock badges in step with the visible tab
+  useLayoutEffect(() => {
+    setMobileDockStatus({ spaceBadge: totalUnread, tasksBadge: waitingBadge });
+  }, [totalUnread, waitingBadge]);
 
   return (
     <div className="relative flex h-dvh min-h-0 flex-1 flex-col bg-background text-foreground">
@@ -710,8 +715,6 @@ export function MobileSpaceList(props: {
           props.onCreateChannel(name, memberIds);
         }}
       />
-
-      <MobileTabDock activeTab="space" spaceBadge={totalUnread} tasksBadge={waitingBadge} />
     </div>
   );
 }

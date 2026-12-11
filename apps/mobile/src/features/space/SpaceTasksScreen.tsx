@@ -1,8 +1,8 @@
 import { StackActions, useNavigation } from "@react-navigation/native";
-import * as Haptics from "expo-haptics";
+import type { MenuAction } from "@react-native-menu/menu";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
-import { ActionSheetIOS, Alert, Platform, Pressable, View } from "react-native";
+import { useRef, useState } from "react";
+import { Platform, Pressable, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -15,6 +15,7 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { useControlTheme } from "../../components/ui/useControlTheme";
+import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
@@ -71,9 +72,12 @@ function SpaceTaskCard(props: {
   readonly onOpenRoom: () => void;
   readonly onOpenThread?: () => void;
   readonly onAnswerChoice?: (answer: string) => void;
-  readonly onOpenActions: () => void;
+  readonly onArchive: (archived: boolean) => void;
+  readonly cardWidth: number;
+  readonly screenBackgroundColor: string;
 }) {
   const gt = useGT();
+  const closeRef = useRef<() => void>(() => {});
   const { item } = props;
   const timeLabel = formatSpaceRelativeTime(item.updatedAtMs);
   const progressRatio =
@@ -83,158 +87,214 @@ function SpaceTaskCard(props: {
         ? 1
         : 0.35;
 
+  const menuActions: MenuAction[] = [
+    { id: "open_conversation", title: gt`Open conversation`, image: "bubble.left" },
+    ...(item.threadId
+      ? [{ id: "view_thread", title: gt`View thread`, image: "arrow.right" } satisfies MenuAction]
+      : []),
+  ];
+
+  const primaryAction =
+    item.taskId !== null
+      ? {
+          accessibilityLabel: item.archived ? gt`Restore task` : gt`Settle task`,
+          icon: item.archived ? ("arrow.uturn.backward" as const) : ("checkmark" as const),
+          label: item.archived ? gt`Restore` : gt`Settle`,
+          onPress: () => props.onArchive(!item.archived),
+        }
+      : {
+          accessibilityLabel: gt`Open conversation`,
+          icon: "bubble.left" as const,
+          label: gt`Open`,
+          onPress: props.onOpenRoom,
+        };
+
+  const secondaryAction =
+    item.taskId !== null
+      ? {
+          accessibilityLabel: gt`More`,
+          icon: "ellipsis.circle" as const,
+          label: gt`More`,
+          onPress: () => {},
+          menu: {
+            actions: menuActions,
+            onPressAction: (event: { nativeEvent: { event: string } }) => {
+              closeRef.current();
+              if (event.nativeEvent.event === "open_conversation") props.onOpenRoom();
+              if (event.nativeEvent.event === "view_thread") props.onOpenThread?.();
+            },
+          },
+        }
+      : item.threadId
+        ? {
+            accessibilityLabel: gt`View thread`,
+            icon: "arrow.right" as const,
+            label: gt`Thread`,
+            onPress: () => props.onOpenThread?.(),
+          }
+        : null;
+
   return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={props.onOpenRoom}
-      onLongPress={() => {
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        props.onOpenActions();
-      }}
-      className="gap-2.5 rounded-[18px] border border-border bg-grouped-card px-4 py-3.5 active:opacity-80"
+    <ThreadSwipeable
+      threadKey={item.id}
+      resetKey={`${item.id}:${item.archived}`}
+      backgroundColor={props.screenBackgroundColor}
+      containerStyle={{ borderRadius: 18, overflow: "hidden" }}
+      fullSwipeAction="primary"
+      fullSwipeWidth={props.cardWidth}
+      enableTrackpadSwipe
+      onDelete={() => {}}
+      primaryAction={primaryAction}
+      secondaryAction={secondaryAction}
+      threadTitle={item.title}
     >
-      <View className="flex-row items-center gap-2.5">
-        <BotFaceIcon
-          seed={item.doerId}
-          shape={item.doerShape}
-          color={item.doerColor}
-          eyes={item.doerEyes}
-          size={30}
-        />
-        <View className="min-w-0 flex-1">
-          <Text className="text-[12px] font-t3-medium text-foreground-muted" numberOfLines={1}>
-            {item.routeLabel} · {item.roomTitle}
-          </Text>
-          <Text className="text-[15px] font-t3-semibold text-foreground" numberOfLines={2}>
-            {item.title}
-          </Text>
-        </View>
-        {timeLabel ? (
-          <Text className="text-[11.5px] text-foreground-tertiary">{timeLabel}</Text>
-        ) : null}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`Task actions`}
-          hitSlop={8}
-          onPress={(event) => {
-            event.stopPropagation();
-            props.onOpenActions();
-          }}
-          className="h-8 w-8 items-center justify-center rounded-full active:bg-row-hover"
-        >
-          <SymbolView name="ellipsis" size={16} tintColorClassName="accent-foreground-muted" />
-        </Pressable>
-      </View>
-
-      {item.detail ? (
-        <Text className="text-[13px] leading-[19px] text-foreground-muted" numberOfLines={2}>
-          {item.detail}
-        </Text>
-      ) : null}
-
-      {item.status === "running" ? (
-        <View className="gap-1">
-          <View className="h-[3px] overflow-hidden rounded-full bg-border">
-            <View
-              className="h-full rounded-full bg-primary"
-              style={{ width: `${Math.round(progressRatio * 100)}%` }}
-            />
-          </View>
-          {item.stepIndex !== null && item.stepTotal !== null ? (
-            <Text className="text-[11.5px] text-foreground-tertiary">
-              {item.stepIndex}/{item.stepTotal}
-              {item.stepLabel ? ` · ${item.stepLabel}` : ""}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
-
-      {item.choice && item.choice.answer === undefined && props.onAnswerChoice ? (
-        <View className="flex-row flex-wrap gap-2 pt-0.5">
-          {item.choice.options.map((option, index) => {
-            const answerValue = option.value ?? option.label;
-            const prominent = option.recommended === true || index === 0;
-            return (
-              <Pressable
-                key={option.value ?? option.label}
-                accessibilityRole="button"
-                onPress={(event) => {
-                  event.stopPropagation();
-                  props.onAnswerChoice?.(answerValue);
-                }}
-                className={
-                  prominent
-                    ? "rounded-full border border-primary/30 bg-primary/15 px-3.5 py-2 active:opacity-75"
-                    : "rounded-full border border-border bg-screen px-3.5 py-2 active:opacity-75"
-                }
-              >
-                <Text
-                  className={
-                    prominent
-                      ? "text-[13px] font-t3-semibold text-primary"
-                      : "text-[13px] font-t3-medium text-foreground"
-                  }
-                >
-                  {option.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      ) : null}
-
-      <View className="flex-row items-center justify-between pt-0.5">
-        <View className="flex-row items-center gap-1.5">
-          <View
-            className={
-              item.archived
-                ? "h-2 w-2 rounded-full bg-foreground-tertiary"
-                : item.status === "running"
-                  ? "h-2 w-2 rounded-full bg-primary"
-                  : item.status === "failed"
-                    ? "h-2 w-2 rounded-full bg-danger-foreground"
-                    : "h-2 w-2 rounded-full bg-warning-foreground"
-            }
-          />
-          <Text className="text-[12px] font-t3-medium text-foreground-muted">
-            {item.archived
-              ? gt`Settled`
-              : item.status === "running"
-                ? gt`In progress`
-                : item.status === "failed"
-                  ? gt`Failed`
-                  : item.status === "queued"
-                    ? gt`Queued`
-                    : item.status === "waiting_dependency"
-                      ? gt`Waiting for dependencies`
-                      : item.status === "stopped"
-                        ? gt`Stopped`
-                        : item.status === "done"
-                          ? gt`Ready to review`
-                          : gt`Needs you`}
-          </Text>
-        </View>
-
-        {props.onOpenThread ? (
+      {(close) => {
+        closeRef.current = close;
+        return (
           <Pressable
             accessibilityRole="button"
-            onPress={(event) => {
-              event.stopPropagation();
-              props.onOpenThread?.();
-            }}
-            className="rounded-full bg-primary/12 px-3 py-1 active:opacity-70"
+            onPress={props.onOpenRoom}
+            className="gap-2.5 rounded-[18px] border border-border bg-grouped-card px-4 py-3.5 active:opacity-80"
           >
-            <Text className="text-[12px] font-t3-semibold text-primary">{gt`View thread ›`}</Text>
+            <View className="flex-row items-center gap-2.5">
+              <BotFaceIcon
+                seed={item.doerId}
+                shape={item.doerShape}
+                color={item.doerColor}
+                eyes={item.doerEyes}
+                size={30}
+              />
+              <View className="min-w-0 flex-1">
+                <Text
+                  className="text-[12px] font-t3-medium text-foreground-muted"
+                  numberOfLines={1}
+                >
+                  {item.routeLabel} · {item.roomTitle}
+                </Text>
+                <Text className="text-[15px] font-t3-semibold text-foreground" numberOfLines={2}>
+                  {item.title}
+                </Text>
+              </View>
+              {timeLabel ? (
+                <Text className="text-[11.5px] text-foreground-tertiary">{timeLabel}</Text>
+              ) : null}
+            </View>
+
+            {item.detail ? (
+              <Text className="text-[13px] leading-[19px] text-foreground-muted" numberOfLines={2}>
+                {item.detail}
+              </Text>
+            ) : null}
+
+            {item.status === "running" ? (
+              <View className="gap-1">
+                <View className="h-[3px] overflow-hidden rounded-full bg-border">
+                  <View
+                    className="h-full rounded-full bg-primary"
+                    style={{ width: `${Math.round(progressRatio * 100)}%` }}
+                  />
+                </View>
+                {item.stepIndex !== null && item.stepTotal !== null ? (
+                  <Text className="text-[11.5px] text-foreground-tertiary">
+                    {item.stepIndex}/{item.stepTotal}
+                    {item.stepLabel ? ` · ${item.stepLabel}` : ""}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
+
+            {item.choice && item.choice.answer === undefined && props.onAnswerChoice ? (
+              <View className="flex-row flex-wrap gap-2 pt-0.5">
+                {item.choice.options.map((option, index) => {
+                  const answerValue = option.value ?? option.label;
+                  const prominent = option.recommended === true || index === 0;
+                  return (
+                    <Pressable
+                      key={option.value ?? option.label}
+                      accessibilityRole="button"
+                      onPress={(event) => {
+                        event.stopPropagation();
+                        props.onAnswerChoice?.(answerValue);
+                      }}
+                      className={
+                        prominent
+                          ? "rounded-full border border-primary/30 bg-primary/15 px-3.5 py-2 active:opacity-75"
+                          : "rounded-full border border-border bg-screen px-3.5 py-2 active:opacity-75"
+                      }
+                    >
+                      <Text
+                        className={
+                          prominent
+                            ? "text-[13px] font-t3-semibold text-primary"
+                            : "text-[13px] font-t3-medium text-foreground"
+                        }
+                      >
+                        {option.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
+
+            <View className="flex-row items-center justify-between pt-0.5">
+              <View className="flex-row items-center gap-1.5">
+                <View
+                  className={
+                    item.archived
+                      ? "h-2 w-2 rounded-full bg-foreground-tertiary"
+                      : item.status === "running"
+                        ? "h-2 w-2 rounded-full bg-primary"
+                        : item.status === "failed"
+                          ? "h-2 w-2 rounded-full bg-danger-foreground"
+                          : "h-2 w-2 rounded-full bg-warning-foreground"
+                  }
+                />
+                <Text className="text-[12px] font-t3-medium text-foreground-muted">
+                  {item.archived
+                    ? gt`Settled`
+                    : item.status === "running"
+                      ? gt`In progress`
+                      : item.status === "failed"
+                        ? gt`Failed`
+                        : item.status === "queued"
+                          ? gt`Queued`
+                          : item.status === "waiting_dependency"
+                            ? gt`Waiting for dependencies`
+                            : item.status === "stopped"
+                              ? gt`Stopped`
+                              : item.status === "done"
+                                ? gt`Ready to review`
+                                : gt`Needs you`}
+                </Text>
+              </View>
+
+              {props.onOpenThread ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={(event) => {
+                    event.stopPropagation();
+                    props.onOpenThread?.();
+                  }}
+                  className="rounded-full bg-primary/12 px-3 py-1 active:opacity-70"
+                >
+                  <Text className="text-[12px] font-t3-semibold text-primary">
+                    {gt`View thread ›`}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
           </Pressable>
-        ) : null}
-      </View>
-    </Pressable>
+        );
+      }}
+    </ThreadSwipeable>
   );
 }
 
 export function SpaceTasksScreen() {
   const gt = useGT();
   const navigation = useNavigation();
+  const { width: windowWidth } = useWindowDimensions();
   const topInset = useContentTopInset();
   const insets = useSafeAreaInsets();
   const workspace = useWorkspaceTabControls();
@@ -277,40 +337,6 @@ export function SpaceTasksScreen() {
     setActionError(null);
     const err = await space.command({ type: "answerCard", channelId, seq, answer });
     if (err !== null) setActionError(err);
-  };
-
-  const openTaskActions = (item: SpaceTaskItem) => {
-    const actions: Array<{ readonly label: string; readonly onPress: () => void }> = [
-      { label: gt`Open conversation`, onPress: () => openRoom(item.channelId) },
-    ];
-    if (item.threadId) {
-      actions.push({ label: gt`View thread`, onPress: () => openThread(item.threadId!) });
-    }
-    if (item.taskId) {
-      actions.push({
-        label: item.archived ? gt`Restore task` : gt`Settle task`,
-        onPress: () => void archiveTask(item.taskId!, !item.archived),
-      });
-    }
-
-    if (Platform.OS === "ios") {
-      ActionSheetIOS.showActionSheetWithOptions(
-        {
-          title: item.title,
-          options: [...actions.map((action) => action.label), gt`Cancel`],
-          cancelButtonIndex: actions.length,
-        },
-        (buttonIndex) => {
-          actions[buttonIndex]?.onPress();
-        },
-      );
-      return;
-    }
-
-    Alert.alert(item.title, undefined, [
-      ...actions.map((action) => ({ text: action.label, onPress: action.onPress })),
-      { text: gt`Cancel`, style: "cancel" },
-    ]);
   };
 
   const showNeedsYou =
@@ -436,7 +462,11 @@ export function SpaceTasksScreen() {
                                   void answerChoice(item.channelId, item.seq!, answer),
                               }
                             : {})}
-                          onOpenActions={() => openTaskActions(item)}
+                          onArchive={(archived: boolean) =>
+                            void archiveTask(item.taskId!, archived)
+                          }
+                          cardWidth={windowWidth - 32}
+                          screenBackgroundColor={colors["--color-screen"]}
                         />
                       ))}
                     </View>
@@ -455,7 +485,11 @@ export function SpaceTasksScreen() {
                           {...(item.threadId
                             ? { onOpenThread: () => openThread(item.threadId!) }
                             : {})}
-                          onOpenActions={() => openTaskActions(item)}
+                          onArchive={(archived: boolean) =>
+                            void archiveTask(item.taskId!, archived)
+                          }
+                          cardWidth={windowWidth - 32}
+                          screenBackgroundColor={colors["--color-screen"]}
                         />
                       ))}
                     </View>
@@ -486,7 +520,11 @@ export function SpaceTasksScreen() {
                               {...(item.threadId
                                 ? { onOpenThread: () => openThread(item.threadId!) }
                                 : {})}
-                              onOpenActions={() => openTaskActions(item)}
+                              onArchive={(archived: boolean) =>
+                                void archiveTask(item.taskId!, archived)
+                              }
+                              cardWidth={windowWidth - 32}
+                              screenBackgroundColor={colors["--color-screen"]}
                             />
                           ))
                         : null}

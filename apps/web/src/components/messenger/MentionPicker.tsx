@@ -1,25 +1,9 @@
-import {
-  BotIcon,
-  ChevronRightIcon,
-  FileTextIcon,
-  LayoutGridIcon,
-  ListChecksIcon,
-  MessagesSquareIcon,
-  ZapIcon,
-} from "lucide-react";
-import { type ComponentType, Fragment, useEffect, useRef } from "react";
+import { ChevronRightIcon, FileTextIcon, ListChecksIcon, MessagesSquareIcon } from "lucide-react";
+import { Fragment, useEffect, useRef } from "react";
 
 import { AssistantFace } from "./Faces";
 import { MENTION_KIND_WORDS, type MentionScope, type MentionSection } from "./mentions";
 import type { MxAssistant } from "./messengerModel";
-
-const TAB_ICON: Record<MentionScope, ComponentType> = {
-  all: LayoutGridIcon,
-  assistant: BotIcon,
-  session: MessagesSquareIcon,
-  topic: ListChecksIcon,
-  file: FileTextIcon,
-};
 
 /**
  * What `@` can stand for, above the input: a tab per kind when there is more than one, the rows
@@ -59,7 +43,6 @@ export function MentionPicker(props: {
       {tabs && (
         <div className="mx-mention-tabs" role="tablist" aria-label="可 @ 的类型">
           {props.scopes.map((scope) => {
-            const Icon = TAB_ICON[scope];
             const on = scope === props.scope;
             return (
               <button
@@ -71,8 +54,7 @@ export function MentionPicker(props: {
                 data-on={on || undefined}
                 onClick={() => props.onScope(scope)}
               >
-                <Icon />
-                <span>{MENTION_KIND_WORDS[scope]}</span>
+                {MENTION_KIND_WORDS[scope]}
               </button>
             );
           })}
@@ -100,6 +82,8 @@ export function MentionPicker(props: {
             {section.items.map((item, index) => {
               const at = start + index;
               const on = at === props.picked;
+              // The section head already names the kind, so the row shows its note; the label keeps
+              // the kind for screen readers, who don't get the heads.
               const tag = grouped ? MENTION_KIND_WORDS[item.kind] : item.note;
               return (
                 <button
@@ -115,11 +99,11 @@ export function MentionPicker(props: {
                   onClick={() => props.onPick(at)}
                 >
                   {item.kind === "assistant" ? (
-                    <AssistantFace assistant={props.assistantOf(item.id)} size={24} />
+                    <AssistantFace assistant={props.assistantOf(item.id)} size={22} />
                   ) : (
-                    <span className="mx-mention-icon">
+                    <span className="mx-mention-icon" data-kind={item.kind}>
                       {item.kind === "session" ? (
-                        <ZapIcon />
+                        <MessagesSquareIcon />
                       ) : item.kind === "file" ? (
                         <FileTextIcon />
                       ) : (
@@ -128,7 +112,7 @@ export function MentionPicker(props: {
                     </span>
                   )}
                   <b>{item.title}</b>
-                  {tag !== undefined && <span className="mx-mention-tag">{tag}</span>}
+                  {item.note !== undefined && <span className="mx-mention-tag">{item.note}</span>}
                 </button>
               );
             })}
@@ -149,7 +133,7 @@ export function MentionPicker(props: {
           <span>
             <kbd className="mx-mention-kbd">←</kbd>
             <kbd className="mx-mention-kbd">→</kbd>
-            切换分类
+            分类
           </span>
         )}
         <span className="mx-mention-foot-hint">输入名字筛选</span>

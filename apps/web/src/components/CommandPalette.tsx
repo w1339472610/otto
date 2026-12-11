@@ -4,6 +4,7 @@ import { m, type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+import * as Schema from "effect/Schema";
 
 import {
   scopedThreadKey,
@@ -299,6 +300,11 @@ import {
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
+import { useLocalStorage } from "../hooks/useLocalStorage";
+import {
+  parseSidebarBotWorkspacesFilter,
+  SIDEBAR_BOT_WORKSPACES_FILTER_STORAGE_KEY,
+} from "./sidebar/sidebarViewOptions";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { readPullRequestListPreferences } from "~/components/pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "~/components/issue/issueListPreferences";
@@ -697,6 +703,11 @@ function OpenCommandPaletteDialog(props: {
   const [isRemoteProjectCloning, setIsRemoteProjectCloning] = useState(false);
   const { environmentLabelById, projectEnvironmentLocationById } = useEnvironmentLookups();
   const projectGroups = useSortedProjectGroups(environmentLabelById);
+  const [storedBotWorkspacesFilter] = useLocalStorage(
+    SIDEBAR_BOT_WORKSPACES_FILTER_STORAGE_KEY,
+    "hide-bot",
+    Schema.String,
+  );
   const contextualProjectRef = resolveThreadActionProjectRef({
     activeDraftThread,
     activeThread: activeThread ?? undefined,
@@ -704,7 +715,9 @@ function OpenCommandPaletteDialog(props: {
     handleNewThread,
   });
   const projectPickerEntries = buildSidebarProjectPickerEntries({
-    groups: pickableProjectGroups(projectGroups),
+    groups: pickableProjectGroups(projectGroups, {
+      includeBotWorkspaces: parseSidebarBotWorkspacesFilter(storedBotWorkspacesFilter) === "all",
+    }),
     preferredProjectRef: contextualProjectRef,
   });
   const pickerProjects = projectPickerEntries.map(({ group, targetProject }) => ({

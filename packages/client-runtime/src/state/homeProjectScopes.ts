@@ -29,6 +29,8 @@ export interface HomeProjectScope {
   readonly projectRefs: ReadonlyArray<ScopedProjectRef>;
   readonly pinned: boolean;
   readonly archived: boolean;
+  /** Bot-created projects keep their threads listed but leave workspace pickers. */
+  readonly hidden?: boolean;
 }
 
 const projectKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
@@ -75,6 +77,7 @@ export function buildHomeProjectScopes(
       projectRefs: group.memberProjectRefs,
       pinned: group.pinned,
       archived: group.archived,
+      ...(group.hidden === undefined ? {} : { hidden: group.hidden }),
     };
   });
 }

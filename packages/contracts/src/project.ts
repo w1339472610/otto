@@ -23,6 +23,12 @@ const PROJECT_SEARCH_CONTENTS_MAX_LIMIT = 500;
 export const PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH = 256;
 const PROJECT_FILE_PATH_MAX_LENGTH = 4096;
 
+/**
+ * Bot-created projects start their id with this prefix, which clients use to keep bot workspaces
+ * out of workspace pickers while their threads stay listed.
+ */
+export const BOT_PROJECT_ID_PREFIX = "bot:project:";
+
 export const ProjectScriptIcon = Schema.Literals([
   "play",
   "test",

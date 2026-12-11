@@ -602,6 +602,26 @@ describe("project pins and archives", () => {
     ]);
     expect(pickable.map((entry) => entry.key)).toEqual(["c", "a"]);
   });
+
+  it("leaves bot-created workspaces out of pickers but keeps mixed groups visible", () => {
+    const bot = makeProject("bot:project:assistant-1:abc", "/work/.t3/bot/workspaces/dev", {
+      repositoryIdentity: null,
+    });
+    const user = makeProject("user", "/work/t3code");
+    const nestedBot = makeProject("bot:project:assistant-1:def", "/work/t3code/subfolder");
+
+    const botGroup = buildProjectGroups({ projects: [bot], settings: settings("repository") })[0]!;
+    expect(botGroup.hidden).toBe(true);
+    expect(pickableProjectGroups([botGroup])).toEqual([]);
+    expect(pickableProjectGroups([botGroup], { includeBotWorkspaces: true })).toEqual([botGroup]);
+
+    const mixedGroup = buildProjectGroups({
+      projects: [user, nestedBot],
+      settings: settings("repository"),
+    })[0]!;
+    expect(mixedGroup.hidden).toBe(false);
+    expect(pickableProjectGroups([mixedGroup])).toEqual([mixedGroup]);
+  });
 });
 
 describe("sortProjectsByGroupOrder", () => {

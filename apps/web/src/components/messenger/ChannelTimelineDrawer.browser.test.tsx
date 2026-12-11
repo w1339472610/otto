@@ -231,6 +231,33 @@ it("renders topics, filters by status and actor, expands steps upward, and jumps
   await expect.element(screen.getByText("登录态刷新 401 修复")).toBeVisible();
 });
 
+it("opens the hover card only after the pointer rests on a row", async () => {
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 1000, height: 600, display: "flex" }}>
+      <ChannelTimelineDrawer
+        space={SPACE}
+        room={ROOM}
+        now={NOW}
+        userName="你"
+        actions={makeActions()}
+        onJumpToMessage={vi.fn()}
+        onClose={vi.fn()}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const topic = screen.getByRole("button", { name: /支付回调幂等修复 待拍板/ });
+  await expect.element(topic).toBeVisible();
+
+  await userEvent.hover(topic);
+  expect(screen.getByRole("tooltip").query()).toBeNull();
+  await expect.element(screen.getByRole("tooltip")).toBeVisible();
+
+  await userEvent.unhover(topic);
+  await expect.element(screen.getByRole("tooltip")).not.toBeInTheDocument();
+});
+
 it("shows empty state when the room has no topics", async () => {
   const emptySpace: MxSpace = { ...SPACE, messages: [] };
 

@@ -138,6 +138,7 @@ interface HomeScreenProps {
   readonly selectedProjectKey: string | null;
   readonly projectSortOrder: HomeProjectSortOrder;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
+  readonly hideBotWorkspaces: boolean;
   readonly onSearchQueryChange: (query: string) => void;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
@@ -372,7 +373,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ProjectScopeKey = props.selectedProjectKey;
   // An archived project's filter reads as all projects, matching the filter menu.
   const v2ScopedProjectGroup = findHomeProjectScope(
-    pickableProjectGroups(projectScopes),
+    pickableProjectGroups(projectScopes, { includeBotWorkspaces: !props.hideBotWorkspaces }),
     v2ProjectScopeKey,
   );
   const threadSearch = useThreadSearch(
@@ -776,6 +777,7 @@ export function HomeScreen(props: HomeScreenProps) {
               pendingTasks: [],
               projectSortOrder: "updated_at",
             }),
+            { includeBotWorkspaces: !props.hideBotWorkspaces },
           ).map((scope) => ({
             key: scope.key,
             label: scope.title,

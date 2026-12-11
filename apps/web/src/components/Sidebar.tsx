@@ -275,6 +275,9 @@ import {
   parseSidebarBotFilter,
   SIDEBAR_BOT_FILTER_STORAGE_KEY,
   type SidebarBotFilter,
+  parseSidebarBotWorkspacesFilter,
+  SIDEBAR_BOT_WORKSPACES_FILTER_STORAGE_KEY,
+  type SidebarBotWorkspacesFilter,
 } from "./sidebar/sidebarViewOptions";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
 import {
@@ -828,7 +831,7 @@ function isOptimisticDropReleased(input: {
 }
 
 // Build maps in a hook so the compiler can prove they are frozen and cache them.
-function useSidebarLookups() {
+function useSidebarLookups(botWorkspacesFilter: SidebarBotWorkspacesFilter) {
   const gt = useGT();
   const projects = useProjects();
   const environments = useEnvironmentIdentities();
@@ -874,7 +877,9 @@ function useSidebarLookups() {
   const projectScopeItems = [
     { value: ADD_PROJECT_SCOPE_ITEM_VALUE, label: gt`Add project` },
     { value: "all", label: gt`All projects` },
-    ...pickableProjectGroups(projectGroups).map((project) => ({
+    ...pickableProjectGroups(projectGroups, {
+      includeBotWorkspaces: botWorkspacesFilter === "all",
+    }).map((project) => ({
       value: project.projectKey,
       label: project.displayName,
     })),
@@ -969,6 +974,12 @@ export default function Sidebar({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const [storedBotWorkspacesFilter, setStoredBotWorkspacesFilter] = useLocalStorage(
+    SIDEBAR_BOT_WORKSPACES_FILTER_STORAGE_KEY,
+    "hide-bot",
+    Schema.String,
+  );
+  const botWorkspacesFilter = parseSidebarBotWorkspacesFilter(storedBotWorkspacesFilter);
   const {
     projects,
     serverConfigs,
@@ -980,7 +991,7 @@ export default function Sidebar({
     projectGroupByScopeKey,
     projectIconFallbacksByKey,
     projectScopeItems: lookupProjectScopeItems,
-  } = useSidebarLookups();
+  } = useSidebarLookups(botWorkspacesFilter);
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebarMobile();
@@ -1159,7 +1170,9 @@ export default function Sidebar({
   // A scope whose project is gone reads as all projects once every snapshot has
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
-  const scopeGroups = pickableProjectGroups(projectGroups);
+  const scopeGroups = pickableProjectGroups(projectGroups, {
+    includeBotWorkspaces: botWorkspacesFilter === "all",
+  });
   const archivedProjectKeys = new Set(
     projectGroups.filter((project) => project.archived).map((project) => project.projectKey),
   );
@@ -3507,7 +3520,12 @@ export default function Sidebar({
                 </Combobox>
               }
               viewOptions={
-                <SidebarViewOptionsMenu botFilter={botFilter} onBotFilterChange={setBotFilter} />
+                <SidebarViewOptionsMenu
+                  botFilter={botFilter}
+                  onBotFilterChange={setBotFilter}
+                  botWorkspacesFilter={botWorkspacesFilter}
+                  onBotWorkspacesFilterChange={setStoredBotWorkspacesFilter}
+                />
               }
               onNewThread={handleNewThreadClick}
               newThreadDisabled={projects.length === 0}

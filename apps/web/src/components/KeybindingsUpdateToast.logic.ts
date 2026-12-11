@@ -30,7 +30,11 @@ export function createKeybindingsUpdateToastController(input: {
         return null;
       }
 
-      const issue = issues.find((entry) => entry.kind.startsWith("keybindings."));
+      const issue = issues.find(
+        (entry) =>
+          entry.kind === "keybindings.invalid-entry" ||
+          entry.kind === "keybindings.malformed-config",
+      );
       const key = issue ? `invalid:${issue.message}` : "success";
       const alreadyWarned = key === lastInvalidKey;
       lastInvalidKey = issue ? key : null;

@@ -40,6 +40,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   FolderIcon,
+  FolderXIcon,
   ListFilterIcon,
   MenuIcon,
   MessageSquareTextIcon,
@@ -48,7 +49,7 @@ import {
   WifiOffIcon,
   XIcon,
 } from "lucide-react";
-import { useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -77,6 +78,7 @@ import {
   filterSidebarBotThreads,
   parseSidebarBotFilter,
   type SidebarBotFilter,
+  parseSidebarBotWorkspacesFilter,
 } from "../sidebar/sidebarViewOptions";
 import { SidebarInset } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -86,14 +88,15 @@ import {
   MobileBottomSheetSeparator,
 } from "./MobileBottomSheet";
 import { MobileLeftDrawer } from "./MobileLeftDrawer";
-import { MobileTabDock } from "./MobileTabDock";
 import { MobileThreadRow } from "./MobileThreadRow";
 import { MobileThreadUndoNotice } from "./MobileThreadUndoNotice";
+import { setMobileDockStatus } from "./mobileNavStore";
 
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
 const MOBILE_BOT_FILTER_KEY = "t3code:mobile-sessions-bot-filter:v1";
+const MOBILE_BOT_WORKSPACES_FILTER_KEY = "t3code:mobile-sessions-bot-workspaces-filter:v1";
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 
 const mobileInboxReturns = createInboxReturnTracker();
@@ -177,8 +180,14 @@ export function MobileSessionsList() {
   );
   const botFilter: SidebarBotFilter = parseSidebarBotFilter(storedBotFilter);
   const filteredThreads = filterSidebarBotThreads(threads, botFilter);
+  const [storedBotWorkspacesFilter, setStoredBotWorkspacesFilter] = useLocalStorage(
+    MOBILE_BOT_WORKSPACES_FILTER_KEY,
+    "hide-bot",
+    Schema.String,
+  );
+  const botWorkspacesFilter = parseSidebarBotWorkspacesFilter(storedBotWorkspacesFilter);
 
-  const scopeResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${botFilter}:${query.trim()}`;
+  const scopeResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${botFilter}:${botWorkspacesFilter}:${query.trim()}`;
   const [settledTail, setSettledTail] = useState({
     scopeKey: scopeResetKey,
     count: THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -217,6 +226,7 @@ export function MobileSessionsList() {
       pendingTasks: [],
       projectSortOrder: "updated_at",
     }),
+    { includeBotWorkspaces: botWorkspacesFilter === "all" },
   );
   const selectedProjectScope = findHomeProjectScope(sortedProjectScopes, selectedProjectKey);
   const scopedProjectKeys =
@@ -512,6 +522,12 @@ export function MobileSessionsList() {
     shelves.settledCount > 0;
   const hasFilters = effectiveEnvironmentId !== null || selectedProjectScope !== null;
   const hasWorking = filteredThreads.some((thread) => isThreadWorking(thread));
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the layout-owned dock's working dot in step with the visible tab
+  useLayoutEffect(() => {
+    setMobileDockStatus({ sessionsWorking: hasWorking });
+  }, [hasWorking]);
+
   const primaryEnv =
     selectedEnvironment ??
     enabledEnvironments.find((environment) => environment.environmentId === primaryEnvironmentId) ??
@@ -599,7 +615,7 @@ export function MobileSessionsList() {
                 className="relative flex size-9 items-center justify-center rounded-full text-foreground transition-colors active:bg-foreground/[0.06]"
               >
                 <ListFilterIcon className="size-[19px]" strokeWidth={1.9} />
-                {hasFilters || botFilter === "all" ? (
+                {hasFilters || botFilter === "all" || botWorkspacesFilter === "all" ? (
                   <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary" />
                 ) : null}
               </button>
@@ -947,6 +963,21 @@ export function MobileSessionsList() {
               setFilterSheetOpen(false);
             }}
           />
+          <MobileBottomSheetItem
+            icon={<FolderXIcon className="size-4.5" />}
+            label={gt`Hide assistant workspaces`}
+            description={<T>Show only your own projects</T>}
+            selected={botWorkspacesFilter === "hide-bot"}
+            trailing={
+              botWorkspacesFilter === "hide-bot" ? (
+                <CheckIcon className="size-4 text-primary" />
+              ) : null
+            }
+            onClick={() => {
+              setStoredBotWorkspacesFilter(botWorkspacesFilter === "hide-bot" ? "all" : "hide-bot");
+              setFilterSheetOpen(false);
+            }}
+          />
           {enabledEnvironments.length > 1 || sortedProjectScopes.length > 0 ? (
             <MobileBottomSheetSeparator />
           ) : null}
@@ -1019,8 +1050,6 @@ export function MobileSessionsList() {
             </>
           ) : null}
         </MobileBottomSheet>
-
-        <MobileTabDock activeTab="sessions" sessionsWorking={hasWorking} />
       </div>
     </SidebarInset>
   );
