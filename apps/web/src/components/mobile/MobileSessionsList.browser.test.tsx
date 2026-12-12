@@ -174,16 +174,12 @@ it("reveals Settle and Snooze actions on left swipe, keeps only one row open, an
   expect(onSettle).toHaveBeenCalledWith("second");
 });
 
-it("aligns MobileSessionsList with the native app: filters, search toggle, swipe Settle/Snooze, and collapsible Settled shelf", async () => {
+it("aligns MobileSessionsList with the native app: filters, search toggle, swipe Settle/Snooze, and session filter pills", async () => {
   await using _viewport = await withViewport(390, 844);
-  localStorage.removeItem("t3code:sidebar:settled-expanded");
   localStorage.removeItem("t3code:sidebar:snoozed-expanded");
-  localStorage.removeItem("t3code:sidebar:working-expanded");
   localStorage.removeItem("t3code:mobile-sessions-bot-filter:v1");
   onTestFinished(() => {
-    localStorage.removeItem("t3code:sidebar:settled-expanded");
     localStorage.removeItem("t3code:sidebar:snoozed-expanded");
-    localStorage.removeItem("t3code:sidebar:working-expanded");
     localStorage.removeItem("t3code:mobile-sessions-bot-filter:v1");
   });
 
@@ -264,11 +260,11 @@ it("aligns MobileSessionsList with the native app: filters, search toggle, swipe
 
   // Tapping Settle optimistically moves the thread into the Settled shelf.
   await userEvent.click(settleButton);
-  const settledShelf = main.getByRole("button", { name: /Settled/ });
-  await expect.element(settledShelf).toBeVisible();
+  const settledFilter = main.getByRole("button", { name: /Settled/ });
+  await expect.element(settledFilter).toBeVisible();
 
-  // Expanding Settled reveals the settled row and swipe-left offers Un-settle.
-  await userEvent.click(settledShelf);
+  // Selecting Settled shows the settled row in place and swipe-left offers Un-settle.
+  await userEvent.click(settledFilter);
   const settledRow = main.getByText("Align mobile chats");
   await expect.element(settledRow).toBeVisible();
   swipeLeft(settledRow.element() as HTMLElement, 112);

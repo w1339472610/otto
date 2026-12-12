@@ -302,6 +302,13 @@ it("tells a dispatcher who it can hand work to, by name and id", () => {
   expect(botSystemInstructions(false)).toContain("notes_read");
   expect(botSystemInstructions(false)).toContain("notes_consolidate");
   expect(botSystemInstructions(false)).not.toContain("禁止");
+  expect(botSystemInstructions(false)).toContain("先根据用户意图判断 `mode`");
+  expect(botSystemInstructions(false)).toContain("能独立交付");
+  expect(botSystemInstructions(false)).toContain("结果回传");
+  expect(botSystemInstructions(false)).not.toContain("默认；协作模式下");
+  expect(botSystemInstructions(true)).toContain(
+    "根据子任务结果是否要交回当前任务继续推进来选择 `mode`",
+  );
   expect(botSystemInstructions(true)).toContain("会自动作为新消息发回主线汇报");
   expect(botSystemInstructions(true)).toContain("notes_consolidate");
   expect(Buffer.byteLength(botSystemInstructions(false), "utf8")).toBeLessThan(4_000);

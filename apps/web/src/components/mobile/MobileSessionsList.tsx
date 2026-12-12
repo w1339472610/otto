@@ -92,14 +92,14 @@ import { MobileThreadRow } from "./MobileThreadRow";
 import { MobileThreadUndoNotice } from "./MobileThreadUndoNotice";
 import { setMobileDockStatus } from "./mobileNavStore";
 
-const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
-const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
 const MOBILE_BOT_FILTER_KEY = "t3code:mobile-sessions-bot-filter:v1";
 const MOBILE_BOT_WORKSPACES_FILTER_KEY = "t3code:mobile-sessions-bot-workspaces-filter:v1";
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 
 const mobileInboxReturns = createInboxReturnTracker();
+
+type MobileSessionsFilter = "all" | "working" | "settled";
 
 function MobileShelfHeader(props: {
   readonly label: string;
@@ -158,19 +158,10 @@ export function MobileSessionsList() {
   const [selectedProjectKey, setSelectedProjectKey] = useState<string | null>(null);
   const [openSwipeKey, setOpenSwipeKey] = useState<string | null>(null);
 
-  const [settledShelfExpanded, setSettledShelfExpanded] = useLocalStorage(
-    SETTLED_SHELF_EXPANDED_KEY,
-    false,
-    Schema.Boolean,
-  );
+  const [sessionFilter, setSessionFilter] = useState<MobileSessionsFilter>("all");
   const [snoozedShelfExpanded, setSnoozedShelfExpanded] = useLocalStorage(
     SNOOZED_SHELF_EXPANDED_KEY,
     false,
-    Schema.Boolean,
-  );
-  const [workingShelfExpanded, setWorkingShelfExpanded] = useLocalStorage(
-    WORKING_SHELF_EXPANDED_KEY,
-    true,
     Schema.Boolean,
   );
   const [storedBotFilter, setStoredBotFilter] = useLocalStorage(
@@ -304,16 +295,16 @@ export function MobileSessionsList() {
   });
   const olderSettledShelf = useOlderSettledShelf({
     scopes: olderSettledScopes,
-    expanded: settledShelfExpanded,
+    expanded: sessionFilter === "settled",
     visibleCount: query.trim().length === 0 ? settledVisibleCount : 0,
   });
   const shelves = deriveThreadListShelves({
     workingThreads: partition.workingThreads,
     snoozedThreads: partition.snoozedThreads,
     settledThreads: partition.settledThreads,
-    workingShelfExpanded,
+    workingShelfExpanded: true,
     snoozedShelfExpanded,
-    settledShelfExpanded,
+    settledShelfExpanded: sessionFilter === "settled",
     workingRouteThreadKey: null,
     parkedRouteThreadKey: null,
     settledLimit: settledVisibleCount,
@@ -515,6 +506,8 @@ export function MobileSessionsList() {
     ...partition.pinnedThreads.map((thread) => ({ thread, pinned: true })),
     ...partition.activeThreads.map((thread) => ({ thread, pinned: false })),
   ];
+  const allSessionsCount =
+    primaryRows.length + shelves.workingCount + shelves.snoozedCount + shelves.settledCount;
   const hasAnyVisibleSection =
     primaryRows.length > 0 ||
     shelves.workingCount > 0 ||
@@ -761,122 +754,8 @@ export function MobileSessionsList() {
             </div>
           ) : (
             <div>
-              {primaryRows.map(({ thread, pinned }, index) =>
-                renderThreadRow({
-                  thread,
-                  variant: "card",
-                  snoozed: false,
-                  pinned,
-                  showSeparator: index < primaryRows.length - 1,
-                }),
-              )}
-
-              {shelves.workingCount > 0 ? (
-                <section aria-label={gt({ context: "thread list section" })`Working`}>
-                  <MobileShelfHeader
-                    label={gt({ context: "thread list section" })`Working`}
-                    count={shelves.workingCount}
-                    expanded={workingShelfExpanded}
-                    onToggle={() => setWorkingShelfExpanded((value) => !value)}
-                  />
-                  {workingShelfExpanded
-                    ? shelves.visibleWorkingThreads.map((thread, index) =>
-                        renderThreadRow({
-                          thread,
-                          variant: "card",
-                          snoozed: false,
-                          pinned: false,
-                          showSeparator: index < shelves.visibleWorkingThreads.length - 1,
-                        }),
-                      )
-                    : null}
-                </section>
-              ) : null}
-
-              {shelves.snoozedCount > 0 ? (
-                <section aria-label={gt({ context: "thread list section" })`Snoozed`}>
-                  <MobileShelfHeader
-                    label={gt({ context: "thread list section" })`Snoozed`}
-                    count={shelves.snoozedCount}
-                    expanded={snoozedShelfExpanded}
-                    onToggle={() => setSnoozedShelfExpanded((value) => !value)}
-                  />
-                  {snoozedShelfExpanded
-                    ? shelves.visibleSnoozedThreads.map((thread, index) =>
-                        renderThreadRow({
-                          thread,
-                          variant: "slim",
-                          snoozed: true,
-                          pinned: false,
-                          showSeparator: index < shelves.visibleSnoozedThreads.length - 1,
-                        }),
-                      )
-                    : null}
-                </section>
-              ) : null}
-
-              {shelves.settledCount > 0 ? (
-                <section aria-label={gt({ context: "thread list section" })`Settled`}>
-                  <MobileShelfHeader
-                    label={gt({ context: "thread list section" })`Settled`}
-                    count={shelves.settledCount}
-                    expanded={settledShelfExpanded}
-                    onToggle={() => setSettledShelfExpanded((value) => !value)}
-                  />
-                  {settledShelfExpanded ? (
-                    <>
-                      {shelves.renderedSettledThreads.map((thread, index) =>
-                        renderThreadRow({
-                          thread,
-                          variant: "slim",
-                          snoozed: false,
-                          pinned: thread.pinnedAt != null,
-                          showSeparator: index < shelves.renderedSettledThreads.length - 1,
-                        }),
-                      )}
-                      {shelves.hiddenSettledCount > 0 ? (
-                        <button
-                          type="button"
-                          disabled={olderSettledShelf.loading}
-                          onClick={() => {
-                            if (olderSettledShelf.loading) return;
-                            olderSettledShelf.retry();
-                            if (!olderSettledShelf.failed) {
-                              setSettledTail((current) => ({
-                                scopeKey: current.scopeKey,
-                                count: current.count + THREAD_LIST_SETTLED_PAGE_COUNT,
-                              }));
-                            }
-                          }}
-                          className="flex min-h-10 w-full items-center gap-2 px-4 py-2 text-left text-sm text-muted-foreground transition-opacity active:opacity-65 disabled:opacity-50"
-                        >
-                          <ChevronDownIcon className="size-4 shrink-0" aria-hidden="true" />
-                          <span>
-                            {olderSettledShelf.loading
-                              ? gt`Loading`
-                              : olderSettledShelf.failed
-                                ? gt`Could not load older threads. Retry`
-                                : gt`${plural(
-                                    {
-                                      count: Math.min(
-                                        shelves.hiddenSettledCount,
-                                        THREAD_LIST_SETTLED_PAGE_COUNT,
-                                      ),
-                                    },
-                                    {
-                                      one: part`Show ${{ count: Math.min(shelves.hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
-                                      other: part`Show ${{ count: Math.min(shelves.hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
-                                    },
-                                  )}`}
-                          </span>
-                        </button>
-                      ) : null}
-                    </>
-                  ) : null}
-                </section>
-              ) : null}
               {sortedProjectScopes.length > 0 && selectedProjectScope === null ? (
-                <section aria-label={gt`Workspaces`} className="px-4 pt-5">
+                <section aria-label={gt`Workspaces`} className="px-4 pt-1">
                   <div className="pb-2.5 text-xs font-semibold text-muted-foreground">
                     <T>Workspaces</T>
                   </div>
@@ -925,6 +804,163 @@ export function MobileSessionsList() {
                     ))}
                   </div>
                 </section>
+              ) : null}
+
+              <div className="flex items-center gap-2 overflow-x-auto px-4 pt-1 pb-3.5">
+                <button
+                  type="button"
+                  data-active={sessionFilter === "all" ? "true" : undefined}
+                  onClick={() => setSessionFilter("all")}
+                  className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
+                >
+                  <span>
+                    <T>All</T>
+                  </span>
+                  <span className="tabular-nums opacity-75">{allSessionsCount}</span>
+                </button>
+                <button
+                  type="button"
+                  data-active={sessionFilter === "working" ? "true" : undefined}
+                  onClick={() => setSessionFilter("working")}
+                  className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
+                >
+                  <span>
+                    <T>Working</T>
+                  </span>
+                  <span className="tabular-nums opacity-75">{shelves.workingCount}</span>
+                </button>
+                <button
+                  type="button"
+                  data-active={sessionFilter === "settled" ? "true" : undefined}
+                  onClick={() => setSessionFilter("settled")}
+                  className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
+                >
+                  <span>
+                    <T>Settled</T>
+                  </span>
+                  <span className="tabular-nums opacity-75">{shelves.settledCount}</span>
+                </button>
+              </div>
+
+              {sessionFilter === "all" ? (
+                <>
+                  {primaryRows.map(({ thread, pinned }, index) =>
+                    renderThreadRow({
+                      thread,
+                      variant: "card",
+                      snoozed: false,
+                      pinned,
+                      showSeparator: index < primaryRows.length - 1,
+                    }),
+                  )}
+
+                  {shelves.snoozedCount > 0 ? (
+                    <section aria-label={gt({ context: "thread list section" })`Snoozed`}>
+                      <MobileShelfHeader
+                        label={gt({ context: "thread list section" })`Snoozed`}
+                        count={shelves.snoozedCount}
+                        expanded={snoozedShelfExpanded}
+                        onToggle={() => setSnoozedShelfExpanded((value) => !value)}
+                      />
+                      {snoozedShelfExpanded
+                        ? shelves.visibleSnoozedThreads.map((thread, index) =>
+                            renderThreadRow({
+                              thread,
+                              variant: "slim",
+                              snoozed: true,
+                              pinned: false,
+                              showSeparator: index < shelves.visibleSnoozedThreads.length - 1,
+                            }),
+                          )
+                        : null}
+                    </section>
+                  ) : null}
+                </>
+              ) : null}
+
+              {sessionFilter === "working" ? (
+                shelves.visibleWorkingThreads.length > 0 ? (
+                  shelves.visibleWorkingThreads.map((thread, index) =>
+                    renderThreadRow({
+                      thread,
+                      variant: "card",
+                      snoozed: false,
+                      pinned: false,
+                      showSeparator: index < shelves.visibleWorkingThreads.length - 1,
+                    }),
+                  )
+                ) : (
+                  <div className="px-6 py-16 text-center">
+                    <p className="text-sm font-medium text-foreground">
+                      <T>No working chats</T>
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      <T>Active coding sessions will show up here.</T>
+                    </p>
+                  </div>
+                )
+              ) : null}
+
+              {sessionFilter === "settled" ? (
+                shelves.renderedSettledThreads.length > 0 ? (
+                  <>
+                    {shelves.renderedSettledThreads.map((thread, index) =>
+                      renderThreadRow({
+                        thread,
+                        variant: "slim",
+                        snoozed: false,
+                        pinned: thread.pinnedAt != null,
+                        showSeparator: index < shelves.renderedSettledThreads.length - 1,
+                      }),
+                    )}
+                    {shelves.hiddenSettledCount > 0 ? (
+                      <button
+                        type="button"
+                        disabled={olderSettledShelf.loading}
+                        onClick={() => {
+                          if (olderSettledShelf.loading) return;
+                          olderSettledShelf.retry();
+                          if (!olderSettledShelf.failed) {
+                            setSettledTail((current) => ({
+                              scopeKey: current.scopeKey,
+                              count: current.count + THREAD_LIST_SETTLED_PAGE_COUNT,
+                            }));
+                          }
+                        }}
+                        className="flex min-h-10 w-full items-center gap-2 px-4 py-2 text-left text-sm text-muted-foreground transition-opacity active:opacity-65 disabled:opacity-50"
+                      >
+                        <ChevronDownIcon className="size-4 shrink-0" aria-hidden="true" />
+                        <span>
+                          {olderSettledShelf.loading
+                            ? gt`Loading`
+                            : olderSettledShelf.failed
+                              ? gt`Could not load older threads. Retry`
+                              : gt`${plural(
+                                  {
+                                    count: Math.min(
+                                      shelves.hiddenSettledCount,
+                                      THREAD_LIST_SETTLED_PAGE_COUNT,
+                                    ),
+                                  },
+                                  {
+                                    one: part`Show ${{ count: Math.min(shelves.hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
+                                    other: part`Show ${{ count: Math.min(shelves.hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
+                                  },
+                                )}`}
+                        </span>
+                      </button>
+                    ) : null}
+                  </>
+                ) : (
+                  <div className="px-6 py-16 text-center">
+                    <p className="text-sm font-medium text-foreground">
+                      <T>No settled chats</T>
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      <T>Settle a chat to file it away here.</T>
+                    </p>
+                  </div>
+                )
               ) : null}
             </div>
           )}

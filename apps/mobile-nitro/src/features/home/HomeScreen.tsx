@@ -11,6 +11,7 @@ import {
   type ThreadListV2ThreadListItem,
 } from "@t3tools/client-runtime/state/thread-list";
 import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   nextShownOrder,
   threadSearchMatchKey,
@@ -51,6 +52,7 @@ import {
   type ListDataSourceConfig,
   type ListItem,
   type ListRenderers,
+  type RefreshControl,
   View,
 } from "nitro-ui-renderer";
 
@@ -80,6 +82,8 @@ import {
   withLaunchingThreads,
 } from "../../state/threadOutbox.ts";
 import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentCatalog } from "../../state/environments.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { MenuChips } from "../../ui/MenuChips.tsx";
 import {
@@ -322,6 +326,7 @@ function ChatsContent() {
   const connectionStatus = useConnectionStatus();
   const [query, setQuery] = useState("");
   const searchQuery = query.trim();
+  const [refreshing, setRefreshing] = useState(false);
 
   // apps/mobile's list chips: one machine or all, one project group or all, saved across launches.
   const connectedEnvironments = environments.filter(
@@ -369,6 +374,30 @@ function ChatsContent() {
       ),
     [projectScopes, threads],
   );
+
+  const retryDisconnected = useCallback(() => {
+    for (const environment of environments) {
+      if (!environment.isEnabled) continue;
+      if (
+        environment.connectionState === "connected" ||
+        environment.connectionState === "connecting" ||
+        environment.connectionState === "reconnecting"
+      )
+        continue;
+      void runAtomCommand(appAtomRegistry, environmentCatalog.retryNow, environment.environmentId);
+    }
+  }, [environments]);
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    retryDisconnected();
+  }, [retryDisconnected]);
+
+  useEffect(() => {
+    if (!refreshing || workspaceState.hasConnectingEnvironment) return;
+    const timer = setTimeout(() => setRefreshing(false), 500);
+    return () => clearTimeout(timer);
+  }, [refreshing, workspaceState.hasConnectingEnvironment]);
   const projectScope = resolveHomeProjectFilterScope(projectScopes, projects, {
     selectedProjectKey: savedFilters.projectKey,
     projectGroupingMode,
@@ -716,9 +745,10 @@ function ChatsContent() {
           bottom: listBottomPadding,
         }}
         layout={{ flex: 1 }}
+        refreshControl={{ refreshing, onRefresh } satisfies RefreshControl}
       />
     ),
-    [rows, insets.left, insets.right, listBottomPadding],
+    [rows, insets.left, insets.right, listBottomPadding, refreshing, onRefresh],
   );
 
   const hasAnyThreads =
@@ -900,6 +930,9 @@ function ChatsContent() {
           title={emptyState.title}
           detail={emptyState.detail}
           loading={emptyState.loading}
+          {...(workspaceState.hasConnections && !workspaceState.hasReadyEnvironment
+            ? { retry: { label: m(msg("Try again")), onPress: retryDisconnected } }
+            : {})}
           {...(emptyState.showsAddEnvironment
             ? { action: { label: m(msg("Add environment")), onPress: openEnvironments } }
             : {})}

@@ -1,8 +1,9 @@
 import { StackActions, useNavigation } from "@react-navigation/native";
 import type { MenuAction } from "@react-native-menu/menu";
 import { useGT } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useEffectEvent, useRef, useState } from "react";
 import { Platform, Pressable, View, useWindowDimensions } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -27,6 +28,8 @@ import { deriveSpaceTasks, formatSpaceRelativeTime, type SpaceTaskItem } from ".
 import { useBotSpace } from "./useBotSpace";
 
 type TasksFilter = "all" | "needs_you" | "in_progress" | "settled";
+
+const TASKS_FILTERS: TasksFilter[] = ["all", "needs_you", "in_progress", "settled"];
 
 function FilterPill(props: {
   readonly label: string;
@@ -312,6 +315,26 @@ export function SpaceTasksScreen() {
   const settledCount = groups?.settled.length ?? 0;
   const settledExpanded = settledToggle ?? activeCount === 0;
 
+  const visibleFilters = settledCount > 0 ? TASKS_FILTERS : TASKS_FILTERS.slice(0, 3);
+  const switchFilterBySwipe = useEffectEvent((offset: number) => {
+    const next = visibleFilters[visibleFilters.indexOf(filter) + offset];
+    if (next !== undefined) setFilter(next);
+  });
+  const [filterSwipeGesture] = useState(() =>
+    Gesture.Pan()
+      .activeOffsetX([-12, 12])
+      .failOffsetY([-12, 12])
+      .runOnJS(true)
+      .onEnd((event) => {
+        if (
+          Math.abs(event.translationX) < 64 ||
+          Math.abs(event.translationY) >= Math.abs(event.translationX)
+        )
+          return;
+        switchFilterBySwipe(event.translationX < 0 ? 1 : -1);
+      }),
+  );
+
   const openRoom = (channelId: string) => {
     if (!space.environmentId) return;
     selectDetail({
@@ -361,180 +384,182 @@ export function SpaceTasksScreen() {
         }}
       />
       <ScreenContent surface="screen">
-        <NativeScrollView
-          className="flex-1 bg-screen"
-          contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "never" : undefined}
-          contentContainerStyle={{
-            paddingTop: topInset + 6,
-            paddingBottom: bottomPadding,
-            paddingHorizontal: 16,
-            gap: 14,
-            flexGrow: 1,
-          }}
-          refreshControl={
-            <RefreshControl
-              refreshing={space.isPending && space.snapshot !== null}
-              onRefresh={space.refresh}
-            />
-          }
-          onScroll={(event) => {
-            workspace?.recordScrollOffset("tasks", event.nativeEvent.contentOffset.y);
-          }}
-          scrollEventThrottle={16}
-        >
-          {actionError || space.error ? (
-            <ErrorBanner message={actionError ?? space.error ?? ""} />
-          ) : null}
-
-          {space.environmentId === null ? (
-            <View className="flex-1 justify-center px-6">
-              <EmptyState
-                title={gt`No Otto server connected`}
-                detail={gt`Pair with your Mac or desktop Otto server to view assistant tasks.`}
-                variant="plain"
+        <GestureDetector gesture={filterSwipeGesture}>
+          <NativeScrollView
+            className="flex-1 bg-screen"
+            contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "never" : undefined}
+            contentContainerStyle={{
+              paddingTop: topInset + 6,
+              paddingBottom: bottomPadding,
+              paddingHorizontal: 16,
+              gap: 14,
+              flexGrow: 1,
+            }}
+            refreshControl={
+              <RefreshControl
+                refreshing={space.isPending && space.snapshot !== null}
+                onRefresh={space.refresh}
               />
-            </View>
-          ) : space.snapshot === null && space.isPending ? (
-            <View className="flex-1 items-center justify-center py-12">
-              <AppActivityIndicator />
-            </View>
-          ) : (
-            <>
-              <View className="flex-row flex-wrap gap-2">
-                <FilterPill
-                  label={gt`All`}
-                  count={activeCount + settledCount}
-                  active={filter === "all"}
-                  onPress={() => setFilter("all")}
+            }
+            onScroll={(event) => {
+              workspace?.recordScrollOffset("tasks", event.nativeEvent.contentOffset.y);
+            }}
+            scrollEventThrottle={16}
+          >
+            {actionError || space.error ? (
+              <ErrorBanner message={actionError ?? space.error ?? ""} />
+            ) : null}
+
+            {space.environmentId === null ? (
+              <View className="flex-1 justify-center px-6">
+                <EmptyState
+                  title={gt`No Otto server connected`}
+                  detail={gt`Pair with your Mac or desktop Otto server to view assistant tasks.`}
+                  variant="plain"
                 />
-                <FilterPill
-                  label={gt`Needs you`}
-                  count={groups?.needsYou.length ?? 0}
-                  active={filter === "needs_you"}
-                  onPress={() => setFilter("needs_you")}
-                />
-                <FilterPill
-                  label={gt`In progress`}
-                  count={groups?.inProgress.length ?? 0}
-                  active={filter === "in_progress"}
-                  onPress={() => setFilter("in_progress")}
-                />
-                {settledCount > 0 ? (
-                  <FilterPill
-                    label={gt`Settled`}
-                    count={settledCount}
-                    active={filter === "settled"}
-                    onPress={() => setFilter("settled")}
-                  />
-                ) : null}
               </View>
-
-              {isEmpty ? (
-                <View className="flex-1 justify-center px-6 py-12">
-                  <EmptyState
-                    title={query.trim() ? gt`No matching tasks` : gt`All caught up`}
-                    detail={
-                      query.trim()
-                        ? gt`Try another keyword.`
-                        : gt`Assistant tasks and approvals will show up here.`
-                    }
-                    variant="plain"
+            ) : space.snapshot === null && space.isPending ? (
+              <View className="flex-1 items-center justify-center py-12">
+                <AppActivityIndicator />
+              </View>
+            ) : (
+              <>
+                <View className="flex-row flex-wrap gap-2">
+                  <FilterPill
+                    label={gt`All`}
+                    count={activeCount + settledCount}
+                    active={filter === "all"}
+                    onPress={() => setFilter("all")}
                   />
+                  <FilterPill
+                    label={gt`Needs you`}
+                    count={groups?.needsYou.length ?? 0}
+                    active={filter === "needs_you"}
+                    onPress={() => setFilter("needs_you")}
+                  />
+                  <FilterPill
+                    label={gt`In progress`}
+                    count={groups?.inProgress.length ?? 0}
+                    active={filter === "in_progress"}
+                    onPress={() => setFilter("in_progress")}
+                  />
+                  {settledCount > 0 ? (
+                    <FilterPill
+                      label={gt`Settled`}
+                      count={settledCount}
+                      active={filter === "settled"}
+                      onPress={() => setFilter("settled")}
+                    />
+                  ) : null}
                 </View>
-              ) : (
-                <View className="gap-5">
-                  {showNeedsYou ? (
-                    <View className="gap-2.5">
-                      <Text className="px-1 text-[12px] font-t3-semibold text-foreground-tertiary">
-                        {gt`Needs you`}
-                      </Text>
-                      {groups!.needsYou.map((item) => (
-                        <SpaceTaskCard
-                          key={item.id}
-                          item={item}
-                          onOpenRoom={() => openRoom(item.channelId)}
-                          {...(item.threadId
-                            ? { onOpenThread: () => openThread(item.threadId!) }
-                            : {})}
-                          {...(item.choice && item.seq !== null
-                            ? {
-                                onAnswerChoice: (answer: string) =>
-                                  void answerChoice(item.channelId, item.seq!, answer),
-                              }
-                            : {})}
-                          onArchive={(archived: boolean) =>
-                            void archiveTask(item.taskId!, archived)
-                          }
-                          cardWidth={windowWidth - 32}
-                          screenBackgroundColor={colors["--color-screen"]}
-                        />
-                      ))}
-                    </View>
-                  ) : null}
 
-                  {showInProgress ? (
-                    <View className="gap-2.5">
-                      <Text className="px-1 text-[12px] font-t3-semibold text-foreground-tertiary">
-                        {gt`In progress`}
-                      </Text>
-                      {groups!.inProgress.map((item) => (
-                        <SpaceTaskCard
-                          key={item.id}
-                          item={item}
-                          onOpenRoom={() => openRoom(item.channelId)}
-                          {...(item.threadId
-                            ? { onOpenThread: () => openThread(item.threadId!) }
-                            : {})}
-                          onArchive={(archived: boolean) =>
-                            void archiveTask(item.taskId!, archived)
-                          }
-                          cardWidth={windowWidth - 32}
-                          screenBackgroundColor={colors["--color-screen"]}
-                        />
-                      ))}
-                    </View>
-                  ) : null}
-
-                  {showSettled ? (
-                    <View className="gap-2.5">
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() => setSettledToggle(!settledExpanded)}
-                        className="flex-row items-center justify-between px-1 py-1 active:opacity-70"
-                      >
-                        <Text className="text-[12px] font-t3-semibold text-foreground-tertiary">
-                          {gt`Settled`} ({settledCount})
+                {isEmpty ? (
+                  <View className="flex-1 justify-center px-6 py-12">
+                    <EmptyState
+                      title={query.trim() ? gt`No matching tasks` : gt`All caught up`}
+                      detail={
+                        query.trim()
+                          ? gt`Try another keyword.`
+                          : gt`Assistant tasks and approvals will show up here.`
+                      }
+                      variant="plain"
+                    />
+                  </View>
+                ) : (
+                  <View className="gap-5">
+                    {showNeedsYou ? (
+                      <View className="gap-2.5">
+                        <Text className="px-1 text-[12px] font-t3-semibold text-foreground-tertiary">
+                          {gt`Needs you`}
                         </Text>
-                        <SymbolView
-                          name={settledExpanded ? "chevron.up" : "chevron.down"}
-                          size={13}
-                          tintColor={colors["--color-foreground-tertiary"]}
-                        />
-                      </Pressable>
-                      {settledExpanded
-                        ? groups!.settled.map((item) => (
-                            <SpaceTaskCard
-                              key={item.id}
-                              item={item}
-                              onOpenRoom={() => openRoom(item.channelId)}
-                              {...(item.threadId
-                                ? { onOpenThread: () => openThread(item.threadId!) }
-                                : {})}
-                              onArchive={(archived: boolean) =>
-                                void archiveTask(item.taskId!, archived)
-                              }
-                              cardWidth={windowWidth - 32}
-                              screenBackgroundColor={colors["--color-screen"]}
-                            />
-                          ))
-                        : null}
-                    </View>
-                  ) : null}
-                </View>
-              )}
-            </>
-          )}
-        </NativeScrollView>
+                        {groups!.needsYou.map((item) => (
+                          <SpaceTaskCard
+                            key={item.id}
+                            item={item}
+                            onOpenRoom={() => openRoom(item.channelId)}
+                            {...(item.threadId
+                              ? { onOpenThread: () => openThread(item.threadId!) }
+                              : {})}
+                            {...(item.choice && item.seq !== null
+                              ? {
+                                  onAnswerChoice: (answer: string) =>
+                                    void answerChoice(item.channelId, item.seq!, answer),
+                                }
+                              : {})}
+                            onArchive={(archived: boolean) =>
+                              void archiveTask(item.taskId!, archived)
+                            }
+                            cardWidth={windowWidth - 32}
+                            screenBackgroundColor={colors["--color-screen"]}
+                          />
+                        ))}
+                      </View>
+                    ) : null}
+
+                    {showInProgress ? (
+                      <View className="gap-2.5">
+                        <Text className="px-1 text-[12px] font-t3-semibold text-foreground-tertiary">
+                          {gt`In progress`}
+                        </Text>
+                        {groups!.inProgress.map((item) => (
+                          <SpaceTaskCard
+                            key={item.id}
+                            item={item}
+                            onOpenRoom={() => openRoom(item.channelId)}
+                            {...(item.threadId
+                              ? { onOpenThread: () => openThread(item.threadId!) }
+                              : {})}
+                            onArchive={(archived: boolean) =>
+                              void archiveTask(item.taskId!, archived)
+                            }
+                            cardWidth={windowWidth - 32}
+                            screenBackgroundColor={colors["--color-screen"]}
+                          />
+                        ))}
+                      </View>
+                    ) : null}
+
+                    {showSettled ? (
+                      <View className="gap-2.5">
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => setSettledToggle(!settledExpanded)}
+                          className="flex-row items-center justify-between px-1 py-1 active:opacity-70"
+                        >
+                          <Text className="text-[12px] font-t3-semibold text-foreground-tertiary">
+                            {gt`Settled`} ({settledCount})
+                          </Text>
+                          <SymbolView
+                            name={settledExpanded ? "chevron.up" : "chevron.down"}
+                            size={13}
+                            tintColor={colors["--color-foreground-tertiary"]}
+                          />
+                        </Pressable>
+                        {settledExpanded
+                          ? groups!.settled.map((item) => (
+                              <SpaceTaskCard
+                                key={item.id}
+                                item={item}
+                                onOpenRoom={() => openRoom(item.channelId)}
+                                {...(item.threadId
+                                  ? { onOpenThread: () => openThread(item.threadId!) }
+                                  : {})}
+                                onArchive={(archived: boolean) =>
+                                  void archiveTask(item.taskId!, archived)
+                                }
+                                cardWidth={windowWidth - 32}
+                                screenBackgroundColor={colors["--color-screen"]}
+                              />
+                            ))
+                          : null}
+                      </View>
+                    ) : null}
+                  </View>
+                )}
+              </>
+            )}
+          </NativeScrollView>
+        </GestureDetector>
       </ScreenContent>
     </>
   );

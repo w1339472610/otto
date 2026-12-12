@@ -114,6 +114,7 @@ export function HomeEmptyState(props: {
   /** Shows a spinner below, while environments or the first snapshot load. */
   readonly loading?: boolean;
   readonly action?: { readonly label: string; readonly onPress: () => void };
+  readonly retry?: { readonly label: string; readonly onPress: () => void };
 }) {
   const theme = useTheme();
   const insets = useSafeArea("top", "bottom", "left", "right");
@@ -154,9 +155,9 @@ export function HomeEmptyState(props: {
         {props.loading === true ? (
           <ActivityIndicator layout={{ marginTop: 16, width: 24, height: 24 }} />
         ) : null}
-        {props.action === undefined ? null : (
+        {props.retry === undefined ? null : (
           <Pressable
-            onPress={props.action.onPress}
+            onPress={props.retry.onPress}
             layout={{
               marginTop: 20,
               height: 44,
@@ -167,6 +168,30 @@ export function HomeEmptyState(props: {
             style={{ background: theme.primary, cornerRadius: 22 }}
           >
             <Text fontSize={16} fontWeight="semibold" color={theme.primaryForeground}>
+              {props.retry.label}
+            </Text>
+          </Pressable>
+        )}
+        {props.action === undefined ? null : (
+          <Pressable
+            onPress={props.action.onPress}
+            layout={{
+              marginTop: props.retry === undefined ? 20 : 12,
+              height: 44,
+              paddingLeft: 20,
+              paddingRight: 20,
+              justifyContent: "center",
+            }}
+            style={{
+              background: props.retry === undefined ? theme.primary : theme.subtle,
+              cornerRadius: 22,
+            }}
+          >
+            <Text
+              fontSize={16}
+              fontWeight="semibold"
+              color={props.retry === undefined ? theme.primaryForeground : theme.foreground}
+            >
               {props.action.label}
             </Text>
           </Pressable>
