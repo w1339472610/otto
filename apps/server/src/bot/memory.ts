@@ -51,6 +51,13 @@ const MEMORY_TIDY_SOFT_BYTES = 8_192;
 const MEMORY_TIDY_MAX_LOSS_RATIO = 0.25;
 const MEMORY_TIDY_ERROR_BACKOFF_MS = 6 * 60 * 60 * 1000;
 const MEMORY_HISTORY_MAX_ENTRIES = 30;
+const SUPPORTED_MEMORY_HISTORY_KINDS = new Set([
+  "add",
+  "forget",
+  "tidy",
+  "edit",
+  "undo",
+] satisfies BotMemoryHistoryEntry["kind"][]);
 
 const SOURCE_SEPARATOR = " · from: ";
 const MEMORY_SEED_INTRO = "One line per fact, newest first.";
@@ -470,7 +477,12 @@ export const makeBotMemory = Effect.fn("BotMemory.make")(function* (deps: BotMem
     if (raw.trim() === "") return [] as ReadonlyArray<BotMemoryHistoryEntry>;
     const parsed = yield* decodeUnknownJson(raw).pipe(Effect.orElseSucceed(() => undefined));
     if (!Array.isArray(parsed)) return [] as ReadonlyArray<BotMemoryHistoryEntry>;
-    return parsed as ReadonlyArray<BotMemoryHistoryEntry>;
+    return parsed.filter(
+      (entry): entry is BotMemoryHistoryEntry =>
+        typeof entry === "object" &&
+        entry !== null &&
+        SUPPORTED_MEMORY_HISTORY_KINDS.has((entry as BotMemoryHistoryEntry).kind),
+    );
   });
 
   const recordHistory = Effect.fn("BotMemory.recordHistory")(
