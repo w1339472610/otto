@@ -71,15 +71,12 @@ export const layer = McpToolAccess.toLayer(ChatToolkit, {
   rules_remove: speaks((threadId, { index }) =>
     Effect.flatMap(Bot.Bot, (bot) => bot.removeRule(threadId, index)),
   ),
-  notes_read: speaks((threadId) => Effect.flatMap(Bot.Bot, (bot) => bot.readNotes(threadId))),
-  notes_add: speaks((threadId, { section, text }) =>
-    Effect.flatMap(Bot.Bot, (bot) => bot.addNote(threadId, section, text)),
+  memory_read: speaks((threadId) => Effect.flatMap(Bot.Bot, (bot) => bot.readMemory(threadId))),
+  memory_add: speaks((threadId, { kind, text }) =>
+    Effect.flatMap(Bot.Bot, (bot) => bot.addMemory(threadId, kind, text)),
   ),
-  notes_fix: speaks((threadId, { section, match, replacement }) =>
-    Effect.flatMap(Bot.Bot, (bot) => bot.fixNote(threadId, section, match, replacement)),
-  ),
-  notes_consolidate: speaks((threadId, input) =>
-    Effect.flatMap(Bot.Bot, (bot) => bot.consolidateNotes(threadId, input)),
+  memory_forget: speaks((threadId, { match }) =>
+    Effect.flatMap(Bot.Bot, (bot) => bot.forgetMemory(threadId, match)),
   ),
   chat_assistants: speaks((threadId) =>
     Effect.flatMap(Bot.Bot, (bot) => bot.assistantsText(threadId)),

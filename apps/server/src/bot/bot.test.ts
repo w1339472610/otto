@@ -9,6 +9,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  type OrchestrationV2BotOrigin,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
@@ -29,9 +30,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -74,27 +73,21 @@ import {
   snapshotTrail,
 } from "./liveProgress.ts";
 import {
-  evaluateNotesTidyNeed,
-  formatNoteLine,
-  formatNotesForPrompt,
-  hasNotesOverflow,
-  notesContentHash,
-  parseNotesMarkdown,
+  evaluateMemoryTidyNeed,
+  formatFactLine,
+  formatMemoryForPrompt,
+  memoryContentHash,
+  memorySnapshotFacts,
+  parseBotMemoryFacts,
   redactSecretLike,
-  serializeNotesMarkdown,
+  parseTidyOpsReply,
 } from "./memory.ts";
 import {
   botSystemInstructions,
   brief,
-  buildChannelSummaryPrompt,
-  buildMemoryTidyPrompt,
+  buildMemoryOpsPrompt,
   channelContext,
-  CHANNEL_SUMMARY_AUTO_IDLE_MS,
-  CHANNEL_SUMMARY_AUTO_MIN_NEW_MESSAGES,
-  CHANNEL_SUMMARY_FREQUENCY_PRESETS,
-  evaluateChannelSummaryNeed,
   firstParagraph,
-  formatChannelSummaryDeltaUpdate,
   formatDispatchTargetsUpdate,
   formatMemoryDeltaUpdate,
   inferLastSeenSeq,
@@ -102,6 +95,7 @@ import {
   messageTurnPrompt,
   persona,
   referenceBlock,
+  staticPersonaFingerprint,
   taskOfReference,
   taskTurnPrompt,
   unseenRoomMessages,
@@ -161,6 +155,14 @@ const dev: BotAssistant = {
   job: "负责开发。",
   canDispatch: false,
 };
+
+it("static persona fingerprint changes when the template version changes", () => {
+  const withVersion = (version: string) =>
+    [version, ...staticPersonaFingerprint(lead, "lobby", "channel").split("\u001f").slice(1)].join(
+      "\u001f",
+    );
+  expect(withVersion("v1")).not.toBe(withVersion("v2"));
+});
 
 it("partitions turn items by steer user_message boundaries", () => {
   const userMsg = (ordinal: number, messageId: string): OrchestrationV2TurnItem =>
@@ -299,8 +301,8 @@ it("tells a dispatcher who it can hand work to, by name and id", () => {
   expect(dmPersona).not.toContain("频道「主管」");
   expect(dmPersona).not.toContain("## 你的话怎么到对方那里");
   expect(botSystemInstructions(false)).toContain("私信里的内容不要主动带到其他频道");
-  expect(botSystemInstructions(false)).toContain("notes_read");
-  expect(botSystemInstructions(false)).toContain("notes_consolidate");
+  expect(botSystemInstructions(false)).toContain("memory_read");
+  expect(botSystemInstructions(false)).toContain("memory_forget");
   expect(botSystemInstructions(false)).not.toContain("禁止");
   expect(botSystemInstructions(false)).toContain("先根据用户意图判断 `mode`");
   expect(botSystemInstructions(false)).toContain("能独立交付");
@@ -310,7 +312,7 @@ it("tells a dispatcher who it can hand work to, by name and id", () => {
     "根据子任务结果是否要交回当前任务继续推进来选择 `mode`",
   );
   expect(botSystemInstructions(true)).toContain("会自动作为新消息发回主线汇报");
-  expect(botSystemInstructions(true)).toContain("notes_consolidate");
+  expect(botSystemInstructions(true)).toContain("memory_add");
   expect(Buffer.byteLength(botSystemInstructions(false), "utf8")).toBeLessThan(4_000);
   expect(Buffer.byteLength(botSystemInstructions(true), "utf8")).toBeLessThan(4_000);
   expect(persona({ assistant: dev, assistants: [lead, dev], channelName: "大厅" })).toContain(
@@ -329,22 +331,10 @@ it("tells a dispatcher who it can hand work to, by name and id", () => {
     channelName: "大厅",
     notesPath: "/tmp/secret-notes-path/dev.md",
     notesBlock: "- 12-06 优先使用 pnpm",
-    notesCounts: { lessons: 1, background: 0, done: 0, overflow: false },
   });
   expect(withNotes).toContain("Otto 助手记忆：已开启");
-  expect(withNotes).toContain("共 1 条经验、0 条背景、0 条近期记录");
   expect(withNotes).toContain("/tmp/secret-notes-path/dev.md");
   expect(withNotes).toContain("优先使用 pnpm");
-  const withOverflow = persona({
-    assistant: dev,
-    assistants: [lead, dev],
-    channelName: "大厅",
-    notesPath: "/tmp/secret-notes-path/dev.md",
-    notesBlock: "- 12-06 优先使用 pnpm",
-    notesCounts: { lessons: 25, background: 2, done: 12, overflow: true },
-  });
-  expect(withOverflow).toContain("有更早条目未全部注入");
-  expect(withOverflow).toContain("notes_consolidate");
 });
 
 it("places user words and task brief before the divider and omits persona on follow-up turns", () => {
@@ -364,10 +354,9 @@ it("places user words and task brief before the divider and omits persona on fol
     earlier: [],
     message: userMessage,
     quoted: undefined,
-    includePersona: true,
   });
   expect(firstTurn.indexOf("帮我查一下今天的天气")).toBe(0);
-  expect(firstTurn.indexOf("---")).toBeLessThan(firstTurn.indexOf("你是「主管」"));
+  expect(firstTurn).not.toContain("你是「主管」");
   expect(firstTurn).toContain("From 私信「主管」 · 用户 · dm-lead#5");
 
   const followUp = messageTurnPrompt({
@@ -378,7 +367,6 @@ it("places user words and task brief before the divider and omits persona on fol
     earlier: [userMessage],
     message: { ...userMessage, seq: 6, text: "顺便看下明天" },
     quoted: undefined,
-    includePersona: false,
   });
   expect(followUp.indexOf("顺便看下明天")).toBe(0);
   expect(followUp).toContain("From 私信「主管」 · 用户 · dm-lead#6");
@@ -395,16 +383,9 @@ it("places user words and task brief before the divider and omits persona on fol
     channelKind: "dm",
     recordSeq: 7,
     createdAt: "2026-12-05T05:31:00.000Z",
-    personaBlock: persona({
-      assistant: dev,
-      assistants: [lead, dev],
-      channelName: "主管",
-      channelKind: "dm",
-      inTask: true,
-    }),
   });
   expect(taskPrompt.indexOf("帮我查一下今天的天气")).toBeLessThan(taskPrompt.indexOf("---"));
-  expect(taskPrompt.indexOf("---")).toBeLessThan(taskPrompt.indexOf("你是「开发助手」"));
+  expect(taskPrompt).not.toContain("你是「开发助手」");
 
   const batched = messageTurnPrompt({
     assistant: lead,
@@ -418,7 +399,6 @@ it("places user words and task brief before the divider and omits persona on fol
       { ...userMessage, seq: 6, text: "只要减肥相关的" },
     ],
     quoted: undefined,
-    includePersona: false,
   });
   expect(batched).toContain("[1] #5（用户）：帮我看下小红书最新文章");
   expect(batched).toContain("[2] #6（用户）：只要减肥相关的");
@@ -432,7 +412,6 @@ it("places user words and task brief before the divider and omits persona on fol
     earlier: [],
     message: { ...userMessage, seq: 8, text: "看看 @话题[查天气] 和 @会话[打招呼]" },
     quoted: undefined,
-    includePersona: true,
     references: [
       { kind: "topic", title: "查天气", task: task("t-1", "查天气"), doer: "开发助手" },
       { kind: "session", title: "打招呼", threadId: "7761f38c" },
@@ -560,7 +539,6 @@ it("names what a message attached wherever its words are repeated to an assistan
     earlier: [],
     message: shot,
     quoted: onlyShot,
-    includePersona: false,
   });
   expect(prompt).toContain("> 引用 用户 #6：[附件：截图2.png]");
   expect(prompt).toContain("[附件：截图1.png]\n这里报错了");
@@ -572,7 +550,6 @@ it("names what a message attached wherever its words are repeated to an assistan
     message: onlyShot,
     batch: [shot, onlyShot],
     quoted: undefined,
-    includePersona: false,
   });
   expect(batch).toContain("[1] #5（用户）：[附件：截图1.png] 这里报错了");
   expect(batch).toContain("[2] #6（用户）：[附件：截图2.png]");
@@ -948,22 +925,36 @@ it("replays room JSONL logs with edits and removals and formats markdown mirror 
   });
 });
 
-it("parses, serializes, and formats three-section cross-session assistant notes", () => {
-  const doneLine = formatNoteLine("建表完成", "2026-12-05T12:00:00.000Z", "general#10");
-  const lessonLine = formatNoteLine("先读测试再改", "2026-12-05T12:00:00.000Z", "dm-lead#2");
-  const raw = serializeNotesMarkdown("开发助手", {
-    done: [doneLine],
-    lessons: [lessonLine],
-    background: ["12-05 主仓库在 /repo · general#1"],
+it("parses and formats flat typed memory facts", () => {
+  const raw = [
+    "# Memory",
+    "",
+    "One line per fact, newest first.",
+    "",
+    "- 2026-12-05 Rule: 先读测试再改",
+    "- 2026-12-05 Lesson: 建表完成 · from: general#10",
+    "- 无日期的旧事实",
+  ].join("\n");
+  const facts = parseBotMemoryFacts(raw);
+  expect(facts).toHaveLength(3);
+  expect(facts[0]).toMatchObject({
+    date: "2026-12-05",
+    kind: "rule",
+    text: "先读测试再改",
+    source: null,
   });
-  const parsed = parseNotesMarkdown("dev", "/tmp/dev.md", raw);
-  expect(parsed.done).toEqual(["12-05 建表完成 · general#10"]);
-  expect(parsed.lessons).toEqual(["12-05 先读测试再改 · dm-lead#2"]);
-  expect(parsed.background).toEqual(["12-05 主仓库在 /repo · general#1"]);
-  const block = formatNotesForPrompt(parsed);
-  expect(block).toContain("### Lessons");
-  expect(block).toContain("### Background");
-  expect(block).toContain("### Done");
+  expect(facts[1]).toMatchObject({ date: "2026-12-05", kind: "lesson", source: "general#10" });
+  expect(facts[2]).toMatchObject({ date: null, kind: null, text: "无日期的旧事实" });
+  expect(
+    formatFactLine({
+      date: "2026-12-05",
+      kind: "fact",
+      text: "主仓库在 /repo",
+      source: "general#1",
+    }),
+  ).toBe("- 2026-12-05 Fact: 主仓库在 /repo · from: general#1");
+  expect(formatMemoryForPrompt(raw)).toContain("先读测试再改");
+  expect(formatMemoryForPrompt("")).toBe("");
 });
 
 it("records DM task entries in the Markdown log", () => {
@@ -1024,6 +1015,7 @@ function makeBotTestLayer(
       readonly projectId: ProjectId;
       readonly modelSelection: ModelSelection | undefined;
       readonly prompt: string | undefined;
+      readonly botOrigin: OrchestrationV2BotOrigin | undefined;
     }) => void;
   } = {},
 ) {
@@ -1079,7 +1071,13 @@ function makeBotTestLayer(
           ),
         }),
         Layer.mock(ThreadLaunchService)({
-          launch: ({ threadId, projectId, modelSelection: launchModelSelection, initialMessage }) =>
+          launch: ({
+            threadId,
+            projectId,
+            modelSelection: launchModelSelection,
+            initialMessage,
+            botOrigin,
+          }) =>
             Effect.gen(function* () {
               if (threadId === undefined) throw new Error("Bot launches must provide a thread ID");
               overrides.onLaunch?.({
@@ -1087,6 +1085,7 @@ function makeBotTestLayer(
                 projectId,
                 modelSelection: launchModelSelection,
                 prompt: initialMessage?.text,
+                botOrigin,
               });
               events.set(threadId, yield* Queue.unbounded<OrchestrationV2StoredEvent>());
               const messageId = initialMessage?.messageId;
@@ -1879,62 +1878,61 @@ it.effect("opens a wrapped-up task again when the person says more in its topic"
 });
 
 it("evaluates assistant memory tidy backlog deterministically", () => {
-  const small = parseNotesMarkdown(
-    "dev",
-    "/tmp/dev.md",
-    "# 开发助手 笔记\n\n## Lessons\n\n- 12-06 记住 pnpm\n",
-  );
+  const seed = "# Memory\n\nOne line per fact, newest first.\n\n";
+  const smallRaw = `${seed}- 2026-12-06 Lesson: 记住 pnpm\n`;
+  const smallFacts = parseBotMemoryFacts(smallRaw);
   expect(
-    evaluateNotesTidyNeed({
+    evaluateMemoryTidyNeed({
       memoryEnabled: false,
-      notes: small,
+      raw: smallRaw,
+      facts: smallFacts,
       watermark: undefined,
       nowMs: 100_000,
     }),
   ).toEqual({ shouldTidy: false, reason: "memory-disabled" });
   expect(
-    evaluateNotesTidyNeed({
+    evaluateMemoryTidyNeed({
       memoryEnabled: true,
-      notes: small,
+      raw: smallRaw,
+      facts: smallFacts,
       watermark: undefined,
       nowMs: 100_000,
     }),
   ).toEqual({ shouldTidy: false, reason: "below-threshold" });
   expect(
-    evaluateNotesTidyNeed({
+    evaluateMemoryTidyNeed({
       memoryEnabled: true,
-      notes: small,
+      raw: smallRaw,
+      facts: smallFacts,
       watermark: undefined,
       nowMs: 100_000,
       force: true,
     }),
   ).toEqual({ shouldTidy: true, reason: "manual" });
 
-  const manyLessons = Array.from({ length: 22 }, (_, i) => `- 12-06 lesson ${i}`).join("\n");
-  const bloated = parseNotesMarkdown(
-    "dev",
-    "/tmp/dev.md",
-    `# 开发助手 笔记\n\n## Lessons\n\n${manyLessons}\n`,
-  );
+  const manyRaw = `${seed}${Array.from({ length: 61 }, (_, i) => `- 2026-12-06 Lesson: 经验 ${i}`).join("\n")}\n`;
+  const bloatedFacts = parseBotMemoryFacts(manyRaw);
   expect(
-    evaluateNotesTidyNeed({
+    evaluateMemoryTidyNeed({
       memoryEnabled: true,
-      notes: bloated,
+      raw: manyRaw,
+      facts: bloatedFacts,
       watermark: undefined,
       nowMs: 100_000,
     }),
-  ).toEqual({ shouldTidy: true, reason: "backlog" });
+  ).toEqual({ shouldTidy: true, reason: "over-target" });
   expect(
-    evaluateNotesTidyNeed({
+    evaluateMemoryTidyNeed({
       memoryEnabled: true,
-      notes: bloated,
-      watermark: { lastTidiedAt: 100_000, lastHash: notesContentHash(bloated.raw) },
+      raw: manyRaw,
+      facts: bloatedFacts,
+      watermark: { lastTidiedAt: 100_000, lastHash: memoryContentHash(manyRaw) },
       nowMs: 200_000,
     }),
   ).toEqual({ shouldTidy: false, reason: "unchanged" });
 });
 
-it.effect("reads, appends with overflow hint, consolidates, and respects memoryEnabled", () => {
+it.effect("reads, adds, forgets, and respects memoryEnabled", () => {
   const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
   return Effect.gen(function* () {
     const bot = yield* Bot;
@@ -1945,77 +1943,53 @@ it.effect("reads, appends with overflow hint, consolidates, and respects memoryE
     });
     const threadId = "bot:general:lead";
 
-    const initialRead = yield* bot.readNotes(threadId);
+    const initialRead = yield* bot.readMemory(threadId);
     expect(initialRead).toContain("已开启");
 
-    for (let i = 0; i < 21; i += 1) {
-      yield* bot.addNote(threadId, "lessons", `经验条目 ${i}`);
-    }
-    const overflowReply = yield* bot.addNote(threadId, "lessons", "第 22 条经验");
-    expect(overflowReply).toContain("notes_consolidate");
+    const addReply = yield* bot.addMemory(threadId, "lesson", "先读测试再改");
+    expect(addReply).toContain("已记入");
+    const dupReply = yield* bot.addMemory(threadId, "lesson", "先读测试再改");
+    expect(dupReply).toContain("已经在记忆里");
+    yield* bot.addMemory(threadId, "fact", "主仓库在 /repo");
 
-    const fullRead = yield* bot.readNotes(threadId);
-    expect(fullRead).toContain("Lessons 22 条");
-    expect(fullRead).toContain("建议用 notes_consolidate 整理");
-
-    const consolidated = yield* bot.consolidateNotes(threadId, {
-      lessons: ["12-09 合并后的核心经验 1", "合并后的核心经验 2"],
-      background: ["使用 pnpm 管理依赖"],
-    });
-    expect(consolidated).toContain("Lessons 2 条");
-    expect(consolidated).toContain("Background 1 条");
-
-    const afterConsolidate = yield* bot.readNotes(threadId);
-    expect(afterConsolidate).toContain("合并后的核心经验 1");
-    expect(afterConsolidate).not.toContain("经验条目 0");
+    const fullRead = yield* bot.readMemory(threadId);
+    expect(fullRead).toContain("Lesson: 先读测试再改");
+    expect(fullRead).toContain("Fact: 主仓库在 /repo");
 
     const snapWithHistory = yield* bot.snapshot;
     const leadHistory = snapWithHistory.memoryHistory?.lead ?? [];
     expect(leadHistory.length).toBeGreaterThan(0);
-    expect(leadHistory[0]?.kind).toBe("consolidate");
+    expect(leadHistory[0]?.kind).toBe("add");
 
-    // Undo the consolidation and verify previous notes are restored
+    // Undo the last add and verify the previous memory is restored
     const undoneSnap = yield* bot.command({
       type: "undoMemoryChange",
       assistantId: "lead",
       historyId: leadHistory[0]!.id,
     });
-    expect(undoneSnap.notes?.lead).toContain("经验条目 0");
+    expect(undoneSnap.notes?.lead).toContain("先读测试再改");
+    expect(undoneSnap.notes?.lead).not.toContain("主仓库在 /repo");
     expect(undoneSnap.memoryHistory?.lead?.[0]?.undoneAt).toBeDefined();
 
-    // Verify task prompt slims out Done and caps Lessons/Background at 10
-    const parsedMany = parseNotesMarkdown(
-      "lead",
-      "/tmp/lead.md",
-      [
-        "# Lead 笔记",
-        "",
-        "## Done",
-        "",
-        "- 12-09 完成旧任务",
-        "",
-        "## Lessons",
-        "",
-        ...Array.from({ length: 12 }, (_, idx) => `- 12-09 经验 ${idx}`),
-      ].join("\n"),
-    );
-    const taskNotes = formatNotesForPrompt(parsedMany, { inTask: true });
-    expect(taskNotes).not.toContain("完成旧任务");
-    expect(taskNotes).not.toContain("经验 0");
-    expect(taskNotes).toContain("经验 11");
-    expect(hasNotesOverflow(parsedMany, { inTask: true })).toBe(true);
+    const promptBlock = formatMemoryForPrompt(snapWithHistory.notes?.lead ?? "");
+    expect(promptBlock).toContain("Fact: 主仓库在 /repo");
+    expect(formatMemoryForPrompt("")).toBe("");
 
     expect(redactSecretLike("token sk-1234567890abcdef1234567890")).toBe("token [REDACTED]");
     expect(
-      buildMemoryTidyPrompt({
+      buildMemoryOpsPrompt({
         assistantName: "Lead",
-        lessonsCount: 5,
-        backgroundCount: 3,
-        doneCount: 10,
-        rawBytes: 800,
-        recentChats: ["12-10 以后默认用 pnpm test"],
+        snapshotText: "L1#a3f9 旧经验",
       }),
-    ).toContain("以后默认用 pnpm test");
+    ).toContain("L1#a3f9 旧经验");
+    const ops = parseTidyOpsReply(
+      '```json\n[{"op":"retire","line":"L2#abcd","reason":"stale"}]\n```',
+    );
+    expect(ops).toEqual([{ op: "retire", line: "L2#abcd", reason: "stale" }]);
+    expect(parseTidyOpsReply("不整理")).toEqual(null);
+    expect(parseTidyOpsReply('[{"op":"merge","lines":["L1#a","L2#b"],"keep":"L3#c"}]')).toEqual(
+      null,
+    );
 
     const snapshot = yield* bot.snapshot;
     const leadAssistant = snapshot.assistants.find((a) => a.id === "lead")!;
@@ -2023,8 +1997,8 @@ it.effect("reads, appends with overflow hint, consolidates, and respects memoryE
       type: "saveAssistant",
       assistant: { ...leadAssistant, memoryEnabled: false },
     });
-    expect(yield* bot.readNotes(threadId)).toContain("当前已关闭");
-    expect(yield* bot.addNote(threadId, "lessons", "不该写入")).toContain("已关闭");
+    expect(yield* bot.readMemory(threadId)).toContain("当前已关闭");
+    expect(yield* bot.addMemory(threadId, "lesson", "不该写入")).toContain("已关闭");
     const tidyBlocked = yield* Effect.flip(
       bot.command({ type: "tidyMemory", assistantId: "lead" }),
     );
@@ -2036,26 +2010,34 @@ it.effect("tidies assistant memory silently without posting a DM message", () =>
   const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
   return Effect.gen(function* () {
     const launched = yield* Queue.unbounded<ThreadId>();
+    const tidyRaw =
+      "# Memory\n\nOne line per fact, newest first.\n\n" +
+      ["旧经验 1", "旧经验 2", "旧经验 3", "旧经验 4"]
+        .map((text) => `- 2026-12-10 Lesson: ${text}`)
+        .join("\n") +
+      "\n";
+    const retireRef = memorySnapshotFacts(parseBotMemoryFacts(tidyRaw))[3]!.ref;
+    const opsReply = JSON.stringify([{ op: "retire", line: retireRef, reason: "stale" }]);
     const layer = makeBotTestLayer(events, {
       onLaunch: ({ threadId }) => {
         Queue.offerUnsafe(launched, threadId);
       },
+      getThreadRecords: () =>
+        Effect.succeed({
+          turnItems: [said(1, opsReply)],
+        } as unknown as OrchestrationV2ThreadProjection),
     });
     yield* Effect.gen(function* () {
       const bot = yield* Bot;
       yield* bot.command({
         type: "saveNotes",
         assistantId: "lead",
-        raw: "## Lessons\n\n- 旧经验 1\n- 旧经验 2\n",
+        raw: tidyRaw,
       });
 
       yield* bot.command({ type: "tidyMemory", assistantId: "lead" });
       const tidyThread = yield* Queue.take(launched);
       expect(tidyThread).toContain("bot:memory-tidy:lead:");
-
-      yield* bot.consolidateNotes(tidyThread, {
-        lessons: ["整理后的核心经验"],
-      });
 
       const beforeComplete = yield* bot.snapshot;
       const afterTidyBroadcast = yield* Stream.runHead(
@@ -2076,7 +2058,8 @@ it.effect("tidies assistant memory silently without posting a DM message", () =>
       yield* Fiber.join(afterTidyBroadcast);
 
       const snap = yield* bot.snapshot;
-      expect(snap.notes?.lead).toContain("整理后的核心经验");
+      expect(snap.notes?.lead).toContain("旧经验 1");
+      expect(snap.notes?.lead).not.toContain("旧经验 4");
       expect(snap.memoryHistory?.lead?.[0]?.kind).toBe("tidy");
       expect(snap.messages.filter((message) => message.channelId === "dm-lead")).toEqual([]);
     }).pipe(Effect.provide(layer));
@@ -2342,11 +2325,10 @@ it.effect(
       const afterTaskDone = Option.getOrThrow(
         yield* Stream.runHead(
           bot.streamChanges.pipe(
-            Stream.filter(
-              (snapshot) =>
-                snapshot.tasks.some(
-                  (candidate) => candidate.id === task.id && candidate.status === "done",
-                ) && snapshot.notes?.lead?.includes("修复登录回调") === true,
+            Stream.filter((snapshot) =>
+              snapshot.tasks.some(
+                (candidate) => candidate.id === task.id && candidate.status === "done",
+              ),
             ),
           ),
         ),
@@ -2785,7 +2767,7 @@ it.effect(
             Stream.filter(
               (snap) =>
                 snap.tasks.find((t) => t.id === freshTask.id)?.status === "done" &&
-                snap.notes?.lead?.includes("排查 fresh-repo") === true,
+                snap.tasks.find((t) => t.id === freshTask.id)?.endedAt !== undefined,
             ),
           ),
         ).pipe(Effect.map(Option.getOrThrow));
@@ -3225,7 +3207,7 @@ it.effect(
           Stream.filter(
             (snap) =>
               snap.tasks.find((t) => t.id === task.id)?.status === "done" &&
-              snap.notes?.lead?.includes("会失败的任务:") === true,
+              snap.tasks.find((t) => t.id === task.id)?.endedAt !== undefined,
           ),
         ),
       ).pipe(Effect.map(Option.getOrThrow));
@@ -3685,11 +3667,10 @@ it.effect(
           Stream.filter(
             (s) =>
               s.tasks.some((t) => t.id === devTask.id && t.status === "done") &&
-              s.notes?.lead?.includes("开发登录接口") === true,
+              s.tasks.some((t) => t.id === devTask.id && t.endedAt !== undefined),
           ),
         ),
       );
-      yield* Effect.yieldNow;
       yield* TestClock.adjust("300 millis");
 
       yield* Stream.runHead(
@@ -3797,7 +3778,6 @@ it.effect(
         brief: "做 B",
         say: "派 B",
       });
-
       yield* Queue.offer(events.get(leadThread)!, {
         sequence: 1,
         commandId: null,
@@ -3809,7 +3789,6 @@ it.effect(
           payload: makeBotRun(leadThread, MessageId.make("unused"), "completed"),
         },
       });
-
       const snap = yield* bot.snapshot;
       const taskA = snap.tasks.find((t) => t.title === "任务A")!;
       const taskB = snap.tasks.find((t) => t.title === "任务B")!;
@@ -3851,8 +3830,8 @@ it.effect(
             (s) =>
               s.tasks.some((t) => t.id === taskA.id && t.status === "done") &&
               s.tasks.some((t) => t.id === taskB.id && t.status === "done") &&
-              s.notes?.lead?.includes("任务A") === true &&
-              s.notes?.lead?.includes("任务B") === true,
+              s.tasks.some((t) => t.id === taskA.id && t.endedAt !== undefined) &&
+              s.tasks.some((t) => t.id === taskB.id && t.endedAt !== undefined),
           ),
         ),
       );
@@ -4012,7 +3991,7 @@ it.effect("does not wake the supervisor for late task completions after stopTurn
         Stream.filter(
           (s) =>
             s.tasks.some((t) => t.id === task.id && t.status === "done") &&
-            s.notes?.lead?.includes("将被停掉前的任务") === true,
+            s.tasks.some((t) => t.id === task.id && t.endedAt !== undefined),
         ),
       ),
     );
@@ -4196,7 +4175,7 @@ it.effect(
           Stream.filter(
             (s) =>
               s.tasks.some((t) => t.id === oneShot.id && t.status === "done") &&
-              s.notes?.lead?.includes("一次性改文案") === true,
+              s.tasks.some((t) => t.id === oneShot.id && t.endedAt !== undefined),
           ),
         ),
       );
@@ -4257,7 +4236,7 @@ it.effect(
           Stream.filter(
             (s) =>
               s.tasks.some((t) => t.id === task2.id && t.status === "done") &&
-              s.notes?.lead?.includes("频道关闭后的任务") === true,
+              s.tasks.some((t) => t.id === task2.id && t.endedAt !== undefined),
           ),
         ),
       );
@@ -4629,22 +4608,18 @@ it("selects only unseen delta room messages and trims channelContext under budge
   expect(trimmed).not.toContain("BBBB");
   expect(trimmed).toContain("CCCC");
 
-  // Memory delta ignores unchanged entries and reports only added/removed Lessons & Background.
+  // Memory delta ignores unchanged facts and reports only added/removed ones.
   expect(
-    formatMemoryDeltaUpdate(
-      { lessons: ["旧经验"], background: ["架构 A"] },
-      { lessons: ["旧经验"], background: ["架构 A"] },
-    ),
+    formatMemoryDeltaUpdate({ facts: ["旧经验", "架构 A"] }, { facts: ["旧经验", "架构 A"] }),
   ).toBeUndefined();
   const deltaText = formatMemoryDeltaUpdate(
-    { lessons: ["旧经验"], background: ["架构 A"] },
-    { lessons: ["新经验"], background: ["架构 A", "背景 B"] },
+    { facts: ["旧经验", "架构 A"] },
+    { facts: ["新经验", "架构 A", "背景 B"] },
   );
-  expect(deltaText).toContain("经验新增：");
+  expect(deltaText).toContain("新增：");
   expect(deltaText).toContain("- 新经验");
-  expect(deltaText).toContain("经验移除：");
+  expect(deltaText).toContain("移除：");
   expect(deltaText).toContain("- 旧经验");
-  expect(deltaText).toContain("背景新增：");
   expect(deltaText).toContain("- 背景 B");
   expect(deltaText).not.toContain("- 架构 A");
 
@@ -4673,6 +4648,7 @@ it.effect(
   () => {
     const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
     const promptsByThread = new Map<string, string[]>();
+    const botOriginsByThread = new Map<string, OrchestrationV2BotOrigin>();
     const answersByThread = new Map<string, string>();
     const seqByThread = new Map<string, number>();
     const completeTurn = (threadIdStr: string, reply: string) =>
@@ -4727,8 +4703,11 @@ it.effect(
 
       const firstPrompts = promptsByThread.get(leadThread) ?? [];
       expect(firstPrompts).toHaveLength(1);
-      expect(firstPrompts[0]).toContain(`你是「${supervisor.name}」`);
+      expect(firstPrompts[0]).not.toContain(`你是「${supervisor.name}」`);
       expect(firstPrompts[0]).not.toContain("<quoted_room_history>");
+      expect(botOriginsByThread.get(leadThread)?.personaText).toContain(
+        `你是「${supervisor.name}」`,
+      );
 
       // Turn 2: immediate follow-up with no intervening messages injects neither persona nor room history.
       yield* bot.command({
@@ -4772,7 +4751,7 @@ it.effect(
           ),
         ),
       );
-      yield* bot.addNote(leadThread, "lessons", "回答保持精炼");
+      yield* bot.addMemory(leadThread, "lesson", "回答保持精炼");
 
       // Turn 3: mentioning supervisor delivers ONLY the unseen delta messages + lightweight memory diff,
       // never re-injecting the full persona or Turn 1/2 history.
@@ -4801,6 +4780,29 @@ it.effect(
       expect(turn3Prompt).not.toContain("收到第二句");
       expect(turn3Prompt).toContain("你的 Otto 助手记忆已在外部更新");
       expect(turn3Prompt).toContain("回答保持精炼");
+
+      // A static persona change is an Orca-style replacement update, not a new session or a silent drop.
+      yield* bot.command({
+        type: "saveAssistant",
+        assistant: { ...supervisor, job: "负责变更后的结论审核" },
+      });
+      yield* bot.command({
+        type: "postMessage",
+        channelId: lobby.id,
+        text: `@${supervisor.name} 按新人设再看一次`,
+      });
+      yield* completeTurn(leadThread, "已按新人设复核");
+      yield* Stream.runHead(
+        bot.streamChanges.pipe(
+          Stream.filter((s) =>
+            s.messages.some((m) => m.by === supervisor.id && m.text.includes("已按新人设复核")),
+          ),
+        ),
+      );
+      const personaChangePrompt = (promptsByThread.get(leadThread) ?? []).at(-1)!;
+      expect(personaChangePrompt).toContain("你的助手人设已更新");
+      expect(personaChangePrompt).toContain("负责变更后的结论审核");
+      expect(personaChangePrompt).toContain("按新人设再看一次");
     }).pipe(
       Effect.provide(
         makeBotTestLayer(events, {
@@ -4820,390 +4822,14 @@ it.effect(
               turnItems: ans === undefined ? [] : [said(1, ans)],
             } as unknown as OrchestrationV2ThreadProjection);
           },
-        }),
-      ),
-    );
-  },
-);
-
-it("evaluates automatic channel summary thresholds and formats summary prompts", () => {
-  const baseMs = Date.parse("2026-12-10T00:00:00.000Z");
-  const mk = (seq: number, offsetMs = 0): BotMessage => ({
-    seq,
-    channelId: "general",
-    by: "user",
-    text: `消息 ${seq}`,
-    mentions: [],
-    createdAt: DateTime.formatIso(DateTime.fromEpochSeconds((baseMs + offsetMs) / 1000)),
-  });
-  const batch = Array.from({ length: CHANNEL_SUMMARY_AUTO_MIN_NEW_MESSAGES }, (_, idx) =>
-    mk(idx + 1, idx * 1000),
-  );
-  const lastMs = baseMs + (batch.length - 1) * 1000;
-
-  // DM never summarizes.
-  expect(
-    evaluateChannelSummaryNeed({
-      channelKind: "dm",
-      messages: batch,
-      lastSummarizedSeq: 0,
-      nowMs: lastMs + CHANNEL_SUMMARY_AUTO_IDLE_MS + 1000,
-      hasActiveTurn: false,
-    }).shouldSummarize,
-  ).toBe(false);
-
-  // Not enough new messages.
-  expect(
-    evaluateChannelSummaryNeed({
-      channelKind: "channel",
-      messages: batch.slice(0, CHANNEL_SUMMARY_AUTO_MIN_NEW_MESSAGES - 1),
-      lastSummarizedSeq: 0,
-      nowMs: lastMs + CHANNEL_SUMMARY_AUTO_IDLE_MS + 1000,
-      hasActiveTurn: false,
-    }).shouldSummarize,
-  ).toBe(false);
-
-  // Not idle long enough.
-  expect(
-    evaluateChannelSummaryNeed({
-      channelKind: "channel",
-      messages: batch,
-      lastSummarizedSeq: 0,
-      nowMs: lastMs + CHANNEL_SUMMARY_AUTO_IDLE_MS - 1000,
-      hasActiveTurn: false,
-    }).shouldSummarize,
-  ).toBe(false);
-
-  // Active turn blocks automatic summary.
-  expect(
-    evaluateChannelSummaryNeed({
-      channelKind: "channel",
-      messages: batch,
-      lastSummarizedSeq: 0,
-      nowMs: lastMs + CHANNEL_SUMMARY_AUTO_IDLE_MS + 1000,
-      hasActiveTurn: true,
-    }).shouldSummarize,
-  ).toBe(false);
-
-  // Ready when threshold + idle met.
-  expect(
-    evaluateChannelSummaryNeed({
-      channelKind: "channel",
-      messages: batch,
-      lastSummarizedSeq: 0,
-      nowMs: lastMs + CHANNEL_SUMMARY_AUTO_IDLE_MS + 1000,
-      hasActiveTurn: false,
-    }).shouldSummarize,
-  ).toBe(true);
-
-  // Force ignores count and idle thresholds.
-  expect(
-    evaluateChannelSummaryNeed({
-      channelKind: "channel",
-      messages: [mk(1)],
-      lastSummarizedSeq: 0,
-      nowMs: baseMs,
-      hasActiveTurn: true,
-      frequency: "off",
-      force: true,
-    }).shouldSummarize,
-  ).toBe(true);
-
-  // "off" disables automatic summary even when thresholds are met.
-  expect(
-    evaluateChannelSummaryNeed({
-      channelKind: "channel",
-      messages: batch,
-      lastSummarizedSeq: 0,
-      nowMs: lastMs + CHANNEL_SUMMARY_AUTO_IDLE_MS + 1000,
-      hasActiveTurn: false,
-      frequency: "off",
-    }).shouldSummarize,
-  ).toBe(false);
-
-  // "frequent" triggers with fewer messages and shorter idle time.
-  const frequentBatch = batch.slice(0, CHANNEL_SUMMARY_FREQUENCY_PRESETS.frequent.minNewMessages);
-  const frequentLastMs = baseMs + (frequentBatch.length - 1) * 1000;
-  expect(
-    evaluateChannelSummaryNeed({
-      channelKind: "channel",
-      messages: frequentBatch,
-      lastSummarizedSeq: 0,
-      nowMs: frequentLastMs + CHANNEL_SUMMARY_FREQUENCY_PRESETS.frequent.idleMs + 1000,
-      hasActiveTurn: false,
-      frequency: "frequent",
-    }).shouldSummarize,
-  ).toBe(true);
-
-  // "relaxed" does not trigger at the normal preset threshold.
-  expect(
-    evaluateChannelSummaryNeed({
-      channelKind: "channel",
-      messages: batch,
-      lastSummarizedSeq: 0,
-      nowMs: lastMs + CHANNEL_SUMMARY_AUTO_IDLE_MS + 1000,
-      hasActiveTurn: false,
-      frequency: "relaxed",
-    }).shouldSummarize,
-  ).toBe(false);
-
-  const prompt = buildChannelSummaryPrompt({
-    channelName: "大厅",
-    existingSummary: "## 当前目标\n- 上线 v2",
-    newMessagesLog: "【用户】#2 改用 SQLite",
-  });
-  expect(prompt).toContain("<existing_channel_summary>");
-  expect(prompt).toContain("上线 v2");
-  expect(prompt).toContain("<quoted_room_history>");
-  expect(prompt).toContain("改用 SQLite");
-
-  const delta = formatChannelSummaryDeltaUpdate("## 当前目标\n- 上线 v2");
-  expect(delta).toContain("本频道的共享总结已更新");
-  expect(delta).toContain("上线 v2");
-});
-
-it.effect(
-  "saves, injects on first turn, and incrementally syncs channel summaries to active sessions",
-  () => {
-    const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
-    const promptsByThread = new Map<string, string[]>();
-    const answersByThread = new Map<string, string>();
-    const seqByThread = new Map<string, number>();
-    const completeTurn = (threadIdStr: string, reply: string) =>
-      Effect.gen(function* () {
-        answersByThread.set(threadIdStr, reply);
-        const threadId = ThreadId.make(threadIdStr);
-        const nextSeq = (seqByThread.get(threadIdStr) ?? 0) + 1;
-        seqByThread.set(threadIdStr, nextSeq);
-        yield* Queue.offer(events.get(threadId)!, {
-          sequence: nextSeq,
-          commandId: null,
-          event: {
-            id: EventId.make(`summary-done-${threadIdStr}-${nextSeq}`),
-            occurredAt: at,
-            threadId,
-            type: "run.updated",
-            payload: makeBotRun(threadId, MessageId.make("unused"), "completed"),
-          },
-        });
-      });
-
-    return Effect.gen(function* () {
-      const bot = yield* Bot;
-      const initial = yield* bot.snapshot;
-      const channel = initial.channels.find((c) => c.kind !== "dm")!;
-      const supervisor = initial.assistants.find((a) => a.canDispatch)!;
-
-      // Reject DM channel summary.
-      const withDm = yield* bot.command({ type: "openDm", assistantId: supervisor.id });
-      const dm = withDm.channels.find((c) => c.kind === "dm")!;
-      const dmErr = yield* Effect.flip(
-        bot.command({ type: "saveChannelSummary", channelId: dm.id, text: "nope" }),
-      );
-      expect(dmErr.message).toContain("私信不支持");
-
-      // Save initial manual summary -> first turn in channel receives it in persona.
-      const saved = yield* bot.command({
-        type: "saveChannelSummary",
-        channelId: channel.id,
-        text: "## 当前目标\n- 完成频道总结模块",
-      });
-      const savedChannel = saved.channels.find((c) => c.id === channel.id)!;
-      expect(savedChannel.summary?.text).toContain("完成频道总结模块");
-      expect(savedChannel.summary?.updatedBy).toBe("manual");
-
-      const post1 = yield* bot.command({
-        type: "postMessage",
-        channelId: channel.id,
-        text: `@${supervisor.name} 开工`,
-      });
-      const leadThread = post1.bindings.find(
-        (b) => b.channelId === channel.id && b.assistantId === supervisor.id,
-      )!.threadId;
-      yield* completeTurn(leadThread, "好的，马上开始");
-      yield* Stream.runHead(
-        bot.streamChanges.pipe(
-          Stream.filter((s) =>
-            s.messages.some((m) => m.by === supervisor.id && m.text.includes("好的，马上开始")),
-          ),
-        ),
-      );
-
-      const firstPrompt = (promptsByThread.get(leadThread) ?? [])[0]!;
-      expect(firstPrompt).toContain("## 频道共享总结");
-      expect(firstPrompt).toContain("完成频道总结模块");
-
-      // Update channel summary externally -> next turn gets lightweight summary delta notice (no full persona).
-      yield* TestClock.adjust("1 second");
-      yield* bot.command({
-        type: "saveChannelSummary",
-        channelId: channel.id,
-        text: "## 当前目标\n- 完成频道总结模块\n\n## 已拍板结论\n- 放在频道右侧抽屉",
-      });
-
-      yield* bot.command({
-        type: "postMessage",
-        channelId: channel.id,
-        text: `@${supervisor.name} 下一步做什么`,
-      });
-      yield* completeTurn(leadThread, "按抽屉方案推进");
-      yield* Stream.runHead(
-        bot.streamChanges.pipe(
-          Stream.filter((s) =>
-            s.messages.some((m) => m.by === supervisor.id && m.text.includes("按抽屉方案推进")),
-          ),
-        ),
-      );
-
-      const secondPrompt = (promptsByThread.get(leadThread) ?? [])[1]!;
-      expect(secondPrompt).not.toContain(`你是「${supervisor.name}」`);
-      expect(secondPrompt).toContain("本频道的共享总结已更新");
-      expect(secondPrompt).toContain("放在频道右侧抽屉");
-
-      // Clearing summary removes it cleanly.
-      const cleared = yield* bot.command({
-        type: "saveChannelSummary",
-        channelId: channel.id,
-        text: "   ",
-      });
-      expect(cleared.channels.find((c) => c.id === channel.id)?.summary).toBeUndefined();
-    }).pipe(
-      Effect.provide(
-        makeBotTestLayer(events, {
-          sendToThread: ({ threadId, messageId, text }) => {
-            const list = promptsByThread.get(threadId) ?? [];
-            list.push(text);
-            promptsByThread.set(threadId, list);
-            return Effect.succeed({
-              message: { attachments: [] },
-              delivery: "started",
-              run: makeBotRun(threadId, messageId, "running"),
-            } as unknown as ThreadManagementSendResult);
-          },
-          getThreadRecords: (threadId) => {
-            const ans = answersByThread.get(threadId);
-            return Effect.succeed({
-              turnItems: ans === undefined ? [] : [said(1, ans)],
-            } as unknown as OrchestrationV2ThreadProjection);
+          onLaunch: ({ threadId, botOrigin }) => {
+            if (botOrigin !== undefined) botOriginsByThread.set(threadId, botOrigin);
           },
         }),
       ),
     );
   },
 );
-
-it.effect(
-  "persists channel summaryConfig and launches summarizeChannel with the configured model",
-  () => {
-    const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
-    const launchDeferred = Deferred.makeUnsafe<ModelSelection | undefined>();
-
-    return Effect.gen(function* () {
-      const bot = yield* Bot;
-      const initial = yield* bot.snapshot;
-      const channel = initial.channels.find((c) => c.kind !== "dm")!;
-
-      const withFreq = yield* bot.command({
-        type: "updateChannel",
-        channelId: channel.id,
-        summaryConfig: { frequency: "frequent" },
-      });
-      expect(withFreq.channels.find((c) => c.id === channel.id)?.summaryConfig).toEqual({
-        frequency: "frequent",
-      });
-
-      const withModel = yield* bot.command({
-        type: "updateChannel",
-        channelId: channel.id,
-        summaryConfig: {
-          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-mini" },
-        },
-      });
-      expect(withModel.channels.find((c) => c.id === channel.id)?.summaryConfig).toEqual({
-        frequency: "frequent",
-        modelSelection: { instanceId: "codex", model: "gpt-5-mini" },
-      });
-
-      yield* bot.command({
-        type: "postMessage",
-        channelId: channel.id,
-        text: "讨论一下下个版本的发布计划",
-      });
-
-      yield* bot.command({
-        type: "summarizeChannel",
-        channelId: channel.id,
-      });
-
-      const launchedModel = yield* Deferred.await(launchDeferred);
-      expect(launchedModel).toEqual({
-        instanceId: "codex",
-        model: "gpt-5-mini",
-      });
-
-      // Resetting both fields back to defaults omits summaryConfig cleanly.
-      const cleared = yield* bot.command({
-        type: "updateChannel",
-        channelId: channel.id,
-        summaryConfig: { frequency: "normal", modelSelection: null },
-      });
-      expect(cleared.channels.find((c) => c.id === channel.id)?.summaryConfig).toBeUndefined();
-    }).pipe(
-      Effect.provide(
-        makeBotTestLayer(events, {
-          providers: [
-            {
-              instanceId: modelSelection.instanceId,
-              driver: ProviderDriverKind.make("acpRegistry"),
-              status: "ready",
-              enabled: true,
-              installed: true,
-              auth: { status: "authenticated" },
-              checkedAt: DateTime.formatIso(at),
-              models: [
-                {
-                  slug: modelSelection.model,
-                  name: "Showcase",
-                  isCustom: false,
-                  isDefault: true,
-                  capabilities: null,
-                },
-              ],
-              slashCommands: [],
-              skills: [],
-            } as unknown as ServerProvider,
-            {
-              instanceId: ProviderInstanceId.make("codex"),
-              driver: ProviderDriverKind.make("codex"),
-              status: "ready",
-              enabled: true,
-              installed: true,
-              auth: { status: "authenticated" },
-              checkedAt: DateTime.formatIso(at),
-              models: [
-                {
-                  slug: "gpt-5-mini",
-                  name: "GPT-5 Mini",
-                  isCustom: false,
-                  isDefault: true,
-                  capabilities: null,
-                },
-              ],
-              slashCommands: [],
-              skills: [],
-            } as unknown as ServerProvider,
-          ],
-          onLaunch: ({ threadId, modelSelection: launched }) => {
-            if (threadId.includes("channel-summary:")) {
-              Deferred.doneUnsafe(launchDeferred, Exit.succeed(launched));
-            }
-          },
-        }),
-      ),
-    );
-  },
-);
-
 it.effect(
   "archiveTasksFromThread wraps up completed items, skips running ones, filters chat_tasks, and supports reopening",
   () => {

@@ -2304,7 +2304,12 @@ export const layer: Layer.Layer<
           input.run.threadId,
         );
         const botInstructions = isBotThread(input.run.threadId)
-          ? botSystemInstructions(isBotTaskThread(input.run.threadId))
+          ? [
+              botSystemInstructions(isBotTaskThread(input.run.threadId)),
+              input.appThread.botOrigin?.personaText,
+            ]
+              .filter(Boolean)
+              .join("\n\n")
           : undefined;
         const turnInput = {
           appThread: input.appThread,

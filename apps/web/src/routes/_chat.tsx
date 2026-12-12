@@ -94,7 +94,6 @@ function ChatRouteLayout() {
     spaceSearch.chain === undefined &&
     spaceSearch.settings !== "1" &&
     spaceSearch.media !== "1" &&
-    spaceSearch.summary !== "1" &&
     spaceSearch.timeline !== "1" &&
     spaceSearch.search !== "1";
 

@@ -3,7 +3,6 @@ import {
   CheckIcon,
   ChevronRightIcon,
   CircleIcon,
-  FileTextIcon,
   FolderOpenIcon,
   GitBranchIcon,
   MessagesSquareIcon,
@@ -211,11 +210,8 @@ export interface ConversationFocusCardProps {
   readonly onUnpinMessage?: ((seq: number) => void) | undefined;
   readonly onDismissPopover?: (() => void) | undefined;
   readonly timelineOpen?: boolean | undefined;
-  readonly summaryOpen?: boolean | undefined;
   readonly mediaOpen?: boolean | undefined;
-  readonly hasSummary?: boolean | undefined;
   readonly onToggleTimeline?: (() => void) | undefined;
-  readonly onToggleSummary?: (() => void) | undefined;
   readonly onToggleMedia?: (() => void) | undefined;
 }
 
@@ -482,11 +478,8 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
     onUnpinMessage,
     onDismissPopover,
     timelineOpen = false,
-    summaryOpen = false,
     mediaOpen = false,
-    hasSummary = false,
     onToggleTimeline,
-    onToggleSummary,
     onToggleMedia,
   } = props;
   const [pinnedExpanded, setPinnedExpanded] = useState(false);
@@ -503,8 +496,7 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
     completedTopics.length > 0;
   const hasPinned = pinnedMessages.length > 0;
   const hasSettled = settledTopics.length > 0;
-  const hasDrawerActions =
-    onToggleTimeline !== undefined || onToggleSummary !== undefined || onToggleMedia !== undefined;
+  const hasDrawerActions = onToggleTimeline !== undefined || onToggleMedia !== undefined;
 
   const visibleCompletedTopics = completedTopics.slice(0, completedLimit);
   const remainingCompletedCount = Math.max(
@@ -925,28 +917,6 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
                     话题脉络
                   </span>
                   <span className="mx-fc-meta">
-                    <ChevronRightIcon className="size-4 mx-fc-chevron" />
-                  </span>
-                </button>
-              )}
-
-              {onToggleSummary !== undefined && (
-                <button
-                  type="button"
-                  className="mx-fc-row"
-                  aria-pressed={summaryOpen}
-                  data-active={summaryOpen || undefined}
-                  data-summary-drawer-toggle=""
-                  onClick={() => triggerDrawer(onToggleSummary)}
-                >
-                  <span className="mx-fc-icon">
-                    <FileTextIcon className="size-4" />
-                  </span>
-                  <span className="mx-fc-label" data-muted="">
-                    频道总结
-                  </span>
-                  <span className="mx-fc-meta">
-                    {hasSummary && <span className="mx-fc-meta-dot" aria-hidden="true" />}
                     <ChevronRightIcon className="size-4 mx-fc-chevron" />
                   </span>
                 </button>

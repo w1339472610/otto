@@ -9,6 +9,8 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../CustomSnoozeDialog";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
+import { environmentCatalog } from "~/connection/catalog";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import { useDraggable } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
@@ -900,6 +902,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
+  const retryEnvironment = useAtomCommand(environmentCatalog.retryNow, { reportFailure: false });
+  const isConnectionStatus =
+    status === "connecting" || status === "reconnecting" || status === "offline";
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
   const isWoke =
@@ -1541,6 +1546,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </>
         }
       />
+    ) : isConnectionStatus ? (
+      <button
+        type="button"
+        aria-label={gt`Retry reconnecting`}
+        onClick={() => void retryEnvironment(thread.environmentId)}
+        className={cn(
+          "inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          topStatus.className,
+        )}
+      >
+        <TopStatusIcon icon={topStatus.icon} className="size-4 shrink-0" />
+        <span role="status">{topStatus.label}</span>
+      </button>
     ) : (
       <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
         <TopStatusIcon icon={topStatus.icon} className="size-4" />

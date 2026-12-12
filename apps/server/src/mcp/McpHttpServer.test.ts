@@ -2775,28 +2775,23 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("McpToolExposure matches memory and Chinese note queries to notes_* tools", () =>
+it.effect("McpToolExposure matches memory and Chinese tidy queries to memory_* tools", () =>
   Effect.gen(function* () {
     const exposure = McpToolExposure.make(
       () => [
         {
-          name: "notes_read",
-          description: "Check whether Otto memory is enabled and read all stored notes.",
+          name: "memory_read",
+          description: "Check whether Otto memory is enabled and read the whole memory file.",
           inputSchema: { type: "object" },
         },
         {
-          name: "notes_add",
-          description: "Append a lasting line to your cross-session notes.",
+          name: "memory_add",
+          description: "Add one lasting typed fact to your cross-session memory.",
           inputSchema: { type: "object" },
         },
         {
-          name: "notes_fix",
-          description: "Update or remove an outdated line in your cross-session notes.",
-          inputSchema: { type: "object" },
-        },
-        {
-          name: "notes_consolidate",
-          description: "Atomically replace sections of your Otto cross-session notes.",
+          name: "memory_forget",
+          description: "Remove the memory line containing the match.",
           inputSchema: { type: "object" },
         },
         {
@@ -2811,19 +2806,17 @@ it.effect("McpToolExposure matches memory and Chinese note queries to notes_* to
       mode: "deferred-proxy",
     });
     expect(memoryMatches.map((tool) => tool.name)).toEqual([
-      "notes_read",
-      "notes_add",
-      "notes_fix",
-      "notes_consolidate",
+      "memory_read",
+      "memory_add",
+      "memory_forget",
     ]);
     const zhMatches = yield* exposure.search("sess-bot", "整理记忆", {
       mode: "deferred-proxy",
     });
     expect(zhMatches.map((tool) => tool.name)).toEqual([
-      "notes_read",
-      "notes_fix",
-      "notes_consolidate",
-      "notes_add",
+      "memory_read",
+      "memory_forget",
+      "memory_add",
     ]);
   }),
 );

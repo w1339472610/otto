@@ -9347,6 +9347,140 @@
     bottom: calc(env(safe-area-inset-bottom) + 84px);
     max-width: calc(100% - 24px);
   }
+
+  /* Touch targets inside the assistant bottom sheet. */
+  .mobile-bottom-sheet .mx-botset-back {
+    height: 44px;
+    padding: 0 10px;
+    margin-left: -8px;
+    font-size: 15px;
+  }
+
+  .mobile-bottom-sheet .mx-botset-circle {
+    width: 44px;
+    height: 44px;
+  }
+
+  .mobile-bottom-sheet .mx-botset-circle svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .mobile-bottom-sheet .mx-head-btn {
+    min-width: 44px;
+    height: 44px;
+    padding: 0 14px;
+    border-radius: 12px;
+    font-size: 15px;
+  }
+
+  .mobile-bottom-sheet .mx-head-btn svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .mobile-bottom-sheet .mx-botset-pill {
+    height: 40px;
+    padding: 0 18px;
+    font-size: 14px;
+  }
+
+  .mobile-bottom-sheet .mx-botset-row {
+    min-height: 44px;
+    padding: 0 10px;
+    font-size: 15px;
+  }
+
+  .mobile-bottom-sheet .mx-botset-lbl {
+    font-size: 15px;
+  }
+
+  .mobile-bottom-sheet .mx-botset-val {
+    font-size: 13px;
+  }
+
+  .mobile-bottom-sheet .mx-botset-sel {
+    min-height: 44px;
+    padding: 0 10px;
+    font-size: 15px;
+  }
+
+  .mobile-bottom-sheet .mx-task-row {
+    min-height: 56px;
+    padding: 12px;
+  }
+
+  .mobile-bottom-sheet .mx-task-row-top {
+    font-size: 15px;
+    line-height: 20px;
+  }
+
+  .mobile-bottom-sheet .mx-task-row-sub {
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .mobile-bottom-sheet .mx-botset-shape {
+    height: 48px;
+    border-radius: 12px;
+  }
+
+  .mobile-bottom-sheet .mx-botset-eye {
+    height: 44px;
+    border-radius: 12px;
+  }
+
+  .mobile-bottom-sheet .mx-botset-emoji {
+    height: 44px;
+    border-radius: 12px;
+    font-size: 18px;
+  }
+
+  .mobile-bottom-sheet .mx-botset-color {
+    width: 36px;
+    height: 36px;
+  }
+
+  .mobile-bottom-sheet .mx-botset-switch {
+    width: 44px;
+    height: 28px;
+  }
+
+  .mobile-bottom-sheet .mx-botset-switch::after {
+    top: 2px;
+    left: 2px;
+    width: 24px;
+    height: 24px;
+  }
+
+  .mobile-bottom-sheet .mx-botset-switch[data-on="true"]::after {
+    transform: translateX(16px);
+  }
+
+  .mobile-bottom-sheet .mx-botset-item,
+  .mobile-bottom-sheet .mx-botset-target {
+    padding: 12px;
+    font-size: 14px;
+  }
+
+  .mobile-bottom-sheet .mx-botset-mini-btn {
+    min-height: 40px;
+    padding: 0 12px;
+    border-radius: 10px;
+    font-size: 14px;
+  }
+
+  .mobile-bottom-sheet .mx-pro-ctrl {
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 15px;
+  }
+
+  .mobile-bottom-sheet .mx-pro-seg-btn {
+    min-height: 40px;
+    padding: 0 14px;
+    font-size: 14px;
+  }
 }
 
 @media (hover: none), (pointer: coarse) {

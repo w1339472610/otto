@@ -29,7 +29,9 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { MobileBottomSheet } from "../mobile/MobileBottomSheet";
 import {
   type AssistantSubpage,
   JobSubpage,
@@ -675,6 +677,7 @@ export function AssistantsDrawer(props: {
   readonly onLeaveCreate: () => void;
   readonly onClose: () => void;
 }) {
+  const isMobile = useMediaQuery("(max-width: 767px)");
   const snapshot = props.botSpace.snapshot;
   const [editing, setEditing] = useState<string | "new" | null>(props.activeAssistantId ?? null);
   const shown = props.createAssistant === true ? "new" : editing;
@@ -688,77 +691,35 @@ export function AssistantsDrawer(props: {
     if (props.createAssistant === true) props.onLeaveCreate();
   };
 
+  const title = shown === null || shown === "new" ? "助手设置" : selected?.name || "未命名助手";
+
   return (
-    <aside className="mx-drawer" data-kind="tasks" aria-label="助手设置">
-      {snapshot === null ? (
-        <>
-          <div className="mx-drawer-head">
-            <button
-              type="button"
-              className="mx-icon-btn mx-mobile-only-btn mx-mobile-back-btn"
-              aria-label="返回"
-              onClick={props.onClose}
-            >
-              <ChevronLeftIcon />
-            </button>
-            <span style={{ flex: 1 }}>助手设置</span>
-            <button
-              type="button"
-              className="mx-icon-btn"
-              aria-label="关闭面板"
-              onClick={props.onClose}
-            >
-              <XIcon />
-            </button>
-          </div>
-          <div className="mx-tasks-body">
-            <div className="mx-section">演示模式下不能修改助手</div>
-          </div>
-        </>
-      ) : shown !== null ? (
-        <AssistantEditor
-          key={shown}
-          space={props.space}
-          botSpace={props.botSpace}
-          assistant={selected}
-          assistants={assistants}
-          providers={props.providers}
-          channels={snapshot.channels}
-          bindings={snapshot.bindings}
-          onShowList={leaveEditor}
-          onClose={props.onClose}
-        />
-      ) : (
-        <>
-          <div className="mx-botset-top">
-            <div className="mx-botset-title-wrap">
-              <button
-                type="button"
-                className="mx-icon-btn mx-mobile-only-btn mx-mobile-back-btn"
-                aria-label="返回"
-                onClick={props.onClose}
-              >
-                <ChevronLeftIcon />
-              </button>
-              <span style={{ fontSize: 14, fontWeight: 600 }}>助手 {assistants.length}</span>
-            </div>
-            <div className="mx-botset-circles">
-              <button type="button" className="mx-head-btn" onClick={() => setEditing("new")}>
-                <PlusIcon style={{ width: 13, height: 13 }} />
-                新建
-              </button>
-              <button
-                type="button"
-                className="mx-botset-circle"
-                aria-label="关闭面板"
-                onClick={props.onClose}
-              >
-                <XIcon />
-              </button>
-            </div>
-          </div>
-          <div className="mx-tasks-body">
-            {assistants.map((assistant) => (
+    <>
+      {isMobile ? (
+        <MobileBottomSheet
+          open
+          title={title}
+          onOpenChange={(open) => {
+            if (!open) props.onClose();
+          }}
+        >
+          {snapshot === null ? (
+            <div className="px-4 pb-2 text-sm text-muted-foreground">演示模式下不能修改助手</div>
+          ) : shown !== null ? (
+            <AssistantEditor
+              key={shown}
+              space={props.space}
+              botSpace={props.botSpace}
+              assistant={selected}
+              assistants={assistants}
+              providers={props.providers}
+              channels={snapshot.channels}
+              bindings={snapshot.bindings}
+              onShowList={leaveEditor}
+              onClose={props.onClose}
+            />
+          ) : (
+            assistants.map((assistant) => (
               <button
                 type="button"
                 key={assistant.id}
@@ -783,10 +744,95 @@ export function AssistantsDrawer(props: {
                   </span>
                 </span>
               </button>
-            ))}
-          </div>
-        </>
+            ))
+          )}
+        </MobileBottomSheet>
+      ) : (
+        <aside className="mx-drawer" data-kind="tasks" aria-label="助手设置">
+          {snapshot === null ? (
+            <>
+              <div className="mx-drawer-head">
+                <span style={{ flex: 1 }}>助手设置</span>
+                <button
+                  type="button"
+                  className="mx-icon-btn"
+                  aria-label="关闭面板"
+                  onClick={props.onClose}
+                >
+                  <XIcon />
+                </button>
+              </div>
+              <div className="mx-tasks-body">
+                <div className="mx-section">演示模式下不能修改助手</div>
+              </div>
+            </>
+          ) : shown !== null ? (
+            <AssistantEditor
+              key={shown}
+              space={props.space}
+              botSpace={props.botSpace}
+              assistant={selected}
+              assistants={assistants}
+              providers={props.providers}
+              channels={snapshot.channels}
+              bindings={snapshot.bindings}
+              onShowList={leaveEditor}
+              onClose={props.onClose}
+            />
+          ) : (
+            <>
+              <div className="mx-botset-top">
+                <div className="mx-botset-title-wrap">
+                  <span style={{ fontSize: 14, fontWeight: 600 }}>助手 {assistants.length}</span>
+                </div>
+                <div className="mx-botset-circles">
+                  <button type="button" className="mx-head-btn" onClick={() => setEditing("new")}>
+                    <PlusIcon style={{ width: 13, height: 13 }} />
+                    新建
+                  </button>
+                  <button
+                    type="button"
+                    className="mx-botset-circle"
+                    aria-label="关闭面板"
+                    onClick={props.onClose}
+                  >
+                    <XIcon />
+                  </button>
+                </div>
+              </div>
+              <div className="mx-tasks-body">
+                {assistants.map((assistant) => (
+                  <button
+                    type="button"
+                    key={assistant.id}
+                    className="mx-task-row"
+                    onClick={() => setEditing(assistant.id)}
+                  >
+                    <AssistantFace assistant={assistantOf(props.space, assistant.id)} size={28} />
+                    <span className="mx-task-row-main">
+                      <span className="mx-task-row-top">
+                        <span>{assistant.name}</span>
+                        <time>{assistant.canDispatch ? "可派活" : "执行"}</time>
+                      </span>
+                      <span className="mx-task-row-sub">
+                        <span>
+                          {assistant.modelSelection === null
+                            ? "默认模型"
+                            : `${assistant.modelSelection.instanceId} / ${assistant.modelSelection.model}`}
+                          {snapshot.feishu?.configured &&
+                          snapshot.feishu.assistantId === assistant.id
+                            ? ` · 飞书（${feishuStatusSummary(snapshot.feishu)}）`
+                            : ""}
+                        </span>
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </aside>
       )}
-    </aside>
+    </>
   );
 }

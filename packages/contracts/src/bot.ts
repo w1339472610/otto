@@ -94,29 +94,6 @@ export const BotChannelAvatar = Schema.Union([
 ]);
 export type BotChannelAvatar = typeof BotChannelAvatar.Type;
 
-export const BotChannelSummaryFrequency = Schema.Literals(["off", "frequent", "normal", "relaxed"]);
-export type BotChannelSummaryFrequency = typeof BotChannelSummaryFrequency.Type;
-
-export const BotChannelSummaryConfig = Schema.Struct({
-  /** Auto-summary frequency preset ("off" disables automatic summaries; defaults to "normal"). */
-  frequency: Schema.optionalKey(BotChannelSummaryFrequency),
-  /** Optional model override for channel summaries; omitted/null falls back to the summarizer assistant / global background model. */
-  modelSelection: Schema.optionalKey(Schema.NullOr(BotModelSelection)),
-});
-export type BotChannelSummaryConfig = typeof BotChannelSummaryConfig.Type;
-
-export const BotChannelSummary = Schema.Struct({
-  /** Compact Markdown summary of the channel's goals, decisions, open items, and key context. */
-  text: Schema.String,
-  /** Highest message `seq` incorporated into this summary. */
-  lastSummarizedSeq: Schema.Number,
-  /** ISO timestamp of the latest update. */
-  updatedAt: IsoDateTime,
-  /** Who last updated it ("auto" | "manual" | assistantId). */
-  updatedBy: Schema.optionalKey(Schema.String),
-});
-export type BotChannelSummary = typeof BotChannelSummary.Type;
-
 export const BotChannel = Schema.Struct({
   id: Schema.String,
   name: TrimmedNonEmptyString,
@@ -135,10 +112,6 @@ export const BotChannel = Schema.Struct({
   readSeq: Schema.optionalKey(Schema.Number),
   /** Highest message `seq` active when the user stopped work in this channel; late callbacks before it stay quiet. */
   stoppedThroughSeq: Schema.optionalKey(Schema.Number),
-  /** Shared channel-level summary for group alignment across sessions and members. */
-  summary: Schema.optionalKey(BotChannelSummary),
-  /** Per-channel summary frequency preset and optional model override. */
-  summaryConfig: Schema.optionalKey(BotChannelSummaryConfig),
   createdAt: IsoDateTime,
 });
 export type BotChannel = typeof BotChannel.Type;
@@ -551,14 +524,7 @@ export const BotChannelDoc = Schema.Struct({
 });
 export type BotChannelDoc = typeof BotChannelDoc.Type;
 
-export const BotMemoryHistoryKind = Schema.Literals([
-  "add",
-  "fix",
-  "consolidate",
-  "tidy",
-  "edit",
-  "undo",
-]);
+export const BotMemoryHistoryKind = Schema.Literals(["add", "forget", "tidy", "edit", "undo"]);
 export type BotMemoryHistoryKind = typeof BotMemoryHistoryKind.Type;
 
 export const BotMemoryHistoryEntry = Schema.Struct({
@@ -597,8 +563,6 @@ export const BotSnapshot = Schema.Struct({
   proactive: Schema.optionalKey(BotProactiveConfig),
   /** Bot-level recurring routines. */
   routines: Schema.optionalKey(Schema.Array(BotRoutine)),
-  /** Channel ids currently running a background summary update (ephemeral runtime state). */
-  summarizingChannelIds: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type BotSnapshot = typeof BotSnapshot.Type;
 
@@ -683,7 +647,6 @@ export const BotCommand = Schema.Union([
     avatar: Schema.optionalKey(Schema.NullOr(BotChannelAvatar)),
     autoReplyAssistantId: Schema.optionalKey(Schema.NullOr(BotAssistantId)),
     autoFollowUp: Schema.optionalKey(Schema.Boolean),
-    summaryConfig: Schema.optionalKey(Schema.NullOr(BotChannelSummaryConfig)),
   }),
   Schema.Struct({
     type: Schema.Literal("deleteChannel"),
@@ -806,16 +769,6 @@ export const BotCommand = Schema.Union([
     itemId: Schema.String,
     action: BotDigestItemAction,
     snoozedUntil: Schema.optionalKey(IsoDateTime),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("saveChannelSummary"),
-    channelId: Schema.String,
-    text: Schema.String,
-  }),
-  Schema.Struct({
-    type: Schema.Literal("summarizeChannel"),
-    channelId: Schema.String,
-    postToChannel: Schema.optionalKey(Schema.Boolean),
   }),
 ]);
 export type BotCommand = typeof BotCommand.Type;

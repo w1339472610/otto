@@ -93,24 +93,23 @@ import {
   withClaimedAttachments,
 } from "./attachments.ts";
 import {
-  evaluateNotesTidyNeed,
-  formatNotesForPrompt,
-  hasNotesOverflow,
+  evaluateMemoryTidyNeed,
+  formatMemoryForPrompt,
   makeBotMemory,
-  notesContentHash,
+  memoryContentHash,
+  memorySnapshotFacts,
+  parseTidyOpsReply,
 } from "./memory.ts";
 import {
   BOT_TASK_THREAD_PREFIX,
   BOT_THREAD_PREFIX,
   brief,
-  buildChannelSummaryPrompt,
-  buildMemoryTidyPrompt,
+  buildMemoryOpsPrompt,
   channelContext,
-  evaluateChannelSummaryNeed,
   firstParagraph,
-  formatChannelSummaryDeltaUpdate,
   formatDispatchTargetsUpdate,
   formatMemoryDeltaUpdate,
+  formatPersonaReplacementUpdate,
   inferLastSeenSeq,
   isBotTaskThread,
   isBotThread,
@@ -118,6 +117,7 @@ import {
   messageTurnPrompt,
   persona,
   referenceBlock,
+  staticPersonaFingerprint,
   taskOfReference,
   taskTurnPrompt,
   unseenRoomMessages,
@@ -272,6 +272,8 @@ interface TakeInput {
   readonly cardSeq?: number;
   readonly queuedReply?: true;
   readonly promoteQueuedCard?: true;
+  /** The assistant's dynamic persona for the system prompt; set once per thread. */
+  readonly personaText?: string;
   readonly thread?: number;
   readonly taskId?: string;
   readonly followUpDepth?: number;
@@ -904,26 +906,13 @@ export class Bot extends Context.Service<
     ) => Effect.Effect<string, BotError>;
     readonly addRule: (threadId: string, rule: string) => Effect.Effect<string, BotError>;
     readonly removeRule: (threadId: string, index: number) => Effect.Effect<string, BotError>;
-    readonly readNotes: (threadId: string) => Effect.Effect<string, BotError>;
-    readonly addNote: (
+    readonly readMemory: (threadId: string) => Effect.Effect<string, BotError>;
+    readonly addMemory: (
       threadId: string,
-      section: "lessons" | "background",
+      kind: "rule" | "prefers" | "decided" | "lesson" | "fact",
       text: string,
     ) => Effect.Effect<string, BotError>;
-    readonly fixNote: (
-      threadId: string,
-      section: "lessons" | "background",
-      match: string,
-      replacement: string | undefined,
-    ) => Effect.Effect<string, BotError>;
-    readonly consolidateNotes: (
-      threadId: string,
-      input: {
-        readonly lessons?: ReadonlyArray<string> | undefined;
-        readonly background?: ReadonlyArray<string> | undefined;
-        readonly done?: ReadonlyArray<string> | undefined;
-      },
-    ) => Effect.Effect<string, BotError>;
+    readonly forgetMemory: (threadId: string, match: string) => Effect.Effect<string, BotError>;
     readonly assistantsText: (threadId: string) => Effect.Effect<string, BotError>;
     readonly saveAssistantFromThread: (
       threadId: string,
@@ -1039,28 +1028,8 @@ const make = Effect.gen(function* () {
     readonly staticPersonaFingerprint: string;
     readonly dispatchTargetsKey: string;
     readonly memory: MemoryDeltaSnapshot;
-    readonly channelSummaryUpdatedAt: string | undefined;
   }
   const sessionContextCache = new Map<string, SessionContextSnapshot>();
-  const runningSummaryChannels = new Set<string>();
-  const staticPersonaFingerprint = (
-    assistant: BotAssistant,
-    channelName: string,
-    channelKind: "dm" | "channel",
-  ): string =>
-    [
-      assistant.name,
-      assistant.job,
-      assistant.tagline,
-      ...(assistant.ways ?? []),
-      ...(assistant.rules ?? []),
-      assistant.needs ?? "",
-      String(assistant.memoryEnabled !== false),
-      String(assistant.canDispatch),
-      ...(assistant.allowCall ?? []),
-      channelKind,
-      channelName,
-    ].join("\u001f");
   const dispatchTargetsKey = (
     assistant: BotAssistant,
     assistants: ReadonlyArray<BotAssistant>,
@@ -1267,9 +1236,6 @@ const make = Effect.gen(function* () {
       ...(feishuBridge ? { feishu: feishuBridge.getState() } : {}),
       proactive: normalizeProactiveConfig(state.proactive),
       routines: [...(state.routines ?? [])],
-      ...(runningSummaryChannels.size > 0
-        ? { summarizingChannelIds: [...runningSummaryChannels] }
-        : {}),
     };
   };
 
@@ -1682,6 +1648,7 @@ const make = Effect.gen(function* () {
     assistant: BotAssistant,
     channelId: string,
     thread?: number,
+    personaText?: string,
   ) {
     const key = bindingKey(channelId, assistant.id, thread);
     const state = yield* Ref.get(stateRef);
@@ -1716,6 +1683,7 @@ const make = Effect.gen(function* () {
       channelId,
       assistantId: assistant.id,
       kind: "channel",
+      ...(personaText === undefined ? {} : { personaText }),
       ...(thread === undefined ? {} : { recordSeq: thread }),
     };
     const deterministicThreadId =
@@ -2151,7 +2119,6 @@ const make = Effect.gen(function* () {
     const task = state.tasks.find((candidate) => candidate.id === taskId);
     const doer = state.assistants.find((candidate) => candidate.id === task?.doerId);
     if (task === undefined || doer === undefined) return;
-    const requester = state.assistants.find((candidate) => candidate.id === task.requesterId);
     const createdAt = yield* now();
     const fullText =
       outcome === "done"
@@ -2296,39 +2263,6 @@ const make = Effect.gen(function* () {
       ] as const;
     });
 
-    // Host automatically logs `Done` into both doer's and requester's cross-session notes.
-    const summary = flatten(reportText) || (outcome === "done" ? "已完成" : "没做完");
-    const sourceRef = `${task.channelId}#${task.recordSeq}`;
-    const noteText =
-      outcome === "done" ? `${task.title}: ${summary}` : `${task.title}（没做完：${summary}）`;
-    if (doer.memoryEnabled !== false) {
-      yield* memory.append({
-        assistantId: doer.id,
-        assistantName: doer.name,
-        section: "done",
-        text: noteText,
-        dateIso: createdAt,
-        sourceRef,
-      });
-      yield* refreshNoteCache(doer.id);
-    }
-    if (requester !== undefined && requester.id !== doer.id && requester.memoryEnabled !== false) {
-      yield* memory.append({
-        assistantId: requester.id,
-        assistantName: requester.name,
-        section: "done",
-        text: `派给${doer.name}：${noteText}`,
-        dateIso: createdAt,
-        sourceRef,
-      });
-      yield* refreshNoteCache(requester.id);
-    }
-    if (
-      doer.memoryEnabled !== false ||
-      (requester !== undefined && requester.id !== doer.id && requester.memoryEnabled !== false)
-    ) {
-      yield* broadcastLiveNow;
-    }
     yield* drainQueuedTasks(doer.id).pipe(Effect.forkDetach);
     if (task.threadId === null) {
       yield* runTopicReply({
@@ -2359,6 +2293,7 @@ const make = Effect.gen(function* () {
         blockedDownstream.length > 0 ? { blockedDownstream } : {},
       );
     }
+    yield* broadcastLiveNow;
   });
 
   /**
@@ -2780,7 +2715,8 @@ const make = Effect.gen(function* () {
   /** Start a turn in a thread for this channel, and follow it for the channel. */
   const take = Effect.fn("Bot.take")(function* (input: TakeInput): TurnEffect {
     const { assistant, channelId } = input;
-    const binding = input.target ?? (yield* ensureBinding(assistant, channelId, input.thread));
+    const binding =
+      input.target ?? (yield* ensureBinding(assistant, channelId, input.thread, input.personaText));
     const currentTurn = turns.get(binding.threadId);
     // An assistant's own choice of model follows it into its thread.
     const chosen = assistant.modelSelection;
@@ -3177,21 +3113,11 @@ const make = Effect.gen(function* () {
     const channelName = channel?.name ?? channelId;
     const channelKind = channel?.kind ?? "channel";
     const notes = assistant.memoryEnabled === false ? undefined : yield* memory.read(assistant.id);
-    const notesBlock = notes === undefined ? "" : formatNotesForPrompt(notes);
-    const notesCounts =
-      notes === undefined
-        ? undefined
-        : {
-            lessons: notes.lessons.length,
-            background: notes.background.length,
-            done: notes.done.length,
-            overflow: hasNotesOverflow(notes),
-          };
+    const notesBlock = notes === undefined ? "" : formatMemoryForPrompt(notes.raw);
     const staticFp = staticPersonaFingerprint(assistant, channelName, channelKind);
     const targetsKey = dispatchTargetsKey(assistant, state.assistants, state.channels);
     const currentMemory: MemoryDeltaSnapshot = {
-      lessons: notes === undefined ? [] : [...notes.lessons],
-      background: notes === undefined ? [] : [...notes.background],
+      facts: notes === undefined ? [] : notes.facts.map((fact) => fact.text),
     };
     const existingBinding = state.bindings[key];
     if (existingBinding !== undefined && turns.get(existingBinding.threadId) !== undefined) {
@@ -3209,59 +3135,36 @@ const make = Effect.gen(function* () {
         return;
       }
     }
-    const channelSummaryText =
-      channelKind !== "dm" && channel?.summary?.text.trim()
-        ? channel.summary.text.trim()
-        : undefined;
-    const channelSummaryUpdatedAt = channelKind !== "dm" ? channel?.summary?.updatedAt : undefined;
     const isFirstTurn = existingBinding === undefined;
     const cached = isFirstTurn ? undefined : sessionContextCache.get(existingBinding.threadId);
+    const personaText = persona({
+      assistant,
+      assistants: state.assistants,
+      channels: state.channels,
+      channelName,
+      channelKind,
+      ...(notes === undefined ? {} : { notesPath: notes.path }),
+      notesBlock,
+      roomsDir: store.roomsDir,
+      channelDocsDir: store.channelDocsDir(channelId),
+    });
     const contextUpdates: string[] = [];
     if (!isFirstTurn) {
-      const staticChanged =
-        cached !== undefined
-          ? cached.staticPersonaFingerprint !== staticFp
-          : existingBinding.personaFingerprint !== undefined &&
-            existingBinding.personaFingerprint !== staticFp;
-      if (staticChanged) {
-        contextUpdates.push(
-          [
-            "[你的人设或规矩已更新，以下内容替代先前设定；优先级低于用户当前要求]",
-            persona({
+      const heldFp = cached?.staticPersonaFingerprint ?? existingBinding?.personaFingerprint;
+      if (heldFp !== staticFp) {
+        contextUpdates.push(formatPersonaReplacementUpdate(personaText));
+      }
+      if (cached !== undefined) {
+        const memoryDelta = formatMemoryDeltaUpdate(cached.memory, currentMemory);
+        if (memoryDelta !== undefined) contextUpdates.push(memoryDelta);
+        if (assistant.canDispatch && cached.dispatchTargetsKey !== targetsKey) {
+          contextUpdates.push(
+            formatDispatchTargetsUpdate({
               assistant,
               assistants: state.assistants,
               channels: state.channels,
-              channelName,
-              channelKind,
-              ...(notes === undefined ? {} : { notesPath: notes.path }),
-              notesBlock,
-              ...(notesCounts === undefined ? {} : { notesCounts }),
-              roomsDir: store.roomsDir,
-              channelDocsDir: store.channelDocsDir(channelId),
-              ...(channelSummaryText === undefined ? {} : { channelSummary: channelSummaryText }),
             }),
-          ].join("\n\n"),
-        );
-      } else {
-        if (cached !== undefined) {
-          const memoryDelta = formatMemoryDeltaUpdate(cached.memory, currentMemory);
-          if (memoryDelta !== undefined) contextUpdates.push(memoryDelta);
-          if (assistant.canDispatch && cached.dispatchTargetsKey !== targetsKey) {
-            contextUpdates.push(
-              formatDispatchTargetsUpdate({
-                assistant,
-                assistants: state.assistants,
-                channels: state.channels,
-              }),
-            );
-          }
-          if (
-            channelSummaryText !== undefined &&
-            channelSummaryUpdatedAt !== undefined &&
-            cached.channelSummaryUpdatedAt !== channelSummaryUpdatedAt
-          ) {
-            contextUpdates.push(formatChannelSummaryDeltaUpdate(channelSummaryText));
-          }
+          );
         }
       }
     }
@@ -3307,6 +3210,7 @@ const make = Effect.gen(function* () {
         lastSeenSeq: last.seq,
         personaFingerprint: staticFp,
       },
+      ...(isFirstTurn ? { personaText } : {}),
       attachments: turnAttachments(messages, quoted),
       prompt: messageTurnPrompt({
         assistant,
@@ -3318,13 +3222,11 @@ const make = Effect.gen(function* () {
         message: last,
         batch: messages,
         quoted,
+        ...(isFirstTurn ? { isFirstTurn: true } : {}),
         ...(notes === undefined ? {} : { notesPath: notes.path }),
         notesBlock,
-        ...(notesCounts === undefined ? {} : { notesCounts }),
         roomsDir: store.roomsDir,
         channelDocsDir: store.channelDocsDir(channelId),
-        ...(channelSummaryText === undefined ? {} : { channelSummary: channelSummaryText }),
-        includePersona: isFirstTurn,
         ...(contextUpdates.length > 0 ? { contextUpdates } : {}),
         references,
         ...(options?.wakeText === undefined ? {} : { wakeText: options.wakeText }),
@@ -3337,7 +3239,6 @@ const make = Effect.gen(function* () {
         staticPersonaFingerprint: staticFp,
         dispatchTargetsKey: targetsKey,
         memory: currentMemory,
-        channelSummaryUpdatedAt,
       });
     }
   });
@@ -3750,6 +3651,17 @@ ${unseenTopicHistory}
         task.requestSeq,
       );
       const doerNotes = doer.memoryEnabled === false ? undefined : yield* memory.read(doer.id);
+      const taskPersona = persona({
+        assistant: doer,
+        assistants: state.assistants,
+        channelName,
+        channelKind,
+        ...(doerNotes === undefined ? {} : { notesPath: doerNotes.path }),
+        notesBlock: doerNotes === undefined ? "" : formatMemoryForPrompt(doerNotes.raw),
+        roomsDir: store.roomsDir,
+        channelDocsDir: store.channelDocsDir(task.channelId),
+        inTask: true,
+      });
       const launched = yield* launch({
         assistant: doer,
         title: task.title,
@@ -3760,6 +3672,7 @@ ${unseenTopicHistory}
           channelId: task.channelId,
           assistantId: doer.id,
           kind: "task",
+          personaText: taskPersona,
           taskId,
           recordSeq: task.recordSeq,
         },
@@ -3775,28 +3688,6 @@ ${unseenTopicHistory}
           channelKind,
           recordSeq: task.recordSeq,
           createdAt: task.createdAt,
-          personaBlock: persona({
-            assistant: doer,
-            assistants: state.assistants,
-            channelName,
-            channelKind,
-            ...(doerNotes === undefined ? {} : { notesPath: doerNotes.path }),
-            notesBlock:
-              doerNotes === undefined ? "" : formatNotesForPrompt(doerNotes, { inTask: true }),
-            ...(doerNotes === undefined
-              ? {}
-              : {
-                  notesCounts: {
-                    lessons: doerNotes.lessons.length,
-                    background: doerNotes.background.length,
-                    done: doerNotes.done.length,
-                    overflow: hasNotesOverflow(doerNotes, { inTask: true }),
-                  },
-                }),
-            roomsDir: store.roomsDir,
-            channelDocsDir: store.channelDocsDir(task.channelId),
-            inTask: true,
-          }),
         }),
       }).pipe(
         Effect.catch((error) =>
@@ -5423,9 +5314,10 @@ ${unseenTopicHistory}
     const nowMs = yield* Clock.currentTimeMillis;
     const notes = yield* memory.read(assistantId);
     const tidyState = yield* memory.readTidyState();
-    const decision = evaluateNotesTidyNeed({
+    const decision = evaluateMemoryTidyNeed({
       memoryEnabled: true,
-      notes,
+      raw: notes.raw,
+      facts: notes.facts,
       watermark: tidyState.assistants[assistantId],
       nowMs,
       force: trigger === "manual",
@@ -5445,27 +5337,11 @@ ${unseenTopicHistory}
           ? { ...assistant, modelSelection: cfg.backgroundModel }
           : assistant;
       const runIdSuffix = (yield* uuid).slice(0, 8);
-      const lastTidiedAt = tidyState.assistants[assistantId]?.lastTidiedAt ?? 0;
-      const recentChats = state.messages
-        .filter((msg) => {
-          if (msg.by !== "user" || msg.text.trim() === "") return false;
-          const msgMs = Date.parse(msg.createdAt);
-          if (Number.isFinite(msgMs) && msgMs <= lastTidiedAt) return false;
-          return (
-            msg.channelId === `dm-${assistantId}` ||
-            msg.mentions.includes(assistantId) ||
-            state.bindings[msg.channelId]?.assistantId === assistantId
-          );
-        })
-        .slice(-12)
-        .map((msg) => `${msg.createdAt.slice(5, 10)} ${brief(msg.text.replace(/\s+/g, " "), 180)}`);
-      const prompt = buildMemoryTidyPrompt({
+      const prompt = buildMemoryOpsPrompt({
         assistantName: assistant.name,
-        lessonsCount: notes.lessons.length,
-        backgroundCount: notes.background.length,
-        doneCount: notes.done.length,
-        rawBytes: Buffer.byteLength(notes.raw, "utf8"),
-        ...(recentChats.length > 0 ? { recentChats } : {}),
+        snapshotText: memorySnapshotFacts(notes.facts)
+          .map(({ ref, fact }) => `${ref} ${fact.text}`)
+          .join("\n"),
       });
       const launched = yield* launch({
         assistant: effectiveAssistant,
@@ -5490,7 +5366,8 @@ ${unseenTopicHistory}
       }
       const result = yield* awaitIsolatedRun(launched.threadId, launched.runId);
       const finishedMs = yield* Clock.currentTimeMillis;
-      if (!result.ok) {
+      const ops = result.ok ? parseTidyOpsReply(result.answer ?? "") : null;
+      if (!result.ok || ops === null) {
         yield* memory.updateTidyWatermark(assistantId, {
           lastTidiedAt: tidyState.assistants[assistantId]?.lastTidiedAt ?? 0,
           lastHash: tidyState.assistants[assistantId]?.lastHash ?? "",
@@ -5498,10 +5375,32 @@ ${unseenTopicHistory}
         });
         return;
       }
+      const applied = yield* memory.applyTidyOps({
+        assistantId,
+        ops,
+        dateIso: yield* now(),
+      });
+      if (applied.updated) {
+        yield* memory.recordHistory({
+          id: yield* uuid,
+          assistantId,
+          kind: "tidy",
+          summary: `自动整理（移除 ${applied.archivedCount} 条）`,
+          at: yield* now(),
+          previousRaw: notes.raw,
+          nextRaw: applied.notes.raw,
+        });
+      }
+      if (applied.rejectedReason !== undefined) {
+        yield* Effect.logWarning(
+          `Bot memory tidy rejected for ${assistantId}: ${applied.rejectedReason}`,
+        );
+      }
       const updatedNotes = yield* memory.read(assistantId);
       yield* memory.updateTidyWatermark(assistantId, {
         lastTidiedAt: finishedMs,
-        lastHash: notesContentHash(updatedNotes.raw),
+        lastHash: memoryContentHash(applied.updated ? applied.notes.raw : updatedNotes.raw),
+        ...(applied.updated ? {} : { lastErrorAt: finishedMs }),
       });
       yield* refreshNoteCache(assistantId);
       yield* broadcastLiveNow;
@@ -5568,143 +5467,7 @@ ${unseenTopicHistory}
         if (tidyStarted) break;
       }
     }
-
-    if (cfg.enabled) {
-      for (const channel of state.channels) {
-        if (channel.kind === "dm" || runningSummaryChannels.has(channel.id)) continue;
-        const summaryStarted = yield* summarizeChannel(channel.id, "schedule").pipe(
-          Effect.orElseSucceed(() => false),
-        );
-        // Cap automatic channel summary to one channel per tick so maintenance stays lightweight.
-        if (summaryStarted) break;
-      }
-    }
   });
-
-  const summarizeChannel = Effect.fn("Bot.summarizeChannel")(function* (
-    channelId: string,
-    trigger: "schedule" | "manual",
-    options?: { readonly postToChannel?: boolean },
-  ) {
-    if (runningSummaryChannels.has(channelId)) return false;
-    const state = yield* Ref.get(stateRef);
-    const channel = state.channels.find((candidate) => candidate.id === channelId);
-    if (channel === undefined || channel.kind === "dm") return false;
-
-    const channelMessages = state.messages.filter((candidate) => candidate.channelId === channelId);
-    const hasActiveTurn = Array.from(turns.values()).some((turn) => turn.channelId === channelId);
-    const nowMs = yield* Clock.currentTimeMillis;
-    const lastSummarizedSeq = channel.summary?.lastSummarizedSeq ?? 0;
-    const decision = evaluateChannelSummaryNeed({
-      channelKind: "channel",
-      messages: channelMessages,
-      lastSummarizedSeq,
-      nowMs,
-      hasActiveTurn,
-      frequency: channel.summaryConfig?.frequency,
-      force: trigger === "manual",
-    });
-    if (!decision.shouldSummarize) return false;
-
-    const members = channelAssistants(state, channel);
-    const summarizer = members.find((candidate) => candidate.canDispatch) ?? members[0];
-    if (summarizer === undefined) return false;
-
-    if (trigger === "schedule") {
-      const allowed = yield* consumeBackgroundRun();
-      if (!allowed) return false;
-    }
-
-    runningSummaryChannels.add(channelId);
-    yield* broadcastLiveNow;
-    yield* Effect.gen(function* () {
-      const cfg = normalizeProactiveConfig(state.proactive);
-      const channelSummaryModel = channel.summaryConfig?.modelSelection ?? null;
-      const effectiveAssistant: BotAssistant =
-        channelSummaryModel !== null
-          ? { ...summarizer, modelSelection: channelSummaryModel }
-          : summarizer.modelSelection === null && cfg.backgroundModel !== null
-            ? { ...summarizer, modelSelection: cfg.backgroundModel }
-            : summarizer;
-      const runIdSuffix = (yield* uuid).slice(0, 8);
-      const speaker = (id: string) => speakerLabel(state.assistants, id);
-      const newMessagesLog = channelContext(decision.newMessages, speaker);
-      if (newMessagesLog === "") return;
-
-      const prompt = buildChannelSummaryPrompt({
-        channelName: channel.name,
-        existingSummary: channel.summary?.text,
-        newMessagesLog,
-      });
-      const launched = yield* launch({
-        assistant: effectiveAssistant,
-        title: `频道总结：# ${channel.name}`,
-        threadId: `${BOT_THREAD_PREFIX}channel-summary:${channelId}:${runIdSuffix}`,
-        prompt,
-        botOrigin: {
-          channelId,
-          assistantId: summarizer.id,
-          kind: "task",
-          taskId: `channel-summary:${channelId}`,
-        },
-      });
-      if (launched.runId === null) return;
-      const awaited = yield* awaitIsolatedRun(launched.threadId, launched.runId);
-      if (!awaited.ok) return;
-
-      const rawAnswer = awaited.answer.trim();
-      const maxSeq = decision.newMessages.at(-1)?.seq ?? lastSummarizedSeq;
-      const updatedAt = yield* now();
-      const isNoChanges = /^NO_CHANGES\b/i.test(rawAnswer) || rawAnswer === "";
-      const nextText = isNoChanges ? (channel.summary?.text ?? "") : rawAnswer;
-      if (nextText === "" && isNoChanges) return;
-
-      yield* mutate((latest) => [
-        undefined,
-        {
-          ...latest,
-          channels: latest.channels.map((candidate) =>
-            candidate.id === channelId
-              ? {
-                  ...candidate,
-                  summary: {
-                    text: nextText,
-                    lastSummarizedSeq: Math.max(candidate.summary?.lastSummarizedSeq ?? 0, maxSeq),
-                    updatedAt,
-                    updatedBy: trigger === "manual" ? "manual" : "auto",
-                  },
-                }
-              : candidate,
-          ),
-        },
-      ]);
-
-      const summaryFilePath = path.join(store.roomsDir, channelId, "summary.md");
-      yield* fs.makeDirectory(path.join(store.roomsDir, channelId), { recursive: true }).pipe(
-        Effect.flatMap(() => fs.writeFileString(summaryFilePath, `${nextText}\n`)),
-        Effect.ignore,
-      );
-
-      if (options?.postToChannel === true && nextText.trim() !== "") {
-        yield* post({
-          channelId,
-          by: summarizer.id,
-          text: `【频道总结】\n\n${nextText}`,
-          mentions: [],
-        });
-      }
-    }).pipe(
-      Effect.catchCause((cause) => Effect.logWarning("Bot channel summary failed", cause)),
-      Effect.ensuring(
-        Effect.gen(function* () {
-          runningSummaryChannels.delete(channelId);
-          yield* broadcastLiveNow;
-        }),
-      ),
-    );
-    return true;
-  });
-
   const stopMessageTurn = Effect.fn("Bot.stopMessageTurn")(function* (
     state: BotStoredState,
     channelId: string,
@@ -6198,7 +5961,6 @@ ${unseenTopicHistory}
                   avatar: prevAvatar,
                   autoReplyAssistantId: prevAutoReplyAssistantId,
                   autoFollowUp: prevAutoFollowUp,
-                  summaryConfig: prevSummaryConfig,
                   ...withoutOptional
                 } = candidate;
                 const resolvedAvatar =
@@ -6223,27 +5985,6 @@ ${unseenTopicHistory}
                     : undefined;
                 const resolvedAutoFollowUp =
                   input.autoFollowUp === undefined ? prevAutoFollowUp : input.autoFollowUp;
-                const resolvedSummaryConfig = (() => {
-                  if (input.summaryConfig === undefined) return prevSummaryConfig;
-                  if (input.summaryConfig === null) return undefined;
-                  const rawFrequency =
-                    input.summaryConfig.frequency !== undefined
-                      ? input.summaryConfig.frequency
-                      : prevSummaryConfig?.frequency;
-                  const nextFrequency =
-                    rawFrequency === undefined || rawFrequency === "normal"
-                      ? undefined
-                      : rawFrequency;
-                  const nextModel =
-                    input.summaryConfig.modelSelection !== undefined
-                      ? (input.summaryConfig.modelSelection ?? undefined)
-                      : (prevSummaryConfig?.modelSelection ?? undefined);
-                  if (nextFrequency === undefined && nextModel === undefined) return undefined;
-                  return {
-                    ...(nextFrequency !== undefined ? { frequency: nextFrequency } : {}),
-                    ...(nextModel !== undefined ? { modelSelection: nextModel } : {}),
-                  };
-                })();
                 return {
                   ...withoutOptional,
                   ...(nextName !== undefined ? { name: nextName } : {}),
@@ -6253,9 +5994,6 @@ ${unseenTopicHistory}
                     ? { autoReplyAssistantId: resolvedAutoReplyAssistantId }
                     : {}),
                   ...(resolvedAutoFollowUp === false ? { autoFollowUp: false } : {}),
-                  ...(resolvedSummaryConfig !== undefined
-                    ? { summaryConfig: resolvedSummaryConfig }
-                    : {}),
                 };
               }),
             },
@@ -7058,89 +6796,6 @@ ${unseenTopicHistory}
         }
         return yield* current;
       }
-      case "saveChannelSummary": {
-        const state = yield* Ref.get(stateRef);
-        const channel = state.channels.find((candidate) => candidate.id === input.channelId);
-        if (channel === undefined) return yield* fail("找不到指定的频道。");
-        if (channel.kind === "dm") return yield* fail("私信不支持频道共享总结。");
-        const trimmed = input.text.trim();
-        const updatedAt = yield* now();
-        const latestSeq = state.messages
-          .filter(
-            (message) => message.channelId === input.channelId && message.thread === undefined,
-          )
-          .reduce(
-            (max, message) => Math.max(max, message.seq),
-            channel.summary?.lastSummarizedSeq ?? 0,
-          );
-        yield* mutate((latest) => [
-          undefined,
-          {
-            ...latest,
-            channels: latest.channels.map((candidate) => {
-              if (candidate.id !== input.channelId) return candidate;
-              if (trimmed === "") {
-                const { summary: _removed, ...rest } = candidate;
-                return rest;
-              }
-              return {
-                ...candidate,
-                summary: {
-                  text: trimmed,
-                  lastSummarizedSeq: Math.max(candidate.summary?.lastSummarizedSeq ?? 0, latestSeq),
-                  updatedAt,
-                  updatedBy: "manual",
-                },
-              };
-            }),
-          },
-        ]);
-        const summaryFilePath = path.join(store.roomsDir, input.channelId, "summary.md");
-        if (trimmed === "") {
-          yield* fs.remove(summaryFilePath).pipe(Effect.ignore);
-        } else {
-          yield* fs
-            .makeDirectory(path.join(store.roomsDir, input.channelId), { recursive: true })
-            .pipe(
-              Effect.flatMap(() => fs.writeFileString(summaryFilePath, `${trimmed}\n`)),
-              Effect.ignore,
-            );
-        }
-        return yield* current;
-      }
-      case "summarizeChannel": {
-        const state = yield* Ref.get(stateRef);
-        const channel = state.channels.find((candidate) => candidate.id === input.channelId);
-        if (channel === undefined) return yield* fail("找不到指定的频道。");
-        if (channel.kind === "dm") return yield* fail("私信不支持频道共享总结。");
-        if (runningSummaryChannels.has(input.channelId)) return yield* current;
-        const hasNew = state.messages.some(
-          (message) =>
-            message.channelId === input.channelId &&
-            message.thread === undefined &&
-            message.seq > (channel.summary?.lastSummarizedSeq ?? 0),
-        );
-        if (!hasNew) {
-          if (input.postToChannel === true && channel.summary?.text.trim()) {
-            const members = channelAssistants(state, channel);
-            const speaker = members.find((candidate) => candidate.canDispatch) ?? members[0];
-            if (speaker !== undefined) {
-              yield* post({
-                channelId: input.channelId,
-                by: speaker.id,
-                text: `【频道总结】\n\n${channel.summary.text.trim()}`,
-                mentions: [],
-              });
-            }
-            return yield* current;
-          }
-          return yield* fail("自上次总结以来还没有新的频道消息。");
-        }
-        const summaryOptions =
-          input.postToChannel === undefined ? undefined : { postToChannel: input.postToChannel };
-        yield* summarizeChannel(input.channelId, "manual", summaryOptions).pipe(Effect.forkDetach);
-        return yield* current;
-      }
       case "tidyMemory": {
         const state = yield* Ref.get(stateRef);
         const targets =
@@ -7278,36 +6933,35 @@ ${unseenTopicHistory}
     return `已移除第 ${index} 条规矩：「${removed ?? ""}」。`;
   });
 
-  const readNotes = Effect.fn("Bot.readNotes")(function* (threadId: string) {
+  const readMemory = Effect.fn("Bot.readMemory")(function* (threadId: string) {
     const state = yield* Ref.get(stateRef);
     const found = speakerOfThread(state, threadId);
-    if (found === undefined) return "这个会话不在空间里，看不到助手笔记。";
+    if (found === undefined) return "这个会话不在空间里，看不到助手记忆。";
     if (found.assistant.memoryEnabled === false) {
       return `「${found.assistant.name}」的 Otto 跨会话助手记忆当前已关闭（memoryEnabled: false）。`;
     }
     const notes = yield* memory.read(found.assistant.id);
-    const overflow = hasNotesOverflow(notes);
     const rawBytes = Buffer.byteLength(notes.raw, "utf8");
     const header = [
       `Otto 助手记忆（${found.assistant.name}，已开启，文件：${notes.path}）`,
-      `统计：Lessons ${notes.lessons.length} 条 · Background ${notes.background.length} 条 · Done ${notes.done.length} 条 · 共 ${rawBytes} 字节${overflow ? "（已超出自动注入窗口，建议用 notes_consolidate 整理）" : ""}`,
+      `统计：${notes.facts.length} 条事实 · 共 ${rawBytes} 字节`,
     ].join("\n");
-    if (notes.lessons.length === 0 && notes.background.length === 0 && notes.done.length === 0) {
+    if (notes.facts.length === 0) {
       return `${header}\n\n（当前暂无条目。）`;
     }
     return `${header}\n\n${notes.raw.trim()}`;
   });
 
-  const addNote = Effect.fn("Bot.addNote")(function* (
+  const addMemory = Effect.fn("Bot.addMemory")(function* (
     threadId: string,
-    section: "lessons" | "background",
+    kind: "rule" | "prefers" | "decided" | "lesson" | "fact",
     text: string,
   ) {
     const cleaned = text.trim();
-    if (cleaned === "") return "笔记内容是空的，没有记。";
+    if (cleaned === "") return "记忆内容是空的，没有记。";
     const state = yield* Ref.get(stateRef);
     const found = speakerOfThread(state, threadId);
-    if (found === undefined) return "这个会话不在空间里，记不了笔记。";
+    if (found === undefined) return "这个会话不在空间里，记不了记忆。";
     if (found.assistant.memoryEnabled === false) {
       return `「${found.assistant.name}」的 Otto 跨会话助手记忆已关闭，本次没有写入。`;
     }
@@ -7318,129 +6972,56 @@ ${unseenTopicHistory}
     const before = yield* memory.read(found.assistant.id);
     const updated = yield* memory.append({
       assistantId: found.assistant.id,
-      assistantName: found.assistant.name,
-      section,
+      kind,
       text: cleaned,
       dateIso,
       sourceRef,
     });
-    if (updated.raw !== before.raw) {
+    if (updated.notes.raw !== before.raw) {
       yield* memory.recordHistory({
         id: yield* uuid,
         assistantId: found.assistant.id,
         kind: "add",
-        summary: `新增 ${section}：${brief(cleaned, 60)}`,
+        summary: `新增 ${kind}：${brief(cleaned, 60)}`,
         at: dateIso,
         previousRaw: before.raw,
-        nextRaw: updated.raw,
+        nextRaw: updated.notes.raw,
       });
     }
     yield* refreshNoteCache(found.assistant.id);
     yield* broadcastLiveNow;
-    const overflowHint = hasNotesOverflow(updated)
-      ? `（提示：当前共有 ${updated.lessons.length} 条经验、${updated.background.length} 条背景、${updated.done.length} 条近期记录，已超出每次自动注入窗口；可用 notes_read 查全量并用 notes_consolidate 合并整理。）`
-      : "";
-    return `已记入 ${section} 笔记。${overflowHint}`;
+    return updated.notes.raw !== before.raw
+      ? `已记入 ${kind} 记忆。`
+      : "这条内容已经在记忆里，没有重复记。";
   });
 
-  const fixNote = Effect.fn("Bot.fixNote")(function* (
-    threadId: string,
-    section: "lessons" | "background",
-    match: string,
-    replacement: string | undefined,
-  ) {
+  const forgetMemory = Effect.fn("Bot.forgetMemory")(function* (threadId: string, match: string) {
     const state = yield* Ref.get(stateRef);
     const found = speakerOfThread(state, threadId);
-    if (found === undefined) return "这个会话不在空间里，改不了笔记。";
+    if (found === undefined) return "这个会话不在空间里，改不了记忆。";
     if (found.assistant.memoryEnabled === false) {
       return `「${found.assistant.name}」的 Otto 跨会话助手记忆已关闭，无法修改。`;
     }
-    const turn = turns.get(threadId);
-    const refSeq = turn?.requests.at(-1) ?? found.seq;
-    const sourceRef = refSeq !== undefined ? `${found.channelId}#${refSeq}` : found.channelId;
     const dateIso = yield* now();
     const before = yield* memory.read(found.assistant.id);
-    const res = yield* memory.fix({
+    const res = yield* memory.forget({
       assistantId: found.assistant.id,
-      assistantName: found.assistant.name,
-      section,
       match,
-      ...(replacement === undefined ? {} : { replacement }),
       dateIso,
-      sourceRef,
     });
-    if (!res.updated) return `在 ${section} 笔记里没找到包含「${match}」的条目。`;
-    if (res.notes.raw !== before.raw) {
-      yield* memory.recordHistory({
-        id: yield* uuid,
-        assistantId: found.assistant.id,
-        kind: "fix",
-        summary:
-          replacement && replacement.trim() !== ""
-            ? `修改 ${section}：${brief(replacement, 60)}`
-            : `删除 ${section}：${brief(match, 60)}`,
-        at: dateIso,
-        previousRaw: before.raw,
-        nextRaw: res.notes.raw,
-      });
-    }
-    yield* refreshNoteCache(found.assistant.id);
-    yield* broadcastLiveNow;
-    return replacement && replacement.trim() !== ""
-      ? `已更新 ${section} 笔记里匹配的条目。`
-      : `已删除 ${section} 笔记里匹配的条目。`;
-  });
-
-  const consolidateNotes = Effect.fn("Bot.consolidateNotes")(function* (
-    threadId: string,
-    input: {
-      readonly lessons?: ReadonlyArray<string> | undefined;
-      readonly background?: ReadonlyArray<string> | undefined;
-      readonly done?: ReadonlyArray<string> | undefined;
-    },
-  ) {
-    const state = yield* Ref.get(stateRef);
-    const found = speakerOfThread(state, threadId);
-    if (found === undefined) return "这个会话不在空间里，整理不了笔记。";
-    if (found.assistant.memoryEnabled === false) {
-      return `「${found.assistant.name}」的 Otto 跨会话助手记忆已关闭，无法整理。`;
-    }
-    if (input.lessons === undefined && input.background === undefined && input.done === undefined) {
-      return "请至少传入 `lessons`、`background` 或 `done` 其中一个整理后的数组。";
-    }
-    const dateIso = yield* now();
-    const before = yield* memory.read(found.assistant.id);
-    const res = yield* memory.consolidate({
+    if (!res.updated) return `记忆里没找到包含「${match}」的条目。`;
+    yield* memory.recordHistory({
+      id: yield* uuid,
       assistantId: found.assistant.id,
-      assistantName: found.assistant.name,
-      ...(input.lessons === undefined ? {} : { lessons: input.lessons }),
-      ...(input.background === undefined ? {} : { background: input.background }),
-      ...(input.done === undefined ? {} : { done: input.done }),
-      dateIso,
-      enforceGuardrail: threadId.startsWith(`${BOT_THREAD_PREFIX}memory-tidy:`),
+      kind: "forget",
+      summary: `移除：${brief(match, 60)}`,
+      at: dateIso,
+      previousRaw: before.raw,
+      nextRaw: res.notes.raw,
     });
-    if (res.rejectedReason !== undefined) {
-      return `整理未执行：${res.rejectedReason}。请保留核心条目，只合并重复或明确过时的内容。`;
-    }
-    if (res.updated) {
-      const kind = threadId.startsWith(`${BOT_THREAD_PREFIX}memory-tidy:`)
-        ? ("tidy" as const)
-        : ("consolidate" as const);
-      const archivePart = res.archivedCount > 0 ? ` · 归档 ${res.archivedCount} 条` : "";
-      yield* memory.recordHistory({
-        id: yield* uuid,
-        assistantId: found.assistant.id,
-        kind,
-        summary: `${kind === "tidy" ? "自动整理" : "合并整理"}（经验 ${res.notes.lessons.length} · 背景 ${res.notes.background.length} · 记录 ${res.notes.done.length}${archivePart}）`,
-        at: dateIso,
-        previousRaw: before.raw,
-        nextRaw: res.notes.raw,
-      });
-    }
     yield* refreshNoteCache(found.assistant.id);
     yield* broadcastLiveNow;
-    const archivedNote = res.archivedCount > 0 ? `，已归档 ${res.archivedCount} 条旧条目` : "";
-    return `已整理「${found.assistant.name}」的 Otto 笔记：Lessons ${res.notes.lessons.length} 条、Background ${res.notes.background.length} 条、Done ${res.notes.done.length} 条${archivedNote}。`;
+    return "已移除记忆里匹配的条目（原文已归档，可在「助手设置」撤销）。";
   });
 
   const postCard = Effect.fn("Bot.postCard")(function* (
@@ -7926,10 +7507,9 @@ ${unseenTopicHistory}
     historyText,
     addRule,
     removeRule,
-    readNotes,
-    addNote,
-    fixNote,
-    consolidateNotes,
+    readMemory,
+    addMemory,
+    forgetMemory,
     assistantsText,
     saveAssistantFromThread,
     deleteAssistantFromThread,

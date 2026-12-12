@@ -694,6 +694,44 @@ export function MobileSessionsList() {
               </button>
             </div>
           ) : null}
+
+          {!isSearching && hasAnyVisibleSection ? (
+            <div className="pointer-events-auto mt-2 flex items-center gap-2 overflow-x-auto pb-1.5">
+              <button
+                type="button"
+                data-active={sessionFilter === "all" ? "true" : undefined}
+                onClick={() => setSessionFilter("all")}
+                className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
+              >
+                <span>
+                  <T>Completed</T>
+                </span>
+                <span className="tabular-nums opacity-75">{allSessionsCount}</span>
+              </button>
+              <button
+                type="button"
+                data-active={sessionFilter === "working" ? "true" : undefined}
+                onClick={() => setSessionFilter("working")}
+                className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
+              >
+                <span>
+                  <T>Working</T>
+                </span>
+                <span className="tabular-nums opacity-75">{shelves.workingCount}</span>
+              </button>
+              <button
+                type="button"
+                data-active={sessionFilter === "settled" ? "true" : undefined}
+                onClick={() => setSessionFilter("settled")}
+                className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
+              >
+                <span>
+                  <T>Settled</T>
+                </span>
+                <span className="tabular-nums opacity-75">{shelves.settledCount}</span>
+              </button>
+            </div>
+          ) : null}
         </header>
 
         <div
@@ -761,21 +799,31 @@ export function MobileSessionsList() {
                   <div className="pb-2.5 text-xs font-semibold text-muted-foreground">
                     <T>Workspaces</T>
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-3 gap-3">
                     {sortedProjectScopes.slice(0, 2).map((scope) => (
                       <div
                         key={scope.key}
-                        className="mobile-glass-card flex min-h-[104px] flex-col justify-between rounded-3xl p-3.5"
+                        className="mobile-glass-card flex min-h-[100px] flex-col justify-between rounded-3xl p-3"
                       >
-                        <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-start">
                           <button
                             type="button"
                             onClick={() => setSelectedProjectKey(scope.key)}
                             className="min-w-0 flex-1 text-left"
                           >
-                            <span className="line-clamp-2 text-base font-semibold leading-snug text-foreground">
+                            <span className="block truncate text-xs font-semibold leading-tight text-foreground">
                               {scope.title}
                             </span>
+                          </button>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedProjectKey(scope.key)}
+                            className="flex min-w-0 items-center gap-1 text-left text-2xs text-muted-foreground"
+                          >
+                            <FolderIcon className="size-3.5 shrink-0 text-primary/80" />
+                            <span className="truncate">{gt`Filter`}</span>
                           </button>
                           <button
                             type="button"
@@ -789,31 +837,23 @@ export function MobileSessionsList() {
                                 { replace: false },
                               );
                             }}
-                            className="flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] text-foreground transition-transform active:scale-90"
+                            className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] text-foreground transition-transform active:scale-90"
                           >
-                            <PlusIcon className="size-4" strokeWidth={2} />
+                            <PlusIcon className="size-3.5" strokeWidth={2} />
                           </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedProjectKey(scope.key)}
-                          className="flex items-center gap-1.5 text-left text-xs text-muted-foreground"
-                        >
-                          <FolderIcon className="size-4 shrink-0 text-primary/80" />
-                          <span className="truncate">{gt`Filter`}</span>
-                        </button>
                       </div>
                     ))}
                     {sortedProjectScopes.length > 2 ? (
                       <button
                         type="button"
                         onClick={() => setWorkspaceSheetOpen(true)}
-                        className="mobile-glass-card flex min-h-[104px] flex-col items-center justify-center gap-2 rounded-3xl p-3.5 text-center transition-transform active:scale-[0.98]"
+                        className="mobile-glass-card flex min-h-[100px] flex-col items-center justify-center gap-2 rounded-3xl p-3 text-center transition-transform active:scale-[0.98]"
                       >
                         <span className="flex size-8 items-center justify-center rounded-full bg-foreground/[0.06] text-muted-foreground">
                           <EllipsisIcon className="size-4" strokeWidth={2} />
                         </span>
-                        <span className="text-base font-semibold leading-snug text-foreground">
+                        <span className="text-sm font-semibold leading-tight text-foreground">
                           <span className="flex items-center gap-1.5">
                             <T>More projects</T>
                             <span className="text-xs font-medium text-muted-foreground tabular-nums">
@@ -826,42 +866,6 @@ export function MobileSessionsList() {
                   </div>
                 </section>
               ) : null}
-
-              <div className="flex items-center gap-2 overflow-x-auto px-4 pt-1 pb-3.5">
-                <button
-                  type="button"
-                  data-active={sessionFilter === "all" ? "true" : undefined}
-                  onClick={() => setSessionFilter("all")}
-                  className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
-                >
-                  <span>
-                    <T>All</T>
-                  </span>
-                  <span className="tabular-nums opacity-75">{allSessionsCount}</span>
-                </button>
-                <button
-                  type="button"
-                  data-active={sessionFilter === "working" ? "true" : undefined}
-                  onClick={() => setSessionFilter("working")}
-                  className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
-                >
-                  <span>
-                    <T>Working</T>
-                  </span>
-                  <span className="tabular-nums opacity-75">{shelves.workingCount}</span>
-                </button>
-                <button
-                  type="button"
-                  data-active={sessionFilter === "settled" ? "true" : undefined}
-                  onClick={() => setSessionFilter("settled")}
-                  className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
-                >
-                  <span>
-                    <T>Settled</T>
-                  </span>
-                  <span className="tabular-nums opacity-75">{shelves.settledCount}</span>
-                </button>
-              </div>
 
               {sessionFilter === "all" ? (
                 <>

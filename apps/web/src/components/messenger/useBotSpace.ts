@@ -123,33 +123,30 @@ export function useBotSpace(enabled: boolean): BotSpaceConnection {
   ): Promise<BotEarlierMessagesResult | null> => {
     if (environmentId === null) return null;
     setLoadingEarlierChannelId(input.channelId);
-    try {
-      const result = await runEarlier({ environmentId, input });
-      if (result._tag !== "Success") return null;
-      const fetched = result.value;
-      const cacheKey = `${environmentId}:${input.channelId}`;
-      setEarlierByKey((prev) => {
-        const existing = prev[cacheKey]?.messages ?? [];
-        const seen = new Set<number>();
-        const merged: BotMessage[] = [];
-        for (const msg of [...fetched.messages, ...existing]) {
-          if (seen.has(msg.seq)) continue;
-          seen.add(msg.seq);
-          merged.push(msg);
-        }
-        merged.sort((a, b) => a.seq - b.seq);
-        return {
-          ...prev,
-          [cacheKey]: {
-            messages: merged,
-            remaining: fetched.remaining,
-          },
-        };
-      });
-      return fetched;
-    } finally {
-      setLoadingEarlierChannelId((current) => (current === input.channelId ? null : current));
-    }
+    const result = await runEarlier({ environmentId, input });
+    setLoadingEarlierChannelId((current) => (current === input.channelId ? null : current));
+    if (result._tag !== "Success") return null;
+    const fetched = result.value;
+    const cacheKey = `${environmentId}:${input.channelId}`;
+    setEarlierByKey((prev) => {
+      const existing = prev[cacheKey]?.messages ?? [];
+      const seen = new Set<number>();
+      const merged: BotMessage[] = [];
+      for (const msg of [...fetched.messages, ...existing]) {
+        if (seen.has(msg.seq)) continue;
+        seen.add(msg.seq);
+        merged.push(msg);
+      }
+      merged.sort((a, b) => a.seq - b.seq);
+      return {
+        ...prev,
+        [cacheKey]: {
+          messages: merged,
+          remaining: fetched.remaining,
+        },
+      };
+    });
+    return fetched;
   };
 
   const searchMessages = async (

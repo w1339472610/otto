@@ -1074,9 +1074,9 @@ it.effect("passes botInstructions to the provider only for bot threads", () =>
 
     const channelInput = yield* Deferred.await(channelStarted);
     const taskInput = yield* Deferred.await(taskStarted);
-    assert.include(channelInput.botInstructions, "notes_add");
+    assert.include(channelInput.botInstructions, "memory_add");
     assert.include(channelInput.botInstructions, "频道/私信");
-    assert.include(taskInput.botInstructions, "notes_add");
+    assert.include(taskInput.botInstructions, "memory_add");
     assert.include(taskInput.botInstructions, "任务会话");
   }).pipe(Effect.provide(layerRunExecutionTest)),
 );

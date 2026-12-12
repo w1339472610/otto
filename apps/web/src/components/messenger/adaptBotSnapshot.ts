@@ -306,21 +306,6 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
       ...(autoReplyAssistantId === undefined ? {} : { autoReplyAssistantId }),
       ...(kind === "channel" && channel.autoFollowUp === false ? { autoFollowUp: false } : {}),
       ...(channel.avatar === undefined ? {} : { avatar: channel.avatar }),
-      ...(channel.summary === undefined
-        ? {}
-        : {
-            summary: {
-              text: channel.summary.text,
-              lastSummarizedSeq: channel.summary.lastSummarizedSeq,
-              updatedAt: parseTime(channel.summary.updatedAt, now),
-              ...(channel.summary.updatedBy === undefined
-                ? {}
-                : { updatedBy: channel.summary.updatedBy }),
-            },
-          }),
-      ...(kind === "channel" && channel.summaryConfig !== undefined
-        ? { summaryConfig: channel.summaryConfig }
-        : {}),
       lastAt: lastAtByRoom.get(channel.id) ?? parseTime(channel.createdAt, now),
       unread: unreadByRoom.get(channel.id) ?? 0,
       ...((unreadMentionsByRoom.get(channel.id) ?? 0) > 0
@@ -357,9 +342,6 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
       : {}),
     bindings,
     ...(docs !== undefined ? { docs } : {}),
-    ...(snapshot.summarizingChannelIds !== undefined
-      ? { summarizingChannelIds: snapshot.summarizingChannelIds }
-      : {}),
     now,
   };
 }

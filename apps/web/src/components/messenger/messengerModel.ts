@@ -2,7 +2,6 @@ import type {
   BotAvatarEyes,
   BotAvatarShape,
   BotChannelAvatar,
-  BotChannelSummaryConfig,
   BotDigestItemAction,
   BotDigestItemStatus,
   BotDigestItemTier,
@@ -62,15 +61,6 @@ export interface MxRoom {
   /** Whether completed tasks automatically wake the supervisor and `@mentions` hand off (defaults to true). */
   autoFollowUp?: boolean | undefined;
   avatar?: BotChannelAvatar | undefined;
-  summary?:
-    | {
-        readonly text: string;
-        readonly lastSummarizedSeq: number;
-        readonly updatedAt: number;
-        readonly updatedBy?: string;
-      }
-    | undefined;
-  summaryConfig?: BotChannelSummaryConfig | undefined;
   lastAt: number;
   unread: number;
   /** Unread messages in this room that explicitly `@` the user (`mentions.includes("user")`). */
@@ -286,8 +276,6 @@ export interface MxSpace {
   bindings?: MxBinding[];
   /** Per-channel curated Markdown documents stored under `bot/docs/<channelId>/`. */
   docs?: ReadonlyArray<MxDoc>;
-  /** Channel ids currently running a background summary update. */
-  summarizingChannelIds?: ReadonlyArray<string>;
   /** Milliseconds after the epoch the page treats as now, fixed when it loads. */
   now: number;
 }
@@ -335,12 +323,9 @@ export interface MxActions {
       readonly avatar?: BotChannelAvatar | null;
       readonly autoReplyAssistantId?: string | null;
       readonly autoFollowUp?: boolean;
-      readonly summaryConfig?: BotChannelSummaryConfig | null;
     },
   ) => void;
   deleteChannel?: (roomId: string) => void;
-  saveChannelSummary?: (roomId: string, text: string) => Promise<void> | void;
-  summarizeChannel?: (roomId: string, postToChannel?: boolean) => Promise<void> | void;
   stopTurn?: (roomId: string, seq: number) => void;
   steerTurn?: (roomId: string, seq: number) => void;
   retryTurn?: (roomId: string, seq: number) => void;

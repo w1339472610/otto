@@ -29,7 +29,6 @@ import { AssistantsDrawer } from "./AssistantsDrawer";
 import { ChannelMediaDrawer } from "./ChannelMediaDrawer";
 import { ChannelSearchDrawer } from "./ChannelSearchDrawer";
 import { ChannelSettingsDrawer } from "./ChannelSettingsDrawer";
-import { ChannelSummaryDrawer } from "./ChannelSummaryDrawer";
 import { ChannelTimelineDrawer } from "./ChannelTimelineDrawer";
 import { MOCK_SESSIONS } from "./messengerMock";
 import { MessengerConversation } from "./MessengerConversation";
@@ -78,7 +77,6 @@ export interface MessengerSearch {
   readonly tasks?: "1";
   readonly settings?: "1";
   readonly media?: "1";
-  readonly summary?: "1";
   readonly timeline?: "1";
   readonly search?: "1";
   /** Opens the blank assistant form inside the settings drawer. */
@@ -96,7 +94,6 @@ export function parseMessengerSearch(raw: Record<string, unknown>): MessengerSea
     ...(raw.tasks === "1" || raw.tasks === 1 ? { tasks: "1" } : {}),
     ...(raw.settings === "1" || raw.settings === 1 ? { settings: "1" } : {}),
     ...(raw.media === "1" || raw.media === 1 ? { media: "1" } : {}),
-    ...(raw.summary === "1" || raw.summary === 1 ? { summary: "1" } : {}),
     ...(raw.timeline === "1" || raw.timeline === 1 ? { timeline: "1" } : {}),
     ...(raw.search === "1" || raw.search === 1 ? { search: "1" } : {}),
     ...(raw.create === "assistant" ? { create: "assistant" } : {}),
@@ -297,7 +294,6 @@ export function MessengerPage(props: {
     search.tasks !== "1" &&
     search.settings !== "1" &&
     search.media !== "1" &&
-    search.summary !== "1" &&
     search.timeline !== "1" &&
     search.search !== "1" &&
     sessionTarget === null;
@@ -310,7 +306,6 @@ export function MessengerPage(props: {
     search.tasks === "1" &&
     search.settings !== "1" &&
     search.media !== "1" &&
-    search.summary !== "1" &&
     search.timeline !== "1" &&
     search.search !== "1" &&
     sessionTarget === null;
@@ -376,13 +371,11 @@ export function MessengerPage(props: {
             ? "settings"
             : search.media === "1"
               ? "media"
-              : search.summary === "1"
-                ? "summary"
-                : search.timeline === "1"
-                  ? "timeline"
-                  : search.search === "1"
-                    ? "search"
-                    : "none";
+              : search.timeline === "1"
+                ? "timeline"
+                : search.search === "1"
+                  ? "search"
+                  : "none";
   const sessionEntry =
     sessionTarget?.kind === "task" && space !== null
       ? spaceTasks(space).find(({ task }) => task.id === sessionTarget.taskId)
@@ -984,26 +977,20 @@ export function MessengerPage(props: {
     },
     updateChannel(roomId, patch) {
       const successText =
-        patch.summaryConfig !== undefined &&
+        patch.autoFollowUp !== undefined &&
         patch.name === undefined &&
         patch.avatar === undefined &&
-        patch.autoReplyAssistantId === undefined &&
-        patch.autoFollowUp === undefined
-          ? "已更新频道总结设置"
-          : patch.autoFollowUp !== undefined &&
+        patch.autoReplyAssistantId === undefined
+          ? patch.autoFollowUp
+            ? "已开启任务自动推进"
+            : "已关闭任务自动推进"
+          : patch.autoReplyAssistantId !== undefined &&
               patch.name === undefined &&
-              patch.avatar === undefined &&
-              patch.autoReplyAssistantId === undefined
-            ? patch.autoFollowUp
-              ? "已开启任务自动推进"
-              : "已关闭任务自动推进"
-            : patch.autoReplyAssistantId !== undefined &&
-                patch.name === undefined &&
-                patch.avatar === undefined
-              ? patch.autoReplyAssistantId === null
-                ? "已关闭主动应答"
-                : "已更新主动应答助手"
-              : "已更新频道设置";
+              patch.avatar === undefined
+            ? patch.autoReplyAssistantId === null
+              ? "已关闭主动应答"
+              : "已更新主动应答助手"
+            : "已更新频道设置";
       if (isMock) {
         updateMockSpace((current) => ({
           ...current,
@@ -1013,7 +1000,6 @@ export function MessengerPage(props: {
               avatar: prevAvatar,
               autoReplyAssistantId: prevAutoReply,
               autoFollowUp: prevAutoFollowUp,
-              summaryConfig: prevSummaryConfig,
               ...withoutOptional
             } = candidate;
             const resolvedAvatar =
@@ -1030,25 +1016,6 @@ export function MessengerPage(props: {
                   : patch.autoReplyAssistantId;
             const resolvedAutoFollowUp =
               patch.autoFollowUp === undefined ? prevAutoFollowUp : patch.autoFollowUp;
-            const resolvedSummaryConfig = (() => {
-              if (patch.summaryConfig === undefined) return prevSummaryConfig;
-              if (patch.summaryConfig === null) return undefined;
-              const rawFrequency =
-                patch.summaryConfig.frequency !== undefined
-                  ? patch.summaryConfig.frequency
-                  : prevSummaryConfig?.frequency;
-              const nextFrequency =
-                rawFrequency === undefined || rawFrequency === "normal" ? undefined : rawFrequency;
-              const nextModel =
-                patch.summaryConfig.modelSelection !== undefined
-                  ? (patch.summaryConfig.modelSelection ?? undefined)
-                  : (prevSummaryConfig?.modelSelection ?? undefined);
-              if (nextFrequency === undefined && nextModel === undefined) return undefined;
-              return {
-                ...(nextFrequency !== undefined ? { frequency: nextFrequency } : {}),
-                ...(nextModel !== undefined ? { modelSelection: nextModel } : {}),
-              };
-            })();
             return {
               ...withoutOptional,
               ...(patch.name !== undefined ? { title: patch.name } : {}),
@@ -1057,9 +1024,6 @@ export function MessengerPage(props: {
                 ? { autoReplyAssistantId: resolvedAutoReply }
                 : {}),
               ...(resolvedAutoFollowUp === false ? { autoFollowUp: false } : {}),
-              ...(resolvedSummaryConfig !== undefined
-                ? { summaryConfig: resolvedSummaryConfig }
-                : {}),
             };
           }),
         }));
@@ -1076,7 +1040,6 @@ export function MessengerPage(props: {
             ? { autoReplyAssistantId: patch.autoReplyAssistantId }
             : {}),
           ...(patch.autoFollowUp !== undefined ? { autoFollowUp: patch.autoFollowUp } : {}),
-          ...(patch.summaryConfig !== undefined ? { summaryConfig: patch.summaryConfig } : {}),
         })
         .then((err) => {
           if (err !== null) flash(err);
@@ -1103,49 +1066,6 @@ export function MessengerPage(props: {
         flash(targetTitle ? `已删除「${targetTitle}」` : "已删除频道");
         if (activeRoomId === roomId) go({ channel: "general" });
       });
-    },
-    async saveChannelSummary(roomId, text) {
-      if (isMock) {
-        updateMockSpace((current) => ({
-          ...current,
-          rooms: current.rooms.map((candidate) => {
-            if (candidate.id !== roomId) return candidate;
-            const trimmed = text.trim();
-            if (trimmed === "") {
-              const { summary: _removed, ...rest } = candidate;
-              return rest;
-            }
-            const latestSeq = current.messages
-              .filter((m) => m.roomId === roomId && m.thread === undefined)
-              .reduce((max, m) => Math.max(max, m.seq), candidate.summary?.lastSummarizedSeq ?? 0);
-            return {
-              ...candidate,
-              summary: {
-                text: trimmed,
-                lastSummarizedSeq: latestSeq,
-                updatedAt: Date.now(),
-                updatedBy: "manual",
-              },
-            };
-          }),
-        }));
-        return;
-      }
-      const err = await botSpace.command({ type: "saveChannelSummary", channelId: roomId, text });
-      if (err !== null) flash(err);
-    },
-    async summarizeChannel(roomId, postToChannel) {
-      if (isMock) {
-        flash("演示模式下请直接编辑频道总结");
-        return;
-      }
-      const err = await botSpace.command({
-        type: "summarizeChannel",
-        channelId: roomId,
-        ...(postToChannel === undefined ? {} : { postToChannel }),
-      });
-      if (err !== null) flash(err);
-      else flash(postToChannel ? "正在总结并发送到频道…" : "已开始更新频道总结…");
     },
     stopTurn(roomId, seq) {
       if (isMock) return;
@@ -1289,7 +1209,6 @@ export function MessengerPage(props: {
                 tasksOpen={panel === "tasks"}
                 settingsOpen={panel === "settings"}
                 mediaOpen={panel === "media"}
-                summaryOpen={panel === "summary"}
                 timelineOpen={panel === "timeline"}
                 searchOpen={panel === "search"}
                 activeThreadSeq={panel === "thread" ? root?.seq : undefined}
@@ -1312,11 +1231,6 @@ export function MessengerPage(props: {
                 }
                 onToggleMedia={() =>
                   panel === "media" ? actions.closePanel() : go({ channel: room.id, media: "1" })
-                }
-                onToggleSummary={() =>
-                  panel === "summary"
-                    ? actions.closePanel()
-                    : go({ channel: room.id, summary: "1" })
                 }
                 onToggleTimeline={() =>
                   panel === "timeline"
@@ -1437,20 +1351,6 @@ export function MessengerPage(props: {
                       focusMessageRef.current(seq);
                     }
                   }}
-                  onClose={actions.closePanel}
-                />
-              )}
-              {!showingSession && panel === "summary" && room.kind === "channel" && (
-                <ChannelSummaryDrawer
-                  space={space}
-                  room={room}
-                  now={now}
-                  summarizing={space.summarizingChannelIds?.includes(room.id) === true}
-                  onSummarize={(roomId, postToChannel) =>
-                    actions.summarizeChannel?.(roomId, postToChannel)
-                  }
-                  onSave={(roomId, text) => actions.saveChannelSummary?.(roomId, text)}
-                  onOpenSettings={() => go({ channel: room.id, settings: "1" })}
                   onClose={actions.closePanel}
                 />
               )}

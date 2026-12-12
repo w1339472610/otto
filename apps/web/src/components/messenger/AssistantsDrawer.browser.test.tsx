@@ -1,6 +1,6 @@
 import type { BotCommand, BotSnapshot } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { AssistantsDrawer } from "./AssistantsDrawer";
@@ -97,6 +97,7 @@ function makeSnapshot(): BotSnapshot {
 }
 
 it("toggles assistant memory, triggers manual tidy, and toggles proactive auto-tidy", async () => {
+  await page.viewport(1400, 900);
   const commands: Array<BotCommand> = [];
   const botSpace: BotSpaceConnection = {
     snapshot: makeSnapshot(),

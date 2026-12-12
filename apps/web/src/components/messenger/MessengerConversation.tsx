@@ -4,7 +4,6 @@ import {
   ArrowDownIcon,
   ChevronLeftIcon,
   EllipsisIcon,
-  FileTextIcon,
   GitBranchIcon,
   ImageIcon,
   MessageSquareIcon,
@@ -95,7 +94,6 @@ export function MessengerConversation(props: {
   readonly tasksOpen: boolean;
   readonly settingsOpen: boolean;
   readonly mediaOpen: boolean;
-  readonly summaryOpen?: boolean | undefined;
   readonly timelineOpen?: boolean | undefined;
   readonly searchOpen?: boolean | undefined;
   readonly activeThreadSeq?: number | undefined;
@@ -107,7 +105,6 @@ export function MessengerConversation(props: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly onToggleSettings: () => void;
   readonly onToggleMedia: () => void;
-  readonly onToggleSummary?: (() => void) | undefined;
   readonly onToggleTimeline?: (() => void) | undefined;
   readonly onToggleSearch?: (() => void) | undefined;
   readonly onToggleRightPanel: () => void;
@@ -274,9 +271,6 @@ export function MessengerConversation(props: {
   const pinnedMessages = pinnedSeqs
     .map((seq) => space.messages.find((m) => m.roomId === room.id && m.seq === seq))
     .filter((m): m is MxMessage => m !== undefined);
-  const hasSummary = room.summary !== undefined && room.summary.text.trim() !== "";
-  const channelSummaryToggle = room.kind === "channel" ? props.onToggleSummary : undefined;
-
   const collectFocusFaces = (ids: ReadonlyArray<string | undefined>) => {
     const seen = new Set<string>();
     const faces: NonNullable<ReturnType<typeof assistantOf>>[] = [];
@@ -712,11 +706,8 @@ export function MessengerConversation(props: {
             onFocusMessage={focusMessage}
             onUnpinMessage={(seq) => togglePinMessage(room.id, seq)}
             timelineOpen={props.timelineOpen}
-            summaryOpen={props.summaryOpen}
             mediaOpen={props.mediaOpen}
-            hasSummary={hasSummary}
             onToggleTimeline={props.onToggleTimeline}
-            onToggleSummary={channelSummaryToggle}
             onToggleMedia={props.onToggleMedia}
           />
         )}
@@ -755,11 +746,8 @@ export function MessengerConversation(props: {
                   onUnpinMessage={(seq) => togglePinMessage(room.id, seq)}
                   onDismissPopover={() => setFocusPopoverOpen(false)}
                   timelineOpen={props.timelineOpen}
-                  summaryOpen={props.summaryOpen}
                   mediaOpen={props.mediaOpen}
-                  hasSummary={hasSummary}
                   onToggleTimeline={props.onToggleTimeline}
-                  onToggleSummary={channelSummaryToggle}
                   onToggleMedia={props.onToggleMedia}
                 />
               </div>
@@ -836,16 +824,6 @@ export function MessengerConversation(props: {
                 }}
               />
             ) : null}
-            {channelSummaryToggle ? (
-              <MobileBottomSheetItem
-                icon={<FileTextIcon className="size-5" />}
-                label={<T>Channel summary</T>}
-                onClick={() => {
-                  setRoomSheetOpen(false);
-                  channelSummaryToggle();
-                }}
-              />
-            ) : null}
             {props.onToggleTimeline ? (
               <MobileBottomSheetItem
                 icon={<GitBranchIcon className="size-5" />}
@@ -898,11 +876,8 @@ export function MessengerConversation(props: {
                 onUnpinMessage={(seq) => togglePinMessage(room.id, seq)}
                 onDismissPopover={() => setFocusSheetOpen(false)}
                 timelineOpen={props.timelineOpen}
-                summaryOpen={props.summaryOpen}
                 mediaOpen={props.mediaOpen}
-                hasSummary={hasSummary}
                 onToggleTimeline={props.onToggleTimeline}
-                onToggleSummary={channelSummaryToggle}
                 onToggleMedia={props.onToggleMedia}
               />
             </div>

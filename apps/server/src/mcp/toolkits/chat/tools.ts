@@ -197,60 +197,42 @@ const RulesRemoveTool = Tool.make("rules_remove", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, insideSpace);
 
-const NotesReadTool = Tool.make("notes_read", {
+const MemoryReadTool = Tool.make("memory_read", {
   ...shared,
   description:
-    "Check whether Otto cross-session assistant memory is enabled for you and read all stored `Lessons`, `Background`, and `Done` entries.",
+    "Check whether Otto cross-session assistant memory is enabled for you and read the whole memory file, one dated typed fact per line.",
   success: Schema.String,
 })
-  .annotate(Tool.Title, "Read assistant notes")
+  .annotate(Tool.Title, "Read assistant memory")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, insideSpace);
 
-const NotesAddTool = Tool.make("notes_add", {
+const MemoryAddTool = Tool.make("memory_add", {
   ...shared,
   description:
-    "Append a lasting line to your cross-session notes (`lessons` for pitfalls/corrections, `background` for project facts/preferences). Never record secrets.",
+    "Add one lasting fact to your cross-session memory, typed so the owner's rules stay protected: `rule` for standing instructions from the user, `prefers` for preferences, `decided` for settled decisions, `lesson` for pitfalls, `fact` for lasting background. Never record secrets.",
   parameters: Schema.Struct({
-    section: Schema.Literals(["lessons", "background"]),
+    kind: Schema.Literals(["rule", "prefers", "decided", "lesson", "fact"]),
     text: Schema.String,
   }),
   success: Schema.String,
 })
-  .annotate(Tool.Title, "Add assistant note")
+  .annotate(Tool.Title, "Add assistant memory")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, insideSpace);
 
-const NotesFixTool = Tool.make("notes_fix", {
+const MemoryForgetTool = Tool.make("memory_forget", {
   ...shared,
   description:
-    "Update or remove an outdated line in your cross-session notes matching `match`. Leave `replacement` empty to delete it.",
+    "Remove the memory line containing `match` (it is archived, not destroyed). To reword a fact, forget it and add the new line.",
   parameters: Schema.Struct({
-    section: Schema.Literals(["lessons", "background"]),
     match: Schema.String,
-    replacement: Schema.optional(Schema.String),
   }),
   success: Schema.String,
 })
-  .annotate(Tool.Title, "Fix assistant note")
-  .annotate(Tool.Readonly, false)
-  .annotate(Tool.Destructive, false)
-  .annotate(McpSchema.EnabledWhen, insideSpace);
-
-const NotesConsolidateTool = Tool.make("notes_consolidate", {
-  ...shared,
-  description:
-    "Atomically replace one or more sections (`lessons`, `background`, `done`) of your Otto cross-session notes after reading them with `notes_read` to merge duplicates and prune stale items. Omitted sections are kept unchanged.",
-  parameters: Schema.Struct({
-    lessons: Schema.optional(Schema.Array(Schema.String)),
-    background: Schema.optional(Schema.Array(Schema.String)),
-    done: Schema.optional(Schema.Array(Schema.String)),
-  }),
-  success: Schema.String,
-})
-  .annotate(Tool.Title, "Consolidate assistant notes")
+  .annotate(Tool.Title, "Forget assistant memory")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, insideSpace);
@@ -444,10 +426,9 @@ export const ChatToolkit = Toolkit.make(
   ChatHistoryTool,
   RulesAddTool,
   RulesRemoveTool,
-  NotesReadTool,
-  NotesAddTool,
-  NotesFixTool,
-  NotesConsolidateTool,
+  MemoryReadTool,
+  MemoryAddTool,
+  MemoryForgetTool,
   ChatAssistantsTool,
   ChatSaveAssistantTool,
   ChatDeleteAssistantTool,

@@ -105,14 +105,14 @@ export const make = (
         loweredQuery.includes("笔记") ||
         loweredQuery.includes("备忘")
       ) {
-        terms.push("notes_read", "notes_add", "notes_fix", "notes_consolidate");
+        terms.push("memory_read", "memory_add", "memory_forget");
       }
       if (
         terms.some((term) => term === "consolidate" || term === "tidy" || term === "cleanup") ||
         loweredQuery.includes("整理") ||
         loweredQuery.includes("清理")
       ) {
-        terms.push("notes_read", "notes_consolidate", "notes_fix");
+        terms.push("memory_read", "memory_forget");
       }
       if (loweredQuery.includes("规矩") || loweredQuery.includes("规则")) {
         terms.push("rules_add", "rules_remove");

@@ -554,8 +554,7 @@ function serializeMemorySections(assistantName: string, sections: ParsedMemorySe
 
 const HISTORY_KIND_LABELS: Record<BotMemoryHistoryKind, string> = {
   add: "新增",
-  fix: "修改",
-  consolidate: "合并",
+  forget: "移除",
   tidy: "整理",
   edit: "编辑",
   undo: "撤销",

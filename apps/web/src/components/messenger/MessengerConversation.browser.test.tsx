@@ -799,7 +799,7 @@ it("unmounts the previous room scroll container when switching rooms with inline
   expect(screen.container.textContent).not.toContain("开发助手房间独有消息");
 });
 
-it("houses timeline, summary, and media actions inside the focus card instead of the header", async () => {
+it("houses timeline and media actions inside the focus card instead of the header", async () => {
   await page.viewport(1280, 720);
   const channelRoom: MxRoom = {
     id: "ch-lobby",
@@ -808,7 +808,6 @@ it("houses timeline, summary, and media actions inside the focus card instead of
     members: ["me", "mira"],
     lastAt: 1,
     unread: 0,
-    summary: { text: "已完成阶段总结", lastSummarizedSeq: 1, updatedAt: 1 },
   };
   const space: MxSpace = {
     ...makeSpace([]),
@@ -816,7 +815,6 @@ it("houses timeline, summary, and media actions inside the focus card instead of
     messages: [],
   };
   const onToggleTimeline = vi.fn();
-  const onToggleSummary = vi.fn();
   const onToggleMedia = vi.fn();
 
   await using screen = await render(
@@ -832,7 +830,6 @@ it("houses timeline, summary, and media actions inside the focus card instead of
         tasksOpen={false}
         settingsOpen={false}
         mediaOpen={false}
-        summaryOpen={false}
         timelineOpen={false}
         searchOpen={false}
         hasDrawer={false}
@@ -843,7 +840,6 @@ it("houses timeline, summary, and media actions inside the focus card instead of
         providers={[]}
         onToggleSettings={vi.fn()}
         onToggleMedia={onToggleMedia}
-        onToggleSummary={onToggleSummary}
         onToggleTimeline={onToggleTimeline}
         onToggleSearch={vi.fn()}
         onToggleRightPanel={vi.fn()}
@@ -864,23 +860,17 @@ it("houses timeline, summary, and media actions inside the focus card instead of
 
   const header = screen.container.querySelector("header.mx-head")!;
   expect(header.querySelector("[data-timeline-drawer-toggle]")).toBeNull();
-  expect(header.querySelector("[data-summary-drawer-toggle]")).toBeNull();
   expect(header.querySelector("[data-media-drawer-toggle]")).toBeNull();
   expect(header.querySelector("[data-search-drawer-toggle]")).not.toBeNull();
 
   const focusCard = screen.container.querySelector(".mx-focus-card")!;
   const timelineBtn = focusCard.querySelector<HTMLButtonElement>("[data-timeline-drawer-toggle]")!;
-  const summaryBtn = focusCard.querySelector<HTMLButtonElement>("[data-summary-drawer-toggle]")!;
   const mediaBtn = focusCard.querySelector<HTMLButtonElement>("[data-media-drawer-toggle]")!;
   expect(timelineBtn).not.toBeNull();
-  expect(summaryBtn).not.toBeNull();
   expect(mediaBtn).not.toBeNull();
-  expect(summaryBtn.querySelector(".mx-fc-meta-dot")).not.toBeNull();
 
   await userEvent.click(timelineBtn);
-  await userEvent.click(summaryBtn);
   await userEvent.click(mediaBtn);
   expect(onToggleTimeline).toHaveBeenCalledTimes(1);
-  expect(onToggleSummary).toHaveBeenCalledTimes(1);
   expect(onToggleMedia).toHaveBeenCalledTimes(1);
 });

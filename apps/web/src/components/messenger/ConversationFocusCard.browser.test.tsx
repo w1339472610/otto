@@ -411,7 +411,6 @@ it("renders pinned messages in a collapsible block that jumps to the original me
           onUnpinMessage={onUnpinMessage}
           onDismissPopover={onDismissPopover}
           onToggleTimeline={vi.fn()}
-          onToggleSummary={vi.fn()}
           onToggleMedia={vi.fn()}
         />
       </div>
@@ -455,10 +454,9 @@ it("renders pinned messages in a collapsible block that jumps to the original me
   expect(onFocusMessage).toHaveBeenCalledTimes(1);
 });
 
-it("renders timeline, summary, and media actions and dismisses popover on click", async () => {
+it("renders timeline and media actions and dismisses popover on click", async () => {
   const actions = makeActions();
   const onToggleTimeline = vi.fn();
-  const onToggleSummary = vi.fn();
   const onToggleMedia = vi.fn();
   const onDismissPopover = vi.fn();
 
@@ -476,11 +474,8 @@ it("renders timeline, summary, and media actions and dismisses popover on click"
           mode="popover"
           actions={actions}
           timelineOpen={false}
-          summaryOpen={true}
           mediaOpen={false}
-          hasSummary={true}
           onToggleTimeline={onToggleTimeline}
-          onToggleSummary={onToggleSummary}
           onToggleMedia={onToggleMedia}
           onDismissPopover={onDismissPopover}
         />
@@ -490,26 +485,18 @@ it("renders timeline, summary, and media actions and dismisses popover on click"
   );
 
   const timelineBtn = screen.getByRole("button", { name: "话题脉络" });
-  const summaryBtn = screen.getByRole("button", { name: "频道总结" });
   const mediaBtn = screen.getByRole("button", { name: "图片、文件和链接" });
 
   await expect.element(timelineBtn).toBeVisible();
-  await expect.element(summaryBtn).toBeVisible();
   await expect.element(mediaBtn).toBeVisible();
-  expect(summaryBtn.element().getAttribute("data-active")).toBe("true");
-  expect(summaryBtn.element().querySelector(".mx-fc-meta-dot")).not.toBeNull();
 
   await userEvent.click(timelineBtn);
   expect(onToggleTimeline).toHaveBeenCalledTimes(1);
   expect(onDismissPopover).toHaveBeenCalledTimes(1);
 
-  await userEvent.click(summaryBtn);
-  expect(onToggleSummary).toHaveBeenCalledTimes(1);
-  expect(onDismissPopover).toHaveBeenCalledTimes(2);
-
   await userEvent.click(mediaBtn);
   expect(onToggleMedia).toHaveBeenCalledTimes(1);
-  expect(onDismissPopover).toHaveBeenCalledTimes(3);
+  expect(onDismissPopover).toHaveBeenCalledTimes(2);
 });
 
 it("groups multi-assistant tasks in the same topic into one topic row and settles all of them together", async () => {

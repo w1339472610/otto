@@ -12,75 +12,59 @@ import { brief } from "./prompt.ts";
 const decodeUnknownJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodePrettyJson = (value: unknown): string => JSON.stringify(value, null, 2);
 
-export type BotNoteSection = "done" | "lessons" | "background";
+export type BotMemoryKind = "rule" | "prefers" | "decided" | "lesson" | "fact";
 
-export interface BotAssistantNotes {
-  readonly assistantId: string;
-  readonly path: string;
-  readonly done: ReadonlyArray<string>;
-  readonly lessons: ReadonlyArray<string>;
-  readonly background: ReadonlyArray<string>;
-  readonly raw: string;
-}
+const BOT_MEMORY_KINDS = ["rule", "prefers", "decided", "lesson", "fact"] as const;
 
-const SECTION_HEADINGS: Record<BotNoteSection, string> = {
-  done: "## Done",
-  lessons: "## Lessons",
-  background: "## Background",
+const KIND_WORDS: Record<BotMemoryKind, string> = {
+  rule: "Rule",
+  prefers: "Prefers",
+  decided: "Decided",
+  lesson: "Lesson",
+  fact: "Fact",
 };
 
-const safeId = (raw: string) => raw.replace(/[^a-zA-Z0-9_-]/g, "_");
+const KIND_OF_WORD = new Map<string, BotMemoryKind>(
+  BOT_MEMORY_KINDS.map((kind) => [KIND_WORDS[kind].toLowerCase(), kind]),
+);
 
-export function parseNotesMarkdown(
-  assistantId: string,
-  filePath: string,
-  raw: string,
-): BotAssistantNotes {
-  const done: Array<string> = [];
-  const lessons: Array<string> = [];
-  const background: Array<string> = [];
-  let section: BotNoteSection | null = null;
-  for (const line of raw.split("\n")) {
-    const trimmed = line.trim();
-    if (/^##\s+Done$/i.test(trimmed)) {
-      section = "done";
-      continue;
-    }
-    if (/^##\s+Lessons$/i.test(trimmed)) {
-      section = "lessons";
-      continue;
-    }
-    if (/^##\s+Background$/i.test(trimmed)) {
-      section = "background";
-      continue;
-    }
-    if (section === null) continue;
-    const match = /^-\s+(.+)$/.exec(trimmed);
-    if (match?.[1] === undefined) continue;
-    const text = match[1].trim();
-    if (text === "") continue;
-    if (section === "done") done.push(text);
-    else if (section === "lessons") lessons.push(text);
-    else background.push(text);
-  }
-  return { assistantId, path: filePath, done, lessons, background, raw };
+export interface BotMemoryFact {
+  readonly line: number;
+  readonly date: string | null;
+  readonly kind: BotMemoryKind | null;
+  readonly text: string;
+  readonly source: string | null;
 }
 
-export function serializeNotesMarkdown(
-  assistantName: string,
-  notes: Pick<BotAssistantNotes, "done" | "lessons" | "background">,
-): string {
-  const lines: Array<string> = [`# ${assistantName} 笔记`];
-  const emit = (section: BotNoteSection, items: ReadonlyArray<string>) => {
-    if (items.length === 0) return;
-    lines.push("", SECTION_HEADINGS[section], "");
-    for (const item of items) lines.push(`- ${item}`);
-  };
-  emit("done", notes.done);
-  emit("lessons", notes.lessons);
-  emit("background", notes.background);
-  return `${lines.join("\n")}\n`;
+export interface BotMemoryFile {
+  readonly assistantId: string;
+  readonly path: string;
+  readonly raw: string;
+  readonly facts: ReadonlyArray<BotMemoryFact>;
 }
+
+/** Lines of the memory file a session loads; the rest stays on disk for `memory_read`. */
+const MEMORY_INDEX_LINE_CAP = 200;
+/** The fact count a tidy aims for; past it, one run may retire at most 25%. */
+const MEMORY_TIDY_TARGET_FACTS = 60;
+const MEMORY_TIDY_SOFT_BYTES = 8_192;
+const MEMORY_TIDY_MAX_LOSS_RATIO = 0.25;
+const MEMORY_TIDY_ERROR_BACKOFF_MS = 6 * 60 * 60 * 1000;
+const MEMORY_HISTORY_MAX_ENTRIES = 30;
+
+const SOURCE_SEPARATOR = " · from: ";
+const MEMORY_SEED_INTRO = "One line per fact, newest first.";
+const MEMORY_SEED = `# Memory\n\n${MEMORY_SEED_INTRO}\n`;
+
+const FACT_LINE = /^(\s*[-*]\s+)(.*)$/;
+// Headings ("# x"), table rows, HTML comments and rules (---, ***, ===) are never facts.
+const NOT_A_FACT = /^(?:#{1,6}(?:\s|$)|\||<!--|[\s*_=:-]+$)/;
+const FENCE = /^(?:```|~~~)/;
+const DATED_TEXT = /^(\d{4}-\d{2}-\d{2})(?:\s*[:\u2013\u2014-]\s*|\s+)(.*)$/;
+const KIND_PREFIX = /^(rule|prefers|decided|lesson|fact)(?:\s*\(([^()]{1,40})\))?\s*:\s*/i;
+// Words that mark a line as the owner's standing instruction, even when untyped.
+const STANDING_WORDS =
+  /\b(always|never|from now on|don['\u2019]?t|do not|stop|must|only|instead of)\b/i;
 
 const SECRET_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bBearer\s+[A-Za-z0-9._-]{20,}\b/g, "Bearer [REDACTED]"],
@@ -100,33 +84,113 @@ export function redactSecretLike(text: string): string {
   return out;
 }
 
-export function formatNoteLine(text: string, dateIso: string, sourceRef?: string): string {
-  const mmdd = dateIso.slice(5, 10) || "00-00";
-  const cleaned = brief(redactSecretLike(text.replace(/\s+/g, " ")), 240);
-  return sourceRef ? `${mmdd} ${cleaned} · ${sourceRef}` : `${mmdd} ${cleaned}`;
+const safeId = (raw: string) => raw.replace(/[^a-zA-Z0-9_-]/g, "_");
+
+function factParts(raw: string): Omit<BotMemoryFact, "line"> | null {
+  const plain = raw.trim();
+  if (plain === "" || plain === MEMORY_SEED_INTRO || NOT_A_FACT.test(plain) || FENCE.test(plain)) {
+    return null;
+  }
+  const listed = FACT_LINE.exec(raw);
+  const body = (listed?.[2] ?? plain).trim();
+  if (body === "") return null;
+  const dated = DATED_TEXT.exec(body);
+  const rest = (dated?.[2] ?? body).trim();
+  const kinded = KIND_PREFIX.exec(rest);
+  const kind = kinded ? (KIND_OF_WORD.get(kinded[1]!.toLowerCase()) ?? null) : null;
+  const text = (kinded ? rest.slice(kinded[0].length) : rest).trim();
+  if (text === "") return null;
+  const at = text.lastIndexOf(SOURCE_SEPARATOR);
+  return {
+    date: dated?.[1] ?? null,
+    kind,
+    text: at > 0 ? text.slice(0, at).trim() : text,
+    source: at > 0 ? text.slice(at + SOURCE_SEPARATOR.length).trim() || null : null,
+  };
 }
 
-const NOTES_PROMPT_LIMITS = {
-  lessons: 20,
-  background: 20,
-  done: 10,
-} as const;
+/** Every list line of the memory file is one fact; fenced lines and headings are not. */
+export function parseBotMemoryFacts(text: string): ReadonlyArray<BotMemoryFact> {
+  const facts: BotMemoryFact[] = [];
+  const lines = text.split(/\r?\n/);
+  let fenced = false;
+  lines.forEach((raw, line) => {
+    if (FENCE.test(raw.trim())) {
+      fenced = !fenced;
+      return;
+    }
+    if (fenced) return;
+    const fact = factParts(raw);
+    if (fact) facts.push({ line, ...fact });
+  });
+  return facts;
+}
 
-const NOTES_TASK_PROMPT_LIMITS = {
-  lessons: 10,
-  background: 10,
-  done: 0,
-} as const;
+function parseBotMemoryFile(assistantId: string, filePath: string, raw: string): BotMemoryFile {
+  return { assistantId, path: filePath, raw, facts: parseBotMemoryFacts(raw) };
+}
 
-const NOTES_TIDY_MAX_RETIRE_RATIO = 0.35;
-const NOTES_TIDY_MIN_GUARDRAIL_COUNT = 6;
-const NOTES_HISTORY_MAX_ENTRIES = 30;
+export function formatFactLine(input: {
+  readonly date?: string | null;
+  readonly kind?: BotMemoryKind | null;
+  readonly text: string;
+  readonly source?: string | null;
+}): string {
+  const parts = [
+    input.date ? `${input.date} ` : "",
+    input.kind ? `${KIND_WORDS[input.kind]}: ` : "",
+    input.text,
+    input.source ? `${SOURCE_SEPARATOR}${input.source}` : "",
+  ];
+  return `- ${parts.join("")}`;
+}
 
-const NOTES_TIDY_CADENCE_MS = 7 * 24 * 60 * 60 * 1000;
-const NOTES_TIDY_ERROR_BACKOFF_MS = 6 * 60 * 60 * 1000;
-const NOTES_TIDY_SOFT_BYTES = 3_072;
-const NOTES_TIDY_MIN_DONE = 20;
-const NOTES_TIDY_MIN_ENTRIES = 16;
+const factTextKey = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+
+const isOwnerKind = (kind: BotMemoryKind | null): boolean =>
+  kind === "rule" || kind === "prefers" || kind === "decided";
+
+/** Owner's kinds, or an untyped line that reads like a standing instruction. */
+const isProtectedFact = (fact: BotMemoryFact): boolean =>
+  isOwnerKind(fact.kind) || (fact.kind === null && STANDING_WORDS.test(fact.text));
+
+export function memoryContentHash(raw: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < raw.length; i += 1) {
+    hash ^= raw.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${raw.length}:${(hash >>> 0).toString(16)}`;
+}
+
+const factRefHash = (text: string): string => {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0").slice(0, 4);
+};
+
+/** `L<n>#<hash>`: the fact's number in the file and a hash of its text, as a tidy run names it. */
+export function memorySnapshotFacts(
+  facts: ReadonlyArray<BotMemoryFact>,
+): ReadonlyArray<{ ref: string; fact: BotMemoryFact }> {
+  return facts.map((fact, index) => ({
+    ref: `L${index + 1}#${factRefHash(fact.text)}`,
+    fact,
+  }));
+}
+
+export function formatMemoryForPrompt(raw: string): string {
+  const lines = raw.trimEnd().split(/\r?\n/);
+  const loaded = lines.slice(0, MEMORY_INDEX_LINE_CAP).join("\n").trim();
+  if (loaded === "" || loaded === MEMORY_SEED.trim()) return "";
+  const omitted = lines.length - Math.min(lines.length, MEMORY_INDEX_LINE_CAP);
+  return omitted > 0
+    ? `${loaded}\n（另有 ${omitted} 行未加载，需要时用 \`memory_read\` 查看全量）`
+    : loaded;
+}
 
 export interface BotMemoryTidyWatermark {
   readonly lastTidiedAt: number;
@@ -139,98 +203,74 @@ export interface BotMemoryTidyState {
   readonly assistants: Readonly<Record<string, BotMemoryTidyWatermark>>;
 }
 
-export function hasNotesOverflow(
-  notes: Pick<BotAssistantNotes, "done" | "lessons" | "background">,
-  options?: { readonly inTask?: boolean },
-): boolean {
-  const limits = options?.inTask === true ? NOTES_TASK_PROMPT_LIMITS : NOTES_PROMPT_LIMITS;
-  return (
-    notes.lessons.length > limits.lessons ||
-    notes.background.length > limits.background ||
-    notes.done.length > limits.done
-  );
-}
-
-export function notesContentHash(raw: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < raw.length; i += 1) {
-    hash ^= raw.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return `${raw.length}:${(hash >>> 0).toString(16)}`;
-}
-
-export function evaluateNotesTidyNeed(input: {
+export function evaluateMemoryTidyNeed(input: {
   readonly memoryEnabled: boolean;
-  readonly notes: BotAssistantNotes;
+  readonly raw: string;
+  readonly facts: ReadonlyArray<BotMemoryFact>;
   readonly watermark: BotMemoryTidyWatermark | undefined;
   readonly nowMs: number;
   readonly force?: boolean;
 }): { readonly shouldTidy: boolean; readonly reason: string } {
   if (!input.memoryEnabled) return { shouldTidy: false, reason: "memory-disabled" };
-  const total =
-    input.notes.lessons.length + input.notes.background.length + input.notes.done.length;
-  if (total === 0) return { shouldTidy: false, reason: "empty" };
+  if (input.facts.length === 0) return { shouldTidy: false, reason: "empty" };
   if (input.force === true) return { shouldTidy: true, reason: "manual" };
-
-  const currentHash = notesContentHash(input.notes.raw);
   if (
     input.watermark?.lastErrorAt !== undefined &&
-    input.nowMs - input.watermark.lastErrorAt < NOTES_TIDY_ERROR_BACKOFF_MS
+    input.nowMs - input.watermark.lastErrorAt < MEMORY_TIDY_ERROR_BACKOFF_MS
   ) {
     return { shouldTidy: false, reason: "error-backoff" };
   }
-  if (input.watermark?.lastHash === currentHash) {
+  if (input.watermark?.lastHash === memoryContentHash(input.raw)) {
     return { shouldTidy: false, reason: "unchanged" };
   }
-
-  const rawBytes = Buffer.byteLength(input.notes.raw, "utf8");
-  const heavilyBloated =
-    input.notes.lessons.length > 30 ||
-    input.notes.background.length > 30 ||
-    input.notes.done.length > 40 ||
-    rawBytes > NOTES_TIDY_SOFT_BYTES * 2;
-  if (
-    !heavilyBloated &&
-    input.watermark !== undefined &&
-    input.watermark.lastTidiedAt > 0 &&
-    input.nowMs - input.watermark.lastTidiedAt < NOTES_TIDY_CADENCE_MS
-  ) {
-    return { shouldTidy: false, reason: "cadence-not-due" };
-  }
-
-  const hasBacklog =
-    hasNotesOverflow(input.notes) ||
-    input.notes.done.length >= NOTES_TIDY_MIN_DONE ||
-    total >= NOTES_TIDY_MIN_ENTRIES ||
-    rawBytes > NOTES_TIDY_SOFT_BYTES;
-  return hasBacklog
-    ? { shouldTidy: true, reason: "backlog" }
+  const rawBytes = Buffer.byteLength(input.raw, "utf8");
+  return input.facts.length > MEMORY_TIDY_TARGET_FACTS || rawBytes > MEMORY_TIDY_SOFT_BYTES
+    ? { shouldTidy: true, reason: "over-target" }
     : { shouldTidy: false, reason: "below-threshold" };
 }
 
-/** Compact prompt block: newest lessons/background + recent done (omitted in task runs). */
-export function formatNotesForPrompt(
-  notes: BotAssistantNotes,
-  options?: { readonly inTask?: boolean },
-): string {
-  const limits = options?.inTask === true ? NOTES_TASK_PROMPT_LIMITS : NOTES_PROMPT_LIMITS;
-  const parts: Array<string> = [];
-  if (notes.lessons.length > 0 && limits.lessons > 0) {
-    parts.push("### Lessons（经验与避坑）");
-    for (const line of notes.lessons.slice(-limits.lessons)) parts.push(`- ${line}`);
+export type TidyOp =
+  | { readonly op: "merge"; readonly lines: readonly string[]; readonly keep: string }
+  | { readonly op: "retire"; readonly line: string; readonly reason: string };
+
+/** The tidy run's whole reply should be one JSON array of ops; fences and prose are tolerated. */
+export function parseTidyOpsReply(answer: string): ReadonlyArray<TidyOp> | null {
+  const unfenced = answer.replace(/```(?:json)?/g, "");
+  const start = unfenced.indexOf("[");
+  const end = unfenced.lastIndexOf("]");
+  if (start < 0 || end <= start) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(unfenced.slice(start, end + 1));
+  } catch {
+    return null;
   }
-  if (notes.background.length > 0 && limits.background > 0) {
-    parts.push("### Background（背景与偏好）");
-    for (const line of notes.background.slice(-limits.background)) {
-      parts.push(`- ${line}`);
+  if (!Array.isArray(parsed)) return null;
+  const ops: TidyOp[] = [];
+  for (const item of parsed) {
+    if (item === null || typeof item !== "object") return null;
+    const op = (item as { op?: unknown }).op;
+    if (op === "merge") {
+      const entry = item as { lines?: unknown; keep?: unknown };
+      if (
+        !Array.isArray(entry.lines) ||
+        entry.lines.some((line) => typeof line !== "string") ||
+        entry.lines.length < 2 ||
+        typeof entry.keep !== "string" ||
+        !entry.lines.includes(entry.keep)
+      ) {
+        return null;
+      }
+      ops.push({ op: "merge", lines: entry.lines as string[], keep: entry.keep });
+    } else if (op === "retire") {
+      const entry = item as { line?: unknown };
+      if (typeof entry.line !== "string") return null;
+      ops.push({ op: "retire", line: entry.line, reason: "stale" });
+    } else {
+      return null;
     }
   }
-  if (notes.done.length > 0 && limits.done > 0) {
-    parts.push("### Done（最近做过的事）");
-    for (const line of notes.done.slice(-limits.done)) parts.push(`- ${line}`);
-  }
-  return parts.join("\n");
+  return ops;
 }
 
 export interface BotMemoryDeps {
@@ -256,73 +296,46 @@ export const makeBotMemory = Effect.fn("BotMemory.make")(function* (deps: BotMem
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
       Effect.provideService(HostProcess.Platform, platform),
-      Effect.catchCause((cause) => Effect.logError(`Could not save notes ${filePath}`, cause)),
+      Effect.catchCause((cause) => Effect.logError(`Could not save memory ${filePath}`, cause)),
     );
 
   const read = Effect.fn("BotMemory.read")(function* (assistantId: string) {
     const filePath = fileOf(assistantId);
     const raw = yield* fs.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
-    return parseNotesMarkdown(assistantId, filePath, raw);
+    return parseBotMemoryFile(assistantId, filePath, raw);
   });
 
   const append = Effect.fn("BotMemory.append")(
     function* (input: {
       readonly assistantId: string;
-      readonly assistantName: string;
-      readonly section: BotNoteSection;
+      readonly kind: BotMemoryKind;
       readonly text: string;
       readonly dateIso: string;
       readonly sourceRef?: string;
     }) {
       const current = yield* read(input.assistantId);
-      const line = formatNoteLine(input.text, input.dateIso, input.sourceRef);
-      const existing = current[input.section];
-      if (existing.includes(line)) return current;
-      const nextList = [...existing, line].slice(-200);
-      const next: BotAssistantNotes = {
-        ...current,
-        [input.section]: nextList,
-      };
-      const serialized = serializeNotesMarkdown(input.assistantName, next);
+      const cleaned = brief(redactSecretLike(input.text.replace(/\s+/g, " ")), 240);
+      if (cleaned === "") return { updated: false as const, notes: current };
+      const line = formatFactLine({
+        date: input.dateIso.slice(0, 10),
+        kind: input.kind,
+        text: cleaned,
+        ...(input.sourceRef === undefined ? {} : { source: input.sourceRef }),
+      });
+      const textKey = factTextKey(cleaned);
+      if (current.facts.some((fact) => factTextKey(fact.text) === textKey)) {
+        return { updated: false as const, notes: current };
+      }
+      const lines = (current.raw === "" ? MEMORY_SEED : current.raw).split("\n");
+      const firstFactLine = current.facts[0]?.line ?? lines.length;
+      lines.splice(firstFactLine, 0, line);
+      const serialized = `${lines.join("\n").trimEnd()}\n`;
       yield* fs.makeDirectory(dir, { recursive: true }).pipe(Effect.orElseSucceed(() => undefined));
       yield* writeAtomic(current.path, serialized);
-      return { ...next, raw: serialized };
-    },
-    (effect, input) => writes.withLock(fileOf(input.assistantId), effect),
-  );
-
-  const fix = Effect.fn("BotMemory.fix")(
-    function* (input: {
-      readonly assistantId: string;
-      readonly assistantName: string;
-      readonly section: "lessons" | "background";
-      readonly match: string;
-      readonly replacement?: string;
-      readonly dateIso: string;
-      readonly sourceRef?: string;
-    }) {
-      const current = yield* read(input.assistantId);
-      const needle = input.match.trim();
-      if (needle === "") return { updated: false, notes: current };
-      const list = current[input.section];
-      const index = list.findIndex((entry) => entry.includes(needle));
-      if (index < 0) return { updated: false, notes: current };
-      const nextList =
-        input.replacement === undefined || input.replacement.trim() === ""
-          ? list.filter((_, i) => i !== index)
-          : list.map((entry, i) =>
-              i === index
-                ? formatNoteLine(input.replacement!, input.dateIso, input.sourceRef)
-                : entry,
-            );
-      const next: BotAssistantNotes = {
-        ...current,
-        [input.section]: nextList,
+      return {
+        updated: serialized !== current.raw,
+        notes: parseBotMemoryFile(input.assistantId, current.path, serialized),
       };
-      const serialized = serializeNotesMarkdown(input.assistantName, next);
-      yield* fs.makeDirectory(dir, { recursive: true }).pipe(Effect.orElseSucceed(() => undefined));
-      yield* writeAtomic(current.path, serialized);
-      return { updated: true, notes: { ...next, raw: serialized } };
     },
     (effect, input) => writes.withLock(fileOf(input.assistantId), effect),
   );
@@ -330,114 +343,121 @@ export const makeBotMemory = Effect.fn("BotMemory.make")(function* (deps: BotMem
   const appendArchive = Effect.fn("BotMemory.appendArchive")(function* (input: {
     readonly assistantId: string;
     readonly dateIso: string;
-    readonly retired: ReadonlyArray<{ readonly section: BotNoteSection; readonly line: string }>;
+    readonly lines: ReadonlyArray<string>;
   }) {
-    if (input.retired.length === 0) return;
+    if (input.lines.length === 0) return;
     const archivePath = archiveFileOf(input.assistantId);
     const existing = yield* fs.readFileString(archivePath).pipe(Effect.orElseSucceed(() => ""));
     const stamp = input.dateIso.slice(0, 16).replace("T", " ");
-    const block = [
-      `## Archived ${stamp}`,
-      ...input.retired.map((item) => `- [${item.section}] ${item.line}`),
-    ].join("\n");
+    const block = [`## Archived ${stamp}`, ...input.lines.map((line) => `- ${line}`)].join("\n");
     const next = existing.trim() === "" ? `${block}\n` : `${existing.trimEnd()}\n\n${block}\n`;
     yield* fs.makeDirectory(dir, { recursive: true }).pipe(Effect.orElseSucceed(() => undefined));
     yield* writeAtomic(archivePath, next);
   });
 
-  const consolidate = Effect.fn("BotMemory.consolidate")(
+  const forget = Effect.fn("BotMemory.forget")(
     function* (input: {
       readonly assistantId: string;
-      readonly assistantName: string;
-      readonly lessons?: ReadonlyArray<string>;
-      readonly background?: ReadonlyArray<string>;
-      readonly done?: ReadonlyArray<string>;
+      readonly match: string;
       readonly dateIso: string;
-      readonly enforceGuardrail?: boolean;
     }) {
       const current = yield* read(input.assistantId);
-      const normalizeList = (items: ReadonlyArray<string>): Array<string> => {
-        const seen = new Set<string>();
-        const out: Array<string> = [];
-        for (const rawItem of items) {
-          const cleaned = brief(redactSecretLike(rawItem.replace(/\s+/g, " ")), 240);
-          if (cleaned === "") continue;
-          const line = /^\d{2}-\d{2}\s+/.test(cleaned)
-            ? cleaned
-            : formatNoteLine(cleaned, input.dateIso);
-          if (seen.has(line)) continue;
-          seen.add(line);
-          out.push(line);
-        }
-        return out.slice(-200);
-      };
-      const nextLessons =
-        input.lessons === undefined ? current.lessons : normalizeList(input.lessons);
-      const nextBackground =
-        input.background === undefined ? current.background : normalizeList(input.background);
-      const nextDone = input.done === undefined ? current.done : normalizeList(input.done);
-
-      const retiredOf = (
-        prev: ReadonlyArray<string>,
-        nextList: ReadonlyArray<string>,
-      ): ReadonlyArray<string> => {
-        const nextSet = new Set(nextList);
-        return prev.filter((line) => !nextSet.has(line));
-      };
-      const retiredLessons = retiredOf(current.lessons, nextLessons);
-      const retiredBackground = retiredOf(current.background, nextBackground);
-      const retiredDone = retiredOf(current.done, nextDone);
-
-      if (input.enforceGuardrail === true) {
-        if (
-          current.lessons.length >= NOTES_TIDY_MIN_GUARDRAIL_COUNT &&
-          retiredLessons.length / current.lessons.length > NOTES_TIDY_MAX_RETIRE_RATIO
-        ) {
-          return {
-            updated: false,
-            archivedCount: 0,
-            rejectedReason: `Lessons 一次删除 ${retiredLessons.length}/${current.lessons.length} 条，超过 ${Math.round(NOTES_TIDY_MAX_RETIRE_RATIO * 100)}% 安全上限`,
-            notes: current,
-          };
-        }
-        if (
-          current.background.length >= NOTES_TIDY_MIN_GUARDRAIL_COUNT &&
-          retiredBackground.length / current.background.length > NOTES_TIDY_MAX_RETIRE_RATIO
-        ) {
-          return {
-            updated: false,
-            archivedCount: 0,
-            rejectedReason: `Background 一次删除 ${retiredBackground.length}/${current.background.length} 条，超过 ${Math.round(NOTES_TIDY_MAX_RETIRE_RATIO * 100)}% 安全上限`,
-            notes: current,
-          };
-        }
-      }
-
-      const next: BotAssistantNotes = {
-        ...current,
-        lessons: nextLessons,
-        background: nextBackground,
-        done: nextDone,
-      };
-      const serialized = serializeNotesMarkdown(input.assistantName, next);
-      const retiredAll = [
-        ...retiredLessons.map((line) => ({ section: "lessons" as const, line })),
-        ...retiredBackground.map((line) => ({ section: "background" as const, line })),
-        ...retiredDone.map((line) => ({ section: "done" as const, line })),
-      ];
-      yield* fs.makeDirectory(dir, { recursive: true }).pipe(Effect.orElseSucceed(() => undefined));
-      if (retiredAll.length > 0) {
+      const needle = input.match.trim();
+      if (needle === "") return { updated: false as const, notes: current };
+      const target = current.facts.find((fact) => fact.text.includes(needle));
+      if (target === undefined) return { updated: false as const, notes: current };
+      const lines = current.raw.split("\n");
+      const [removed] = lines.splice(target.line, 1);
+      const serialized = `${lines.join("\n").trimEnd()}\n`;
+      if (removed !== undefined) {
         yield* appendArchive({
           assistantId: input.assistantId,
           dateIso: input.dateIso,
-          retired: retiredAll,
+          lines: [removed.trim().replace(/^[-*]\s+/, "")],
         });
       }
       yield* writeAtomic(current.path, serialized);
       return {
-        updated: serialized !== current.raw,
-        archivedCount: retiredAll.length,
-        notes: { ...next, raw: serialized },
+        updated: true as const,
+        notes: parseBotMemoryFile(input.assistantId, current.path, serialized),
+      };
+    },
+    (effect, input) => writes.withLock(fileOf(input.assistantId), effect),
+  );
+
+  const applyTidyOps = Effect.fn("BotMemory.applyTidyOps")(
+    function* (input: {
+      readonly assistantId: string;
+      readonly ops: ReadonlyArray<TidyOp>;
+      readonly dateIso: string;
+      readonly enforceCap?: boolean;
+    }) {
+      const current = yield* read(input.assistantId);
+      if (current.facts.length === 0) {
+        return {
+          updated: false as const,
+          archivedCount: 0,
+          rejectedReason: "记忆为空，没有可整理的条目。",
+          notes: current,
+        };
+      }
+      const snapshot = memorySnapshotFacts(current.facts);
+      const byRef = new Map(snapshot.map((entry) => [entry.ref, entry.fact]));
+      const leaving = new Set<number>();
+      for (const op of input.ops) {
+        if (op.op === "merge") {
+          const facts = op.lines.map((ref) => byRef.get(ref));
+          const keep = byRef.get(op.keep);
+          if (facts.some((fact) => fact === undefined) || keep === undefined) continue;
+          if (facts.some((fact) => isProtectedFact(fact!))) continue;
+          if (isProtectedFact(keep)) continue;
+          for (const [index, ref] of op.lines.entries()) {
+            if (ref !== op.keep) leaving.add(facts[index]!.line);
+          }
+        } else {
+          const fact = byRef.get(op.line);
+          if (fact === undefined || isProtectedFact(fact)) continue;
+          leaving.add(fact.line);
+        }
+      }
+      if (leaving.size === 0) {
+        return {
+          updated: false as const,
+          archivedCount: 0,
+          rejectedReason: "没有可执行的操作（引用不存在或条目受保护）。",
+          notes: current,
+        };
+      }
+      if (
+        input.enforceCap !== false &&
+        leaving.size / current.facts.length > MEMORY_TIDY_MAX_LOSS_RATIO
+      ) {
+        return {
+          updated: false as const,
+          archivedCount: 0,
+          rejectedReason: `一次整理要移除 ${leaving.size}/${current.facts.length} 条，超过 ${Math.round(MEMORY_TIDY_MAX_LOSS_RATIO * 100)}% 上限`,
+          notes: current,
+        };
+      }
+      const lines = current.raw.split("\n");
+      const archived: string[] = [];
+      for (const lineIndex of [...leaving].sort((a, b) => b - a)) {
+        const [removed] = lines.splice(lineIndex, 1);
+        if (removed !== undefined) {
+          archived.push(removed.trim().replace(/^[-*]\s+/, ""));
+        }
+      }
+      const serialized = `${lines.join("\n").trimEnd()}\n`;
+      yield* appendArchive({
+        assistantId: input.assistantId,
+        dateIso: input.dateIso,
+        lines: archived,
+      });
+      yield* writeAtomic(current.path, serialized);
+      return {
+        updated: true as const,
+        archivedCount: archived.length,
+        notes: parseBotMemoryFile(input.assistantId, current.path, serialized),
       };
     },
     (effect, input) => writes.withLock(fileOf(input.assistantId), effect),
@@ -456,7 +476,7 @@ export const makeBotMemory = Effect.fn("BotMemory.make")(function* (deps: BotMem
   const recordHistory = Effect.fn("BotMemory.recordHistory")(
     function* (entry: BotMemoryHistoryEntry) {
       const current = yield* readHistory(entry.assistantId);
-      const next = [entry, ...current].slice(0, NOTES_HISTORY_MAX_ENTRIES);
+      const next = [entry, ...current].slice(0, MEMORY_HISTORY_MAX_ENTRIES);
       yield* fs.makeDirectory(dir, { recursive: true }).pipe(Effect.orElseSucceed(() => undefined));
       yield* writeAtomic(historyFileOf(entry.assistantId), `${encodePrettyJson(next)}\n`);
       return next;
@@ -487,7 +507,7 @@ export const makeBotMemory = Effect.fn("BotMemory.make")(function* (deps: BotMem
       yield* writeAtomic(historyFileOf(input.assistantId), `${encodePrettyJson(nextHistory)}\n`);
       return {
         ok: true as const,
-        notes: parseNotesMarkdown(input.assistantId, filePath, target.previousRaw),
+        notes: parseBotMemoryFile(input.assistantId, filePath, target.previousRaw),
         history: nextHistory,
       };
     },
@@ -496,8 +516,9 @@ export const makeBotMemory = Effect.fn("BotMemory.make")(function* (deps: BotMem
 
   const readTidyState = Effect.fn("BotMemory.readTidyState")(function* () {
     const raw = yield* fs.readFileString(tidyStateFile).pipe(Effect.orElseSucceed(() => ""));
-    if (raw.trim() === "")
+    if (raw.trim() === "") {
       return { version: 1 as const, assistants: {} } satisfies BotMemoryTidyState;
+    }
     const parsedRaw = yield* decodeUnknownJson(raw).pipe(Effect.orElseSucceed(() => undefined));
     if (parsedRaw === undefined || typeof parsedRaw !== "object" || Array.isArray(parsedRaw)) {
       return { version: 1 as const, assistants: {} } satisfies BotMemoryTidyState;
@@ -536,7 +557,7 @@ export const makeBotMemory = Effect.fn("BotMemory.make")(function* (deps: BotMem
       const filePath = fileOf(assistantId);
       yield* fs.makeDirectory(dir, { recursive: true }).pipe(Effect.orElseSucceed(() => undefined));
       yield* writeAtomic(filePath, raw);
-      return parseNotesMarkdown(assistantId, filePath, raw);
+      return parseBotMemoryFile(assistantId, filePath, raw);
     },
     (effect, assistantId) => writes.withLock(fileOf(assistantId), effect),
   );
@@ -547,8 +568,8 @@ export const makeBotMemory = Effect.fn("BotMemory.make")(function* (deps: BotMem
     historyFileOf,
     read,
     append,
-    fix,
-    consolidate,
+    forget,
+    applyTidyOps,
     readHistory,
     recordHistory,
     undoHistory,

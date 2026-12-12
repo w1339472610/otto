@@ -222,6 +222,8 @@ export const OrchestrationV2BotOrigin = Schema.Struct({
   channelId: Schema.String,
   assistantId: Schema.String,
   kind: Schema.Literals(["channel", "task"]),
+  /** The assistant persona this bot thread's provider instructions were built from. */
+  personaText: Schema.optionalKey(Schema.String),
   taskId: Schema.optionalKey(Schema.String),
   recordSeq: Schema.optionalKey(Schema.Number),
 });
