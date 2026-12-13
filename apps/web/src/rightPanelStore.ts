@@ -34,6 +34,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "plugin",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -136,6 +137,14 @@ export type RightPanelSurface =
       kind: "workflow-run";
       environmentId: string;
       runId: string;
+      title: string;
+    }
+  | {
+      id: `plugin:${string}`;
+      kind: "plugin";
+      environmentId: string;
+      pluginId: string;
+      panelId: string;
       title: string;
     };
 
@@ -240,7 +249,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "plugin"
     >,
     workspace?: FileSurfaceWorkspace,
   ) => void;
@@ -329,6 +345,12 @@ interface RightPanelStoreState {
     snapshotId: string | symbol,
   ) => void;
   show: (ref: ScopedThreadRef) => void;
+  openPlugin: (target: {
+    readonly environmentId: EnvironmentId;
+    readonly pluginId: string;
+    readonly panelId: string;
+    readonly title: string;
+  }) => void;
   close: (ref: ScopedThreadRef) => void;
   setMaximized: (ref: ScopedThreadRef, maximized: boolean) => void;
   toggleVisibility: (ref: ScopedThreadRef) => void;
@@ -336,7 +358,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "plugin"
     >,
   ) => void;
   setThreadPanelOpen: (
@@ -380,6 +409,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "plugin"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -1210,6 +1240,29 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             };
           }),
         ),
+      openPlugin: (target) =>
+        set((state) => {
+          const ref = globalRightPanelRef(target.environmentId);
+          return userAction(state, scopedThreadKey(ref), (current) => {
+            const surface = {
+              id: `plugin:${target.environmentId}:${target.pluginId}:${target.panelId}`,
+              kind: "plugin",
+              environmentId: target.environmentId,
+              pluginId: target.pluginId,
+              panelId: target.panelId,
+              title: target.title,
+            } as const;
+            const exists = current.surfaces.some((s) => s.id === surface.id);
+            return {
+              ...current,
+              isOpen: true,
+              activeSurfaceId: surface.id,
+              surfaces: exists
+                ? current.surfaces.map((s) => (s.id === surface.id ? surface : s))
+                : [...current.surfaces, surface],
+            };
+          });
+        }),
       setPullRequestDetailTab: (ref, surfaceId, detailTab) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);

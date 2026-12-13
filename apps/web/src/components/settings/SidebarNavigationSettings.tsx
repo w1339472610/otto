@@ -2,8 +2,11 @@ import {
   NAVIGATION_ENTRY_LABELS,
   OPTIONAL_NAVIGATION_ENTRIES,
 } from "@t3tools/client-runtime/navigation-entries";
+import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
+import { PuzzleIcon } from "lucide-react";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -11,6 +14,7 @@ import { useSearchableSetting } from "./settingsSearch";
 export function SidebarNavigationSettings() {
   const gt = useGT();
   const m = useMessages();
+  const navigate = useNavigate();
   const setting = useSearchableSetting();
   const [hidden, setHidden] = useHiddenNavigationEntries();
   return (
@@ -47,6 +51,17 @@ export function SidebarNavigationSettings() {
               />
             </label>
           ))}
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => void navigate({ to: "/plugins" })}
+          >
+            <PuzzleIcon className="size-3.5" />
+            <span>
+              <T>Manage plugins</T>
+            </span>
+          </Button>
         </div>
       }
     />

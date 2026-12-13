@@ -222,6 +222,10 @@ import type {
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { threadContextAttachment } from "~/lib/threadContextAttachment";
+import { pluginEnvironment } from "../../state/plugins";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useEnvironmentPlugins } from "../../hooks/usePluginVisibility";
+import { resolvePluginSlashCommands } from "@t3tools/client-runtime/plugins/visibility";
 import {
   type ComposerCommandItem,
   ComposerCommandMenu,
@@ -1287,6 +1291,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerPreviewAnnotations.length === 0 &&
     composerReviewComments.length === 0;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
+  const { plugins: environmentPlugins } = useEnvironmentPlugins(environmentId);
+  const invokePluginAction = useAtomCommand(pluginEnvironment.invokeAction, {
+    reportFailure: false,
+  });
   const {
     items: composerMenuItems,
     isLoading: isComposerMenuLoading,
@@ -2240,6 +2248,45 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return;
     }
+    if (item.type === "plugin-slash-command") {
+      const restText = (
+        snapshot.value.slice(0, trigger.rangeStart) + snapshot.value.slice(trigger.rangeEnd)
+      ).trim();
+      if (restText.length > 0 && environmentId) {
+        const applied = applyPromptReplacement(0, snapshot.value.length, "", {
+          expectedText: snapshot.value,
+        });
+        if (applied) {
+          setComposerHighlightedItemId(null);
+          void invokePluginAction({
+            environmentId,
+            input: {
+              pluginId: item.pluginId,
+              actionId: item.actionId,
+              payload: { value: restText },
+            },
+          }).then(() => {
+            window.dispatchEvent(
+              new CustomEvent("t3:plugin-invalidate", { detail: { pluginId: item.pluginId } }),
+            );
+          });
+        }
+        return;
+      }
+      const replacement = `/${item.command} `;
+      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      const applied = applyPromptReplacement(trigger.rangeStart, replacementRangeEnd, replacement, {
+        expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+      });
+      if (applied) {
+        setComposerHighlightedItemId(null);
+      }
+      return;
+    }
     if (item.type === "skill") {
       const replacement = `$${item.skill.name} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
@@ -2400,6 +2447,41 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     submissionIntent?: ComposerSubmissionIntent,
     options?: { readonly afterDictation?: boolean; readonly fromShortcut?: boolean },
   ) => {
+    const trimmedPrompt = prompt.trim();
+    if (trimmedPrompt.startsWith("/") && environmentId) {
+      const slashMatch = /^\/([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/.exec(trimmedPrompt);
+      if (slashMatch?.[1]) {
+        const commandName = slashMatch[1].toLowerCase();
+        const argText = (slashMatch[2] ?? "").trim();
+        const matchedPluginCommand = resolvePluginSlashCommands(environmentPlugins, false).find(
+          (entry) => entry.slashCommand.command.toLowerCase() === commandName,
+        );
+        if (matchedPluginCommand) {
+          event?.preventDefault();
+          const applied = applyPromptReplacement(0, prompt.length, "", {
+            expectedText: prompt,
+          });
+          if (applied) {
+            setComposerHighlightedItemId(null);
+            void invokePluginAction({
+              environmentId,
+              input: {
+                pluginId: matchedPluginCommand.plugin.id,
+                actionId: matchedPluginCommand.slashCommand.actionId,
+                payload: { value: argText },
+              },
+            }).then(() => {
+              window.dispatchEvent(
+                new CustomEvent("t3:plugin-invalidate", {
+                  detail: { pluginId: matchedPluginCommand.plugin.id },
+                }),
+              );
+            });
+          }
+          return true;
+        }
+      }
+    }
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       const queuedOwnerKey = attachmentTargetKey;

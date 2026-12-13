@@ -118,6 +118,13 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
         typeof surface.runId === "string" &&
         typeof surface.title === "string"
       );
+    case "plugin":
+      return (
+        typeof surface.environmentId === "string" &&
+        typeof surface.pluginId === "string" &&
+        typeof surface.panelId === "string" &&
+        typeof surface.title === "string"
+      );
     default:
       return false;
   }
