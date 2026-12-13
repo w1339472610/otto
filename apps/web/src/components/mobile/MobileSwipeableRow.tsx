@@ -132,7 +132,10 @@ export function MobileSwipeableRow(props: {
         suppressClickRef.current = true;
         setDragRowWidth(gesture.rowWidth);
         if (event.currentTarget.setPointerCapture) {
-          event.currentTarget.setPointerCapture(event.pointerId);
+          // A pointer can be released between dispatches during browser automation.
+          try {
+            event.currentTarget.setPointerCapture(event.pointerId);
+          } catch {}
         }
         props.onSwipeStart?.();
       } else {

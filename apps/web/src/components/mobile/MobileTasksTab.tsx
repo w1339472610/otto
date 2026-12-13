@@ -13,7 +13,7 @@ import {
   SearchIcon,
   XIcon,
 } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useLayoutEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
@@ -36,10 +36,10 @@ import {
   MobileBottomSheetSeparator,
 } from "./MobileBottomSheet";
 import { MobileLeftDrawer } from "./MobileLeftDrawer";
+import { type MobileSwipeAction, MobileSwipeableRow } from "./MobileSwipeableRow";
 import { setMobileDockStatus } from "./mobileNavStore";
 
 type MobileTaskFilter = "all" | "waiting" | "running" | "settled";
-const MOBILE_TASK_FILTERS: readonly MobileTaskFilter[] = ["all", "waiting", "running", "settled"];
 
 export function countSpaceWaitingItems(space: MxSpace): number {
   const { waitingTopics, completedTopics } = groupFocusTopics(space, spaceTasks(space));
@@ -90,6 +90,7 @@ export function MobileTasksTab(props: {
   const [assistantFilterId, setAssistantFilterId] = useState<string | null>(null);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [actionTopic, setActionTopic] = useState<FocusTopicEntry | null>(null);
+  const [openSwipeKey, setOpenSwipeKey] = useState<string | null>(null);
   const [settledExpandedOverride, setSettledExpandedOverride] = useState<boolean | null>(null);
   const [snoozedExpanded, setSnoozedExpanded] = useState(false);
 
@@ -162,52 +163,6 @@ export function MobileTasksTab(props: {
   const settledTotal = settledTopics.length;
   const allTotal = attentionTotal + runningTotal + snoozedTotal + settledTotal;
 
-  const availableFilters = settledTotal > 0 ? MOBILE_TASK_FILTERS : MOBILE_TASK_FILTERS.slice(0, 3);
-  const swipeRef = useRef<{
-    readonly pointerId: number;
-    readonly x: number;
-    readonly y: number;
-    axis: "unknown" | "horizontal";
-  } | null>(null);
-  const switchFilterBySwipe = (offset: number) => {
-    const next = availableFilters[availableFilters.indexOf(filter) + offset];
-    if (next !== undefined) setFilter(next);
-  };
-  const onTaskSwipeStart = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.pointerType !== "touch") return;
-    swipeRef.current = {
-      pointerId: event.pointerId,
-      x: event.clientX,
-      y: event.clientY,
-      axis: "unknown",
-    };
-  };
-  const onTaskSwipeMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const swipe = swipeRef.current;
-    if (swipe?.pointerId !== event.pointerId) return;
-    const deltaX = event.clientX - swipe.x;
-    const deltaY = event.clientY - swipe.y;
-    if (swipe.axis === "unknown") {
-      if (Math.abs(deltaY) > 12) {
-        swipeRef.current = null;
-        return;
-      }
-      if (Math.abs(deltaX) <= 12) return;
-      swipe.axis = "horizontal";
-      event.currentTarget.setPointerCapture(event.pointerId);
-    }
-  };
-  const finishTaskSwipe = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const swipe = swipeRef.current;
-    if (swipe?.pointerId !== event.pointerId) return;
-    swipeRef.current = null;
-    if (swipe.axis !== "horizontal") return;
-    const deltaX = event.clientX - swipe.x;
-    const deltaY = event.clientY - swipe.y;
-    if (Math.abs(deltaX) < 64 || Math.abs(deltaY) >= Math.abs(deltaX)) return;
-    switchFilterBySwipe(deltaX < 0 ? 1 : -1);
-  };
-
   const settledExpanded =
     filter === "settled"
       ? true
@@ -260,6 +215,7 @@ export function MobileTasksTab(props: {
     const doer = assistantOf(space, topic.primaryTask.doerId);
     const roomLabel = roomTitle(space, topic.roomId);
     const snoozeLabel = tone === "snoozed" ? snoozeLabelOf(topic) : undefined;
+    const rowKey = topic.key;
     const statusText =
       tone === "settled"
         ? gt`Settled`
@@ -279,74 +235,121 @@ export function MobileTasksTab(props: {
                   ? gt`Needs attention`
                   : gt`Has result`;
 
+    const primaryAction: MobileSwipeAction = topic.archived
+      ? {
+          key: "restore",
+          label: gt`Restore`,
+          accessibilityLabel: gt`Restore ${{ title: topic.title }}`,
+          tone: "primary",
+          icon: <RotateCcwIcon className="size-4" strokeWidth={2.1} />,
+          onPress: () => setTopicArchived(topic, false),
+        }
+      : {
+          key: "settle",
+          label: gt`Settle`,
+          accessibilityLabel: gt`Settle ${{ title: topic.title }}`,
+          tone: "primary",
+          icon: <CheckIcon className="size-4" strokeWidth={2.2} />,
+          onPress: () => setTopicArchived(topic, true),
+        };
+    const secondaryAction: MobileSwipeAction = {
+      key: "more",
+      label: gt`More`,
+      accessibilityLabel: gt`More actions for ${{ title: topic.title }}`,
+      tone: "secondary",
+      icon: <EllipsisIcon className="size-4" />,
+      onPress: () => setActionTopic(topic),
+    };
+
     return (
-      <div key={topic.key} className="relative">
-        {index > 0 ? (
-          <div className="mr-3.5 ml-[52px] h-px bg-border/60" aria-hidden="true" />
-        ) : null}
-        <div className="flex items-start gap-2.5 px-3.5 py-3.5 transition-colors active:bg-foreground/[0.04]">
-          <button
-            type="button"
-            onClick={() => actions.openThread(topic.roomId, topic.recordSeq)}
-            className="flex min-w-0 flex-1 items-start gap-3 text-left"
-          >
-            <div className={cn("mt-0.5 shrink-0", tone === "settled" && "opacity-70")}>
-              <IdentityFace
-                id={topic.primaryTask.doerId}
-                size={28}
-                assistants={space.assistants}
-                userName={props.userName}
-                working={topic.status === "running" && !topic.archived}
-              />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div
-                className={cn(
-                  "line-clamp-2 text-base font-medium leading-snug",
-                  tone === "settled" ? "text-muted-foreground" : "text-foreground",
-                )}
+      <MobileSwipeableRow
+        key={rowKey}
+        isOpen={openSwipeKey === rowKey}
+        onOpenChange={(open) => {
+          setOpenSwipeKey((current) => (open ? rowKey : current === rowKey ? null : current));
+        }}
+        onSwipeStart={() => {
+          setOpenSwipeKey((current) => (current !== null && current !== rowKey ? null : current));
+        }}
+        primaryAction={primaryAction}
+        secondaryAction={secondaryAction}
+      >
+        {({ close }) => (
+          <div className="relative">
+            {index > 0 ? (
+              <div className="mr-3.5 ml-[52px] h-px bg-border/60" aria-hidden="true" />
+            ) : null}
+            <div className="flex items-start gap-2.5 px-3.5 py-3.5 transition-colors active:bg-foreground/[0.04]">
+              <button
+                type="button"
+                onClick={() => {
+                  close();
+                  actions.openThread(topic.roomId, topic.recordSeq);
+                }}
+                className="flex min-w-0 flex-1 items-start gap-3 text-left"
               >
-                {topic.title}
-              </div>
-              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                <span
-                  className={
-                    tone === "settled" || tone === "snoozed"
-                      ? "font-medium text-muted-foreground"
-                      : topic.status === "waiting" || topic.status === "failed"
-                        ? "font-semibold text-warning-foreground"
-                        : tone === "running"
-                          ? "font-semibold text-primary"
-                          : "font-semibold text-success-foreground"
-                  }
-                >
-                  {statusText}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="truncate">{doer?.name ?? roomLabel}</span>
-                {doer && roomLabel !== doer.name ? (
-                  <>
+                <div className={cn("mt-0.5 shrink-0", tone === "settled" && "opacity-70")}>
+                  <IdentityFace
+                    id={topic.primaryTask.doerId}
+                    size={28}
+                    assistants={space.assistants}
+                    userName={props.userName}
+                    working={topic.status === "running" && !topic.archived}
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div
+                    className={cn(
+                      "line-clamp-2 text-base font-medium leading-snug",
+                      tone === "settled" ? "text-muted-foreground" : "text-foreground",
+                    )}
+                  >
+                    {topic.title}
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                    <span
+                      className={
+                        tone === "settled" || tone === "snoozed"
+                          ? "font-medium text-muted-foreground"
+                          : topic.status === "waiting" || topic.status === "failed"
+                            ? "font-semibold text-warning-foreground"
+                            : tone === "running"
+                              ? "font-semibold text-primary"
+                              : "font-semibold text-success-foreground"
+                      }
+                    >
+                      {statusText}
+                    </span>
                     <span aria-hidden="true">·</span>
-                    <span className="truncate">{roomLabel}</span>
-                  </>
-                ) : null}
-                <span aria-hidden="true">·</span>
-                <span className="tabular-nums">
-                  {listTime(topic.endedAt ?? topic.latestAt, now)}
-                </span>
-              </div>
+                    <span className="truncate">{doer?.name ?? roomLabel}</span>
+                    {doer && roomLabel !== doer.name ? (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="truncate">{roomLabel}</span>
+                      </>
+                    ) : null}
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums">
+                      {listTime(topic.endedAt ?? topic.latestAt, now)}
+                    </span>
+                  </div>
+                </div>
+              </button>
+              <button
+                type="button"
+                aria-label={gt`Task actions`}
+                onClick={() => {
+                  close();
+                  setActionTopic(topic);
+                }}
+                className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors active:bg-foreground/[0.08] active:text-foreground"
+              >
+                <EllipsisIcon className="size-4.5" />
+              </button>
             </div>
-          </button>
-          <button
-            type="button"
-            aria-label={gt`Task actions`}
-            onClick={() => setActionTopic(topic)}
-            className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors active:bg-foreground/[0.08] active:text-foreground"
-          >
-            <EllipsisIcon className="size-4.5" />
-          </button>
-        </div>
-      </div>
+          </div>
+        )}
+      </MobileSwipeableRow>
     );
   };
 
@@ -488,11 +491,8 @@ export function MobileTasksTab(props: {
 
       <div
         className="mobile-dock-spacer min-h-0 flex-1 overflow-y-auto px-4 pt-1"
-        onPointerDown={onTaskSwipeStart}
-        onPointerMove={onTaskSwipeMove}
-        onPointerUp={finishTaskSwipe}
-        onPointerCancel={() => {
-          swipeRef.current = null;
+        onScroll={() => {
+          if (openSwipeKey !== null) setOpenSwipeKey(null);
         }}
       >
         <div className="flex items-center gap-2 overflow-x-auto pb-3.5">
