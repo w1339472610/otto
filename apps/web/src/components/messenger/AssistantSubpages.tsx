@@ -9,6 +9,7 @@ import type {
 import { useGT } from "gt-react";
 import {
   CheckIcon,
+  ChevronDownIcon,
   PencilIcon,
   PlayIcon,
   PlusIcon,
@@ -600,7 +601,7 @@ export function MemorySubpage(props: {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+    <div className="mx-mem-page">
       <div className="mx-botset-subtitle">它记住了什么</div>
       <div className="mx-pro-group">
         <div className="mx-pro-item">
@@ -621,78 +622,62 @@ export function MemorySubpage(props: {
             />
           </div>
         </div>
-      </div>
 
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 8,
-          flexWrap: "wrap",
-        }}
-      >
-        <div className="text-xs text-muted-foreground">
-          {props.memoryEnabled
-            ? `事实 ${memoryFacts.length} 条`
-            : "当前已关闭：不再读取、写入或自动整理（已有内容会保留）"}
+        <div className="mx-pro-item mx-mem-status-bar">
+          <div className="mx-mem-status-text" data-enabled={props.memoryEnabled || undefined}>
+            {props.memoryEnabled
+              ? `事实 ${memoryFacts.length} 条`
+              : "当前已关闭：不再读取、写入或自动整理（已有内容会保留）"}
+          </div>
+          <button
+            type="button"
+            className="mx-mem-btn"
+            disabled={!props.memoryEnabled || props.notesRaw.trim() === "" || props.tidyingNotes}
+            onClick={props.onTidyNotes}
+          >
+            <PlayIcon className="mx-mem-btn-ic" />
+            <span>{props.tidyingNotes ? "整理中…" : "立即整理"}</span>
+          </button>
         </div>
-        <button
-          type="button"
-          className="mx-head-btn"
-          disabled={!props.memoryEnabled || props.notesRaw.trim() === "" || props.tidyingNotes}
-          onClick={props.onTidyNotes}
-        >
-          <PlayIcon style={{ width: 12, height: 12 }} />
-          {props.tidyingNotes ? "整理中…" : "立即整理"}
-        </button>
       </div>
 
-      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+      <div className="mx-mem-tabs" role="group" aria-label="记忆视图">
         <button
           type="button"
-          className="mx-head-btn"
+          className="mx-mem-tab"
           data-on={view === "cards"}
           onClick={() => setView("cards")}
         >
-          记忆条目{totalCount > 0 ? ` (${totalCount})` : ""}
+          <span>记忆条目</span>
+          {totalCount > 0 && <span className="mx-mem-tab-count">({totalCount})</span>}
         </button>
         <button
           type="button"
-          className="mx-head-btn"
+          className="mx-mem-tab"
           data-on={view === "raw"}
           onClick={() => setView("raw")}
         >
-          Markdown 原文
+          <span>Markdown 原文</span>
         </button>
         <button
           type="button"
-          className="mx-head-btn"
+          className="mx-mem-tab"
           data-on={view === "history"}
           onClick={() => setView("history")}
         >
-          变更历史{props.memoryHistory.length > 0 ? ` (${props.memoryHistory.length})` : ""}
+          <span>变更历史</span>
+          {props.memoryHistory.length > 0 && (
+            <span className="mx-mem-tab-count">({props.memoryHistory.length})</span>
+          )}
         </button>
       </div>
 
       {view === "cards" ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-            <select
-              aria-label="记忆分类"
-              className="h-8 rounded-md border border-border bg-background px-2 text-xs"
-              value={newKind}
-              onChange={(event) => setNewKind(event.target.value as MemoryFactKind)}
-            >
-              <option value="rule">规矩</option>
-              <option value="prefers">偏好</option>
-              <option value="decided">拍板</option>
-              <option value="lesson">经验</option>
-              <option value="fact">事实</option>
-            </select>
+        <div className="mx-mem-section">
+          <div className="mx-mem-composer">
             <input
               type="text"
-              className="h-8 flex-1 rounded-md border border-border bg-background px-2.5 text-xs"
+              className="mx-mem-composer-input"
               placeholder="快速添加一条偏好、规矩或避坑经验…"
               value={newText}
               onChange={(event) => setNewText(event.target.value)}
@@ -703,43 +688,52 @@ export function MemorySubpage(props: {
                 }
               }}
             />
-            <button
-              type="button"
-              className="mx-head-btn"
-              data-on
-              disabled={props.savingNotes || newText.trim() === ""}
-              onClick={addQuickItem}
-            >
-              <PlusIcon style={{ width: 12, height: 12 }} />
-              添加
-            </button>
+            <div className="mx-mem-composer-foot">
+              <div className="mx-mem-kind-wrap">
+                <select
+                  aria-label="记忆分类"
+                  className="mx-mem-kind-select"
+                  value={newKind}
+                  onChange={(event) => setNewKind(event.target.value as MemoryFactKind)}
+                >
+                  <option value="rule">规矩</option>
+                  <option value="prefers">偏好</option>
+                  <option value="decided">拍板</option>
+                  <option value="lesson">经验</option>
+                  <option value="fact">事实</option>
+                </select>
+                <ChevronDownIcon className="mx-mem-kind-chev" aria-hidden="true" />
+              </div>
+              <button
+                type="button"
+                className="mx-mem-btn mx-mem-btn-primary"
+                disabled={props.savingNotes || newText.trim() === ""}
+                onClick={addQuickItem}
+              >
+                <PlusIcon className="mx-mem-btn-ic" />
+                <span>添加</span>
+              </button>
+            </div>
           </div>
 
           {totalCount === 0 ? (
-            <div className="rounded-md border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+            <div className="mx-mem-empty">
               暂无记忆条目，可在上方快速添加，或在对话中由助手自动沉淀。
             </div>
           ) : (
-            <div className="mx-pro-group">
+            <div
+              className="mx-pro-group mx-mem-list"
+              data-disabled={!props.memoryEnabled || undefined}
+            >
               {memoryFacts.map((fact, index) => {
                 const isEditing = editingItem?.line === fact.line;
                 return (
-                  <div
-                    key={`${fact.line}-${fact.text}`}
-                    className="mx-pro-item"
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 6,
-                      paddingBlock: 6,
-                      opacity: props.memoryEnabled ? 1 : 0.6,
-                    }}
-                  >
+                  <div key={`${fact.line}-${fact.text}`} className="mx-mem-row">
                     {isEditing ? (
-                      <>
+                      <div className="mx-mem-edit-row">
                         <input
                           type="text"
-                          className="h-7 flex-1 rounded border border-border bg-background px-2 text-xs"
+                          className="mx-mem-edit-input"
                           value={editingItem.value}
                           onChange={(event) =>
                             setEditingItem({ ...editingItem, value: event.target.value })
@@ -753,45 +747,49 @@ export function MemorySubpage(props: {
                             }
                           }}
                         />
-                        <button
-                          type="button"
-                          className="mx-head-btn"
-                          aria-label="保存条目"
-                          disabled={props.savingNotes}
-                          onClick={saveEditedItem}
-                        >
-                          <CheckIcon style={{ width: 12, height: 12 }} />
-                        </button>
-                        <button
-                          type="button"
-                          className="mx-head-btn"
-                          aria-label="取消编辑"
-                          onClick={() => setEditingItem(null)}
-                        >
-                          <XIcon style={{ width: 12, height: 12 }} />
-                        </button>
-                      </>
+                        <div className="mx-mem-row-actions">
+                          <button
+                            type="button"
+                            className="mx-mem-icon-btn mx-mem-icon-btn-primary"
+                            aria-label="保存条目"
+                            disabled={props.savingNotes}
+                            onClick={saveEditedItem}
+                          >
+                            <CheckIcon />
+                          </button>
+                          <button
+                            type="button"
+                            className="mx-mem-icon-btn"
+                            aria-label="取消编辑"
+                            onClick={() => setEditingItem(null)}
+                          >
+                            <XIcon />
+                          </button>
+                        </div>
+                      </div>
                     ) : (
                       <>
-                        <span className="flex-1 text-xs leading-relaxed">{fact.text}</span>
-                        <button
-                          type="button"
-                          className="mx-head-btn"
-                          aria-label={`编辑第 ${index + 1} 条`}
-                          disabled={props.savingNotes}
-                          onClick={() => setEditingItem({ line: fact.line, value: fact.text })}
-                        >
-                          <PencilIcon style={{ width: 11, height: 11 }} />
-                        </button>
-                        <button
-                          type="button"
-                          className="mx-head-btn"
-                          aria-label={`删除第 ${index + 1} 条`}
-                          disabled={props.savingNotes}
-                          onClick={() => removeItem(fact.line)}
-                        >
-                          <Trash2Icon style={{ width: 11, height: 11 }} />
-                        </button>
+                        <span className="mx-mem-fact-text">{fact.text}</span>
+                        <div className="mx-mem-row-actions">
+                          <button
+                            type="button"
+                            className="mx-mem-icon-btn"
+                            aria-label={`编辑第 ${index + 1} 条`}
+                            disabled={props.savingNotes}
+                            onClick={() => setEditingItem({ line: fact.line, value: fact.text })}
+                          >
+                            <PencilIcon />
+                          </button>
+                          <button
+                            type="button"
+                            className="mx-mem-icon-btn mx-mem-icon-btn-danger"
+                            aria-label={`删除第 ${index + 1} 条`}
+                            disabled={props.savingNotes}
+                            onClick={() => removeItem(fact.line)}
+                          >
+                            <Trash2Icon />
+                          </button>
+                        </div>
                       </>
                     )}
                   </div>
@@ -801,52 +799,44 @@ export function MemorySubpage(props: {
           )}
         </div>
       ) : view === "raw" ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <div className="mx-mem-raw">
           <textarea
-            className="min-h-64 rounded-md border border-border bg-background p-2.5 font-mono text-xs leading-relaxed"
-            style={!props.memoryEnabled ? { opacity: 0.6 } : undefined}
+            className="mx-mem-textarea"
+            data-disabled={!props.memoryEnabled || undefined}
             value={props.notesRaw}
             placeholder="# Memory&#10;&#10;One line per fact, newest first.&#10;&#10;- 2026-12-13 Lesson: ..."
             onChange={(event) => props.onChange(event.target.value)}
           />
-          <div>
+          <div className="mx-mem-raw-foot">
             <button
               type="button"
-              className="mx-head-btn"
-              data-on
+              className="mx-mem-btn mx-mem-btn-primary mx-mem-save-btn"
               disabled={props.savingNotes}
               onClick={() => props.onSaveNotes()}
             >
-              <SaveIcon style={{ width: 13, height: 13 }} />
-              {props.savingNotes ? "保存中…" : "保存笔记"}
+              <SaveIcon className="mx-mem-btn-ic" />
+              <span>{props.savingNotes ? "保存中…" : "保存笔记"}</span>
             </button>
           </div>
         </div>
       ) : props.memoryHistory.length === 0 ? (
-        <div className="rounded-md border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+        <div className="mx-mem-empty">
           暂无记忆变更历史；后续新增、整理或手动编辑都会记录在这里，并支持一键撤销。
         </div>
       ) : (
-        <div className="mx-pro-group">
+        <div className="mx-pro-group mx-mem-list">
           {props.memoryHistory.map((entry) => {
             const isUndone = entry.undoneAt !== undefined;
             return (
-              <div
-                key={entry.id}
-                className="mx-pro-item"
-                style={{ display: "flex", alignItems: "center", gap: 8, paddingBlock: 7 }}
-              >
-                <div className="flex-1" style={{ minWidth: 0 }}>
-                  <div
-                    className="text-xs font-medium"
-                    style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}
-                  >
-                    <span className="rounded bg-muted px-1.5 py-0.5 text-3xs">
+              <div key={entry.id} className="mx-mem-history-row">
+                <div className="mx-mem-history-main">
+                  <div className="mx-mem-history-head">
+                    <span className="mx-mem-badge" data-kind={entry.kind}>
                       {HISTORY_KIND_LABELS[entry.kind]}
                     </span>
-                    <span className="truncate">{entry.summary}</span>
+                    <span className="mx-mem-history-summary">{entry.summary}</span>
                   </div>
-                  <div className="mt-0.5 text-2xs text-muted-foreground">
+                  <div className="mx-mem-history-time">
                     {entry.at.slice(0, 16).replace("T", " ")}
                     {isUndone
                       ? ` · 已于 ${entry.undoneAt!.slice(0, 16).replace("T", " ")} 撤销`
@@ -855,12 +845,14 @@ export function MemorySubpage(props: {
                 </div>
                 <button
                   type="button"
-                  className="mx-head-btn"
+                  className="mx-mem-btn"
                   disabled={isUndone || props.undoingHistoryId !== null}
                   onClick={() => props.onUndoHistory(entry.id)}
                 >
-                  <RotateCcwIcon style={{ width: 11, height: 11 }} />
-                  {props.undoingHistoryId === entry.id ? "撤销中…" : isUndone ? "已撤销" : "撤销"}
+                  <RotateCcwIcon className="mx-mem-btn-ic" />
+                  <span>
+                    {props.undoingHistoryId === entry.id ? "撤销中…" : isUndone ? "已撤销" : "撤销"}
+                  </span>
                 </button>
               </div>
             );

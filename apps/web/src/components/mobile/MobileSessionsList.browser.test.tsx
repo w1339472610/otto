@@ -365,7 +365,7 @@ it("keeps MobileSessionsList mounted and preserves filter and scroll position wh
   const scrollContainer = document.querySelector<HTMLElement>("[data-mobile-sessions-scroll]");
   expect(scrollContainer).not.toBeNull();
   const targetRow = main.getByText("Mobile session 14", { exact: true });
-  targetRow.element().scrollIntoView({ block: "center" });
+  scrollContainer!.scrollTop = 128;
   scrollContainer!.dispatchEvent(new Event("scroll"));
   expect(scrollContainer!.scrollTop).toBeGreaterThan(0);
   const expectedScrollTop = scrollContainer!.scrollTop;

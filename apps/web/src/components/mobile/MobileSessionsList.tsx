@@ -39,7 +39,6 @@ import {
   BotIcon,
   CheckIcon,
   ChevronDownIcon,
-  EllipsisIcon,
   FolderIcon,
   FolderXIcon,
   ListFilterIcon,
@@ -160,7 +159,6 @@ export function MobileSessionsList(props?: {
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
-  const [workspaceSheetOpen, setWorkspaceSheetOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(null);
@@ -863,79 +861,6 @@ export function MobileSessionsList(props?: {
             <div>
               {!isSearching && hasAnyVisibleSection ? (
                 <>
-                  {sortedProjectScopes.length > 0 && selectedProjectScope === null ? (
-                    <section aria-label={gt`Workspaces`} className="px-4 pt-1">
-                      <div className="pb-2.5 text-xs font-semibold text-muted-foreground">
-                        <T>Workspaces</T>
-                      </div>
-                      <div className="grid grid-cols-3 gap-3">
-                        {sortedProjectScopes.slice(0, 2).map((scope) => (
-                          <div
-                            key={scope.key}
-                            className="mobile-glass-card flex min-h-[100px] flex-col justify-between rounded-3xl p-3"
-                          >
-                            <div className="flex min-w-0 items-start">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedProjectKey(scope.key)}
-                                className="min-w-0 flex-1 text-left"
-                              >
-                                <span className="block truncate text-xs font-semibold leading-tight text-foreground">
-                                  {scope.title}
-                                </span>
-                              </button>
-                            </div>
-                            <div className="flex items-center justify-between gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedProjectKey(scope.key)}
-                                className="flex min-w-0 items-center gap-1 text-left text-2xs text-muted-foreground"
-                              >
-                                <FolderIcon className="size-3.5 shrink-0 text-primary/80" />
-                                <span className="truncate">{gt`Filter`}</span>
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={gt`New thread in ${{ project: scope.title }}`}
-                                onClick={() => {
-                                  void handleNewThread(
-                                    scopeProjectRef(
-                                      scope.representative.environmentId,
-                                      scope.representative.id,
-                                    ),
-                                    { replace: false },
-                                  );
-                                }}
-                                className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] text-foreground transition-transform active:scale-90"
-                              >
-                                <PlusIcon className="size-3.5" strokeWidth={2} />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                        {sortedProjectScopes.length > 2 ? (
-                          <button
-                            type="button"
-                            onClick={() => setWorkspaceSheetOpen(true)}
-                            className="mobile-glass-card flex min-h-[100px] flex-col items-center justify-center gap-2 rounded-3xl p-3 text-center transition-transform active:scale-[0.98]"
-                          >
-                            <span className="flex size-8 items-center justify-center rounded-full bg-foreground/[0.06] text-muted-foreground">
-                              <EllipsisIcon className="size-4" strokeWidth={2} />
-                            </span>
-                            <span className="text-sm font-semibold leading-tight text-foreground">
-                              <span className="flex items-center gap-1.5">
-                                <T>More projects</T>
-                                <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                                  +{sortedProjectScopes.length - 2}
-                                </span>
-                              </span>
-                            </span>
-                          </button>
-                        ) : null}
-                      </div>
-                    </section>
-                  ) : null}
-
                   <div className="mobile-sticky-filter-tabs pointer-events-auto flex items-center gap-2 overflow-x-auto px-4 pb-1.5">
                     <button
                       type="button"
@@ -1214,41 +1139,6 @@ export function MobileSessionsList(props?: {
               })}
             </>
           ) : null}
-        </MobileBottomSheet>
-
-        <MobileBottomSheet
-          open={workspaceSheetOpen}
-          onOpenChange={setWorkspaceSheetOpen}
-          title={gt`Choose workspace`}
-        >
-          <MobileBottomSheetItem
-            icon={<FolderIcon className="size-4.5" />}
-            label={<T>All projects</T>}
-            selected={selectedProjectScope === null}
-            trailing={
-              selectedProjectScope === null ? <CheckIcon className="size-4 text-primary" /> : null
-            }
-            onClick={() => {
-              setSelectedProjectKey(null);
-              setWorkspaceSheetOpen(false);
-            }}
-          />
-          {sortedProjectScopes.map((scope) => {
-            const active = scope.key === selectedProjectScope?.key;
-            return (
-              <MobileBottomSheetItem
-                key={scope.key}
-                icon={<FolderIcon className="size-4.5" />}
-                label={scope.title}
-                selected={active}
-                trailing={active ? <CheckIcon className="size-4 text-primary" /> : null}
-                onClick={() => {
-                  setSelectedProjectKey(scope.key);
-                  setWorkspaceSheetOpen(false);
-                }}
-              />
-            );
-          })}
         </MobileBottomSheet>
       </div>
     </SidebarInset>

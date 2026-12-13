@@ -287,3 +287,60 @@ it("renders as a full-screen mobile drawer with back navigation and assistant cr
   await userEvent.click(screen.getByRole("button", { name: "返回" }));
   expect(onClose).toHaveBeenCalledTimes(1);
 });
+
+it("keeps memory subpage rows horizontal and overflow-free on desktop and mobile", async () => {
+  const botSpace: BotSpaceConnection = {
+    snapshot: makeSnapshot(),
+    error: null,
+    command: async () => null,
+  };
+
+  for (const [width, height] of [
+    [1400, 900],
+    [390, 844],
+  ] as const) {
+    await page.viewport(width, height);
+    await using screen = await render(
+      <div className="mx-conv" style={{ width: "100vw", height: "100vh" }}>
+        <AssistantsDrawer
+          space={SPACE}
+          botSpace={botSpace}
+          providers={[]}
+          activeAssistantId="lead"
+          onLeaveCreate={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </div>,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: /它记住了什么/ }));
+
+    const cardsTab = screen.getByRole("button", { name: /记忆条目/ });
+    const rawTab = screen.getByRole("button", { name: "Markdown 原文" });
+    const historyTab = screen.getByRole("button", { name: /变更历史/ });
+    await expect.element(cardsTab).toHaveAttribute("data-on", "true");
+    await expect.element(rawTab).toHaveAttribute("data-on", "false");
+    await expect.element(historyTab).toHaveAttribute("data-on", "false");
+
+    const factText = screen.getByText("优先走 `vp test run` 验证").element();
+    const editBtn = screen.getByRole("button", { name: "编辑第 1 条" }).element();
+    expect(editBtn.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      factText.getBoundingClientRect().right - 1,
+    );
+
+    await userEvent.click(historyTab);
+    await expect.element(historyTab).toHaveAttribute("data-on", "true");
+    await expect.element(cardsTab).toHaveAttribute("data-on", "false");
+
+    const historySummary = screen
+      .getByText("自动整理（经验 1 · 背景 0 · 记录 0 · 归档 2 条）")
+      .element();
+    const undoBtn = screen.getByRole("button", { name: "撤销" }).element();
+    expect(undoBtn.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      historySummary.getBoundingClientRect().right - 1,
+    );
+
+    const drawer = screen.getByRole("complementary", { name: "助手设置" }).element();
+    expect(drawer.scrollWidth).toBeLessThanOrEqual(drawer.clientWidth + 1);
+  }
+});
