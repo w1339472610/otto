@@ -212,6 +212,10 @@ it("aligns MobileSessionsList with the native app: filters, search toggle, swipe
   await expect.element(main.getByRole("button", { name: "Filter chats" })).toBeVisible();
   await expect.element(main.getByText("Align mobile chats")).toBeVisible();
   await expect.element(main.getByText("Verify swipe actions")).toBeVisible();
+  const completedShelf = main.getByRole("region", { name: "Completed" });
+  await expect
+    .element(completedShelf.getByRole("button", { name: /Completed/ }))
+    .toHaveAttribute("aria-expanded", "true");
   // Assistant threads are filtered out by default on mobile Chats.
   await expect.element(main.getByText("Assistant background job")).not.toBeInTheDocument();
 
@@ -260,7 +264,11 @@ it("aligns MobileSessionsList with the native app: filters, search toggle, swipe
 
   // Tapping Settle optimistically moves the thread into the Settled shelf.
   await userEvent.click(settleButton);
-  const settledFilter = main.getByRole("button", { name: /Settled/ });
+  const settledShelf = main.getByRole("region", { name: "Settled" });
+  await expect
+    .element(settledShelf.getByRole("button", { name: /Settled/ }))
+    .toHaveAttribute("aria-expanded", "false");
+  const settledFilter = main.getByRole("button", { name: /Settled/ }).first();
   await expect.element(settledFilter).toBeVisible();
 
   // Selecting Settled shows the settled row in place and swipe-left offers Un-settle.

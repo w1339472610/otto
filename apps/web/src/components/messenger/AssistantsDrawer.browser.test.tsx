@@ -1,4 +1,9 @@
-import type { BotCommand, BotSnapshot } from "@t3tools/contracts";
+import type {
+  BotCommand,
+  BotModelSelection,
+  BotSnapshot,
+  ServerProvider,
+} from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -34,7 +39,38 @@ const SPACE: MxSpace = {
   now: 1,
 };
 
-function makeSnapshot(): BotSnapshot {
+const CODEX_PROVIDER = {
+  instanceId: "codex",
+  driver: "codex",
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-12-13T00:00:00.000Z",
+  models: [
+    {
+      slug: "glm-flash",
+      name: "GLM-5.3-Flash",
+      isCustom: false,
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "reasoningEffort",
+            label: "Reasoning",
+            type: "select",
+            options: [
+              { id: "low", label: "低" },
+              { id: "high", label: "高", isDefault: true },
+            ],
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as ServerProvider;
+
+function makeSnapshot(modelSelection: BotModelSelection | null = null): BotSnapshot {
   return {
     seq: 1,
     assistants: [
@@ -45,7 +81,7 @@ function makeSnapshot(): BotSnapshot {
         job: "统筹协调",
         canDispatch: true,
         workspaceRoot: "",
-        modelSelection: null,
+        modelSelection,
         runtimeMode: "full-access",
       },
     ],
@@ -135,6 +171,9 @@ it("toggles assistant memory, triggers manual tidy, and toggles proactive auto-t
   expect((commands.at(-1) as Extract<BotCommand, { type: "saveNotes" }>).raw).toContain(
     "修改后跑 typecheck",
   );
+  expect((commands.at(-1) as Extract<BotCommand, { type: "saveNotes" }>).raw).not.toContain(
+    "## Lessons",
+  );
 
   // Switch to History tab and trigger Undo
   await userEvent.click(screen.getByRole("button", { name: /变更历史/ }));
@@ -175,5 +214,45 @@ it("toggles assistant memory, triggers manual tidy, and toggles proactive auto-t
     config: expect.objectContaining({
       autoTidyMemory: false,
     }),
+  });
+});
+
+it("saves an assistant's reasoning effort", async () => {
+  await page.viewport(1400, 900);
+  const commands: Array<BotCommand> = [];
+  const botSpace: BotSpaceConnection = {
+    snapshot: makeSnapshot({ instanceId: "codex", model: "glm-flash" }),
+    error: null,
+    command: async (input) => {
+      commands.push(input);
+      return null;
+    },
+  };
+
+  await using screen = await render(
+    <AssistantsDrawer
+      space={SPACE}
+      botSpace={botSpace}
+      providers={[CODEX_PROVIDER]}
+      activeAssistantId="lead"
+      onLeaveCreate={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+
+  const effort = screen.getByLabelText("思考程度");
+  await expect.element(effort).toHaveValue("__default__");
+  await userEvent.selectOptions(effort, "high");
+  await userEvent.click(screen.getByRole("button", { name: "保存" }));
+
+  expect(commands.at(-1)).toMatchObject({
+    type: "saveAssistant",
+    assistant: {
+      modelSelection: {
+        instanceId: "codex",
+        model: "glm-flash",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      },
+    },
   });
 });

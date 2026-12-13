@@ -306,6 +306,13 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
       ...(autoReplyAssistantId === undefined ? {} : { autoReplyAssistantId }),
       ...(kind === "channel" && channel.autoFollowUp === false ? { autoFollowUp: false } : {}),
       ...(channel.avatar === undefined ? {} : { avatar: channel.avatar }),
+      ...(kind === "channel" && channel.notice !== undefined ? { notice: channel.notice } : {}),
+      ...(kind === "channel" && channel.noticeUpdatedAt !== undefined
+        ? { noticeUpdatedAt: parseTime(channel.noticeUpdatedAt, now) }
+        : {}),
+      ...(kind === "channel" && channel.noticeUpdatedBy !== undefined
+        ? { noticeUpdatedBy: channel.noticeUpdatedBy }
+        : {}),
       lastAt: lastAtByRoom.get(channel.id) ?? parseTime(channel.createdAt, now),
       unread: unreadByRoom.get(channel.id) ?? 0,
       ...((unreadMentionsByRoom.get(channel.id) ?? 0) > 0

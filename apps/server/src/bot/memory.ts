@@ -66,6 +66,7 @@ const MEMORY_SEED = `# Memory\n\n${MEMORY_SEED_INTRO}\n`;
 const FACT_LINE = /^(\s*[-*]\s+)(.*)$/;
 // Headings ("# x"), table rows, HTML comments and rules (---, ***, ===) are never facts.
 const NOT_A_FACT = /^(?:#{1,6}(?:\s|$)|\||<!--|[\s*_=:-]+$)/;
+const DONE_HEADING = /^#{1,6}\s+done(?:\s*[（(].*)?\s*$/i;
 const FENCE = /^(?:```|~~~)/;
 const DATED_TEXT = /^(\d{4}-\d{2}-\d{2})(?:\s*[:\u2013\u2014-]\s*|\s+)(.*)$/;
 const KIND_PREFIX = /^(rule|prefers|decided|lesson|fact)(?:\s*\(([^()]{1,40})\))?\s*:\s*/i;
@@ -121,12 +122,19 @@ export function parseBotMemoryFacts(text: string): ReadonlyArray<BotMemoryFact> 
   const facts: BotMemoryFact[] = [];
   const lines = text.split(/\r?\n/);
   let fenced = false;
+  let inDoneSection = false;
   lines.forEach((raw, line) => {
-    if (FENCE.test(raw.trim())) {
+    const plain = raw.trim();
+    if (FENCE.test(plain)) {
       fenced = !fenced;
       return;
     }
     if (fenced) return;
+    if (/^#{1,6}(?:\s|$)/.test(plain)) {
+      inDoneSection = DONE_HEADING.test(plain);
+      return;
+    }
+    if (inDoneSection) return;
     const fact = factParts(raw);
     if (fact) facts.push({ line, ...fact });
   });
@@ -190,13 +198,16 @@ export function memorySnapshotFacts(
 }
 
 export function formatMemoryForPrompt(raw: string): string {
-  const lines = raw.trimEnd().split(/\r?\n/);
-  const loaded = lines.slice(0, MEMORY_INDEX_LINE_CAP).join("\n").trim();
-  if (loaded === "" || loaded === MEMORY_SEED.trim()) return "";
-  const omitted = lines.length - Math.min(lines.length, MEMORY_INDEX_LINE_CAP);
+  const lines = raw.split(/\r?\n/);
+  const facts = parseBotMemoryFacts(raw);
+  const loadedFacts = facts
+    .slice(0, MEMORY_INDEX_LINE_CAP)
+    .map((fact) => lines[fact.line]?.trim() ?? "");
+  if (loadedFacts.length === 0) return "";
+  const omitted = facts.length - Math.min(facts.length, MEMORY_INDEX_LINE_CAP);
   return omitted > 0
-    ? `${loaded}\n（另有 ${omitted} 行未加载，需要时用 \`memory_read\` 查看全量）`
-    : loaded;
+    ? `${loadedFacts.join("\n")}\n（另有 ${omitted} 条未加载，需要时用 \`memory_read\` 查看全量）`
+    : loadedFacts.join("\n");
 }
 
 export interface BotMemoryTidyWatermark {

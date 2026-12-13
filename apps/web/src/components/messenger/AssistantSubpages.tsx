@@ -500,55 +500,33 @@ export function RulesSubpage(props: { readonly draft: BotAssistant; readonly set
   );
 }
 
-type MemorySectionKey = "lessons" | "background" | "done";
+type MemoryFactKind = "rule" | "prefers" | "decided" | "lesson" | "fact";
 
-interface ParsedMemorySections {
-  readonly lessons: ReadonlyArray<string>;
-  readonly background: ReadonlyArray<string>;
-  readonly done: ReadonlyArray<string>;
+interface MemoryFact {
+  readonly line: number;
+  readonly text: string;
 }
 
-function parseMemorySections(raw: string): ParsedMemorySections {
-  const done: Array<string> = [];
-  const lessons: Array<string> = [];
-  const background: Array<string> = [];
-  let section: MemorySectionKey | null = null;
-  for (const line of raw.split("\n")) {
-    const trimmed = line.trim();
-    if (/^##\s+Done$/i.test(trimmed)) {
-      section = "done";
-      continue;
+const MEMORY_FACT_LINE = /^\s*[-*]\s+(.+?)\s*$/;
+const MEMORY_DONE_HEADING = /^#{1,6}\s+done(?:\s*[（(].*)?\s*$/i;
+
+function parseMemoryFacts(raw: string): ReadonlyArray<MemoryFact> {
+  let inDoneSection = false;
+  return raw.split(/\r?\n/).flatMap((line, index) => {
+    const plain = line.trim();
+    if (/^#{1,6}(?:\s|$)/.test(plain)) {
+      inDoneSection = MEMORY_DONE_HEADING.test(plain);
+      return [];
     }
-    if (/^##\s+Lessons$/i.test(trimmed)) {
-      section = "lessons";
-      continue;
-    }
-    if (/^##\s+Background$/i.test(trimmed)) {
-      section = "background";
-      continue;
-    }
-    if (section === null) continue;
-    const match = /^-\s+(.+)$/.exec(trimmed);
-    if (match?.[1] === undefined) continue;
-    const text = match[1].trim();
-    if (text === "") continue;
-    if (section === "done") done.push(text);
-    else if (section === "lessons") lessons.push(text);
-    else background.push(text);
-  }
-  return { lessons, background, done };
+    if (inDoneSection) return [];
+    const text = MEMORY_FACT_LINE.exec(line)?.[1]?.trim();
+    return text ? [{ line: index, text }] : [];
+  });
 }
 
-function serializeMemorySections(assistantName: string, sections: ParsedMemorySections): string {
-  const lines: Array<string> = [`# ${assistantName} 笔记`];
-  const emit = (heading: string, items: ReadonlyArray<string>) => {
-    if (items.length === 0) return;
-    lines.push("", heading, "");
-    for (const item of items) lines.push(`- ${item}`);
-  };
-  emit("## Done", sections.done);
-  emit("## Lessons", sections.lessons);
-  emit("## Background", sections.background);
+function serializeMemoryFacts(facts: ReadonlyArray<MemoryFact>): string {
+  const lines = ["# Memory", "", "One line per fact, newest first."];
+  if (facts.length > 0) lines.push("", ...facts.map((fact) => `- ${fact.text}`));
   return `${lines.join("\n")}\n`;
 }
 
@@ -561,7 +539,6 @@ const HISTORY_KIND_LABELS: Record<BotMemoryHistoryKind, string> = {
 };
 
 export function MemorySubpage(props: {
-  readonly assistantName: string;
   readonly memoryEnabled: boolean;
   readonly savingMemorySetting: boolean;
   readonly tidyingNotes: boolean;
@@ -576,19 +553,18 @@ export function MemorySubpage(props: {
   readonly onUndoHistory: (historyId: string) => void;
 }) {
   const [view, setView] = useState<"cards" | "raw" | "history">("cards");
-  const [newSection, setNewSection] = useState<"lessons" | "background">("lessons");
+  const [newKind, setNewKind] = useState<MemoryFactKind>("lesson");
   const [newText, setNewText] = useState("");
   const [editingItem, setEditingItem] = useState<{
-    readonly section: MemorySectionKey;
-    readonly index: number;
+    readonly line: number;
     readonly value: string;
   } | null>(null);
 
-  const parsed = parseMemorySections(props.notesRaw);
-  const totalCount = parsed.lessons.length + parsed.background.length + parsed.done.length;
+  const memoryFacts = parseMemoryFacts(props.notesRaw);
+  const totalCount = memoryFacts.length;
 
-  const commitSections = (next: ParsedMemorySections) => {
-    const serialized = serializeMemorySections(props.assistantName, next);
+  const commitFacts = (next: ReadonlyArray<MemoryFact>) => {
+    const serialized = serializeMemoryFacts(next);
     props.onChange(serialized);
     props.onSaveNotes(serialized);
   };
@@ -596,41 +572,32 @@ export function MemorySubpage(props: {
   const addQuickItem = () => {
     const cleaned = newText.trim().replace(/\s+/g, " ");
     if (cleaned === "") return;
-    const nowDate = new Date().toISOString().slice(5, 10);
-    const line = /^\d{2}-\d{2}\s+/.test(cleaned) ? cleaned : `${nowDate} ${cleaned}`;
-    const nextList = [...parsed[newSection], line];
+    const nowDate = new Date().toISOString().slice(0, 10);
+    const kind = newKind.slice(0, 1).toUpperCase() + newKind.slice(1);
+    const text = /^\d{4}-\d{2}-\d{2}/.test(cleaned) ? cleaned : `${nowDate} ${kind}: ${cleaned}`;
+    const next = [...memoryFacts, { line: Number.MAX_SAFE_INTEGER, text }];
     setNewText("");
-    commitSections({ ...parsed, [newSection]: nextList });
+    commitFacts(next);
   };
 
   const saveEditedItem = () => {
     if (editingItem === null) return;
     const cleaned = editingItem.value.trim().replace(/\s+/g, " ");
     if (cleaned === "") return;
-    const nextList = parsed[editingItem.section].map((item, idx) =>
-      idx === editingItem.index ? cleaned : item,
+    const next = memoryFacts.map((fact) =>
+      fact.line === editingItem.line ? { ...fact, text: cleaned } : fact,
     );
     setEditingItem(null);
-    commitSections({ ...parsed, [editingItem.section]: nextList });
+    commitFacts(next);
   };
 
-  const removeItem = (section: MemorySectionKey, index: number) => {
-    const nextList = parsed[section].filter((_, idx) => idx !== index);
-    if (editingItem?.section === section && editingItem.index === index) {
+  const removeItem = (line: number) => {
+    const next = memoryFacts.filter((fact) => fact.line !== line);
+    if (editingItem?.line === line) {
       setEditingItem(null);
     }
-    commitSections({ ...parsed, [section]: nextList });
+    commitFacts(next);
   };
-
-  const sections: ReadonlyArray<{
-    readonly key: MemorySectionKey;
-    readonly title: string;
-    readonly items: ReadonlyArray<string>;
-  }> = [
-    { key: "lessons", title: "Lessons（经验与避坑）", items: parsed.lessons },
-    { key: "background", title: "Background（背景与偏好）", items: parsed.background },
-    { key: "done", title: "Done（近期做过的事）", items: parsed.done },
-  ];
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -640,9 +607,7 @@ export function MemorySubpage(props: {
           <div className="mx-botset-pro-row">
             <div className="mx-botset-pro-info">
               <div className="mx-botset-pro-title">开启 Otto 跨会话记忆</div>
-              <div className="mx-botset-pro-desc">
-                持久化保存 Done / Lessons / Background，跨会话与跨模型共用
-              </div>
+              <div className="mx-botset-pro-desc">以一行一条事实持久化保存，跨会话与跨模型共用</div>
             </div>
             <button
               type="button"
@@ -669,7 +634,7 @@ export function MemorySubpage(props: {
       >
         <div className="text-xs text-muted-foreground">
           {props.memoryEnabled
-            ? `经验 ${parsed.lessons.length} · 背景 ${parsed.background.length} · 记录 ${parsed.done.length}`
+            ? `事实 ${memoryFacts.length} 条`
             : "当前已关闭：不再读取、写入或自动整理（已有内容会保留）"}
         </div>
         <button
@@ -716,11 +681,14 @@ export function MemorySubpage(props: {
             <select
               aria-label="记忆分类"
               className="h-8 rounded-md border border-border bg-background px-2 text-xs"
-              value={newSection}
-              onChange={(event) => setNewSection(event.target.value as "lessons" | "background")}
+              value={newKind}
+              onChange={(event) => setNewKind(event.target.value as MemoryFactKind)}
             >
-              <option value="lessons">经验</option>
-              <option value="background">背景</option>
+              <option value="rule">规矩</option>
+              <option value="prefers">偏好</option>
+              <option value="decided">拍板</option>
+              <option value="lesson">经验</option>
+              <option value="fact">事实</option>
             </select>
             <input
               type="text"
@@ -752,102 +720,84 @@ export function MemorySubpage(props: {
               暂无记忆条目，可在上方快速添加，或在对话中由助手自动沉淀。
             </div>
           ) : (
-            sections.map((sec) =>
-              sec.items.length === 0 ? null : (
-                <div key={sec.key} className="mx-pro-group">
+            <div className="mx-pro-group">
+              {memoryFacts.map((fact, index) => {
+                const isEditing = editingItem?.line === fact.line;
+                return (
                   <div
-                    className="mx-pro-item text-xs font-medium text-muted-foreground"
-                    style={{ paddingBlock: 6 }}
+                    key={`${fact.line}-${fact.text}`}
+                    className="mx-pro-item"
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 6,
+                      paddingBlock: 6,
+                      opacity: props.memoryEnabled ? 1 : 0.6,
+                    }}
                   >
-                    {sec.title} · {sec.items.length}
-                  </div>
-                  {(() => {
-                    const seen = new Map<string, number>();
-                    return sec.items.map((item, idx) => {
-                      const occ = (seen.get(item) ?? 0) + 1;
-                      seen.set(item, occ);
-                      const isEditing =
-                        editingItem?.section === sec.key && editingItem.index === idx;
-                      return (
-                        <div
-                          key={`${sec.key}-${item}-${occ}`}
-                          className="mx-pro-item"
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 6,
-                            paddingBlock: 6,
-                            opacity: props.memoryEnabled ? 1 : 0.6,
+                    {isEditing ? (
+                      <>
+                        <input
+                          type="text"
+                          className="h-7 flex-1 rounded border border-border bg-background px-2 text-xs"
+                          value={editingItem.value}
+                          onChange={(event) =>
+                            setEditingItem({ ...editingItem, value: event.target.value })
+                          }
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              saveEditedItem();
+                            } else if (event.key === "Escape") {
+                              setEditingItem(null);
+                            }
                           }}
+                        />
+                        <button
+                          type="button"
+                          className="mx-head-btn"
+                          aria-label="保存条目"
+                          disabled={props.savingNotes}
+                          onClick={saveEditedItem}
                         >
-                          {isEditing ? (
-                            <>
-                              <input
-                                type="text"
-                                className="h-7 flex-1 rounded border border-border bg-background px-2 text-xs"
-                                value={editingItem.value}
-                                onChange={(event) =>
-                                  setEditingItem({ ...editingItem, value: event.target.value })
-                                }
-                                onKeyDown={(event) => {
-                                  if (event.key === "Enter") {
-                                    event.preventDefault();
-                                    saveEditedItem();
-                                  } else if (event.key === "Escape") {
-                                    setEditingItem(null);
-                                  }
-                                }}
-                              />
-                              <button
-                                type="button"
-                                className="mx-head-btn"
-                                aria-label="保存条目"
-                                disabled={props.savingNotes}
-                                onClick={saveEditedItem}
-                              >
-                                <CheckIcon style={{ width: 12, height: 12 }} />
-                              </button>
-                              <button
-                                type="button"
-                                className="mx-head-btn"
-                                aria-label="取消编辑"
-                                onClick={() => setEditingItem(null)}
-                              >
-                                <XIcon style={{ width: 12, height: 12 }} />
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <span className="flex-1 text-xs leading-relaxed">{item}</span>
-                              <button
-                                type="button"
-                                className="mx-head-btn"
-                                aria-label={`编辑 ${sec.key} 第 ${idx + 1} 条`}
-                                disabled={props.savingNotes}
-                                onClick={() =>
-                                  setEditingItem({ section: sec.key, index: idx, value: item })
-                                }
-                              >
-                                <PencilIcon style={{ width: 11, height: 11 }} />
-                              </button>
-                              <button
-                                type="button"
-                                className="mx-head-btn"
-                                aria-label={`删除 ${sec.key} 第 ${idx + 1} 条`}
-                                disabled={props.savingNotes}
-                                onClick={() => removeItem(sec.key, idx)}
-                              >
-                                <Trash2Icon style={{ width: 11, height: 11 }} />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      );
-                    });
-                  })()}
-                </div>
-              ),
-            )
+                          <CheckIcon style={{ width: 12, height: 12 }} />
+                        </button>
+                        <button
+                          type="button"
+                          className="mx-head-btn"
+                          aria-label="取消编辑"
+                          onClick={() => setEditingItem(null)}
+                        >
+                          <XIcon style={{ width: 12, height: 12 }} />
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <span className="flex-1 text-xs leading-relaxed">{fact.text}</span>
+                        <button
+                          type="button"
+                          className="mx-head-btn"
+                          aria-label={`编辑第 ${index + 1} 条`}
+                          disabled={props.savingNotes}
+                          onClick={() => setEditingItem({ line: fact.line, value: fact.text })}
+                        >
+                          <PencilIcon style={{ width: 11, height: 11 }} />
+                        </button>
+                        <button
+                          type="button"
+                          className="mx-head-btn"
+                          aria-label={`删除第 ${index + 1} 条`}
+                          disabled={props.savingNotes}
+                          onClick={() => removeItem(fact.line)}
+                        >
+                          <Trash2Icon style={{ width: 11, height: 11 }} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       ) : view === "raw" ? (
@@ -856,7 +806,7 @@ export function MemorySubpage(props: {
             className="min-h-64 rounded-md border border-border bg-background p-2.5 font-mono text-xs leading-relaxed"
             style={!props.memoryEnabled ? { opacity: 0.6 } : undefined}
             value={props.notesRaw}
-            placeholder="# 笔记&#10;&#10;## Done&#10;&#10;## Lessons&#10;&#10;## Background"
+            placeholder="# Memory&#10;&#10;One line per fact, newest first.&#10;&#10;- 2026-12-13 Lesson: ..."
             onChange={(event) => props.onChange(event.target.value)}
           />
           <div>

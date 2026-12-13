@@ -5,8 +5,8 @@ import {
   CircleIcon,
   FolderOpenIcon,
   GitBranchIcon,
+  MegaphoneIcon,
   MessagesSquareIcon,
-  PinIcon,
   RotateCcwIcon,
   XIcon,
 } from "lucide-react";
@@ -18,7 +18,6 @@ import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { AssistantFace } from "./Faces";
 import {
-  ME,
   assistantOf,
   elapsedText,
   listTime,
@@ -202,17 +201,17 @@ export interface ConversationFocusCardProps {
   readonly queuedTopics: ReadonlyArray<FocusTopicEntry>;
   readonly completedTopics: ReadonlyArray<FocusTopicEntry>;
   readonly settledTopics: ReadonlyArray<FocusTopicEntry>;
-  readonly pinnedMessages?: ReadonlyArray<MxMessage> | undefined;
-  readonly userName?: string | undefined;
   readonly mode: "inline" | "popover";
   readonly actions: MxActions;
   readonly onFocusMessage?: ((seq: number) => void) | undefined;
-  readonly onUnpinMessage?: ((seq: number) => void) | undefined;
   readonly onDismissPopover?: (() => void) | undefined;
   readonly timelineOpen?: boolean | undefined;
   readonly mediaOpen?: boolean | undefined;
+  readonly noticeOpen?: boolean | undefined;
+  readonly hasNotice?: boolean | undefined;
   readonly onToggleTimeline?: (() => void) | undefined;
   readonly onToggleMedia?: (() => void) | undefined;
+  readonly onToggleNotice?: (() => void) | undefined;
 }
 
 function statusToneClass(status: MxTaskStatus, archived: boolean): string {
@@ -405,44 +404,6 @@ function FocusChoiceHoverCard({ space, msg }: { space: MxSpace; msg: MxMessage }
   );
 }
 
-function FocusPinnedHoverCard({
-  space,
-  msg,
-  userName,
-}: {
-  space: MxSpace;
-  msg: MxMessage;
-  userName?: string | undefined;
-}) {
-  const author = msg.by === ME ? undefined : assistantOf(space, msg.by);
-  const authorName = msg.by === ME ? userName || "你" : (author?.name ?? msg.by);
-  const body = msg.text.trim() || "（卡片消息）";
-
-  return (
-    <div className="flex min-w-56 max-w-80 flex-col gap-2 px-1 py-1.5 text-left">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1 text-foreground/85">
-          {msg.by === ME ? (
-            <PinIcon className="size-3 text-muted-foreground" />
-          ) : (
-            <AssistantFace assistant={author} size={13} />
-          )}
-          <span>{authorName}</span>
-        </span>
-        {msg.at > 0 && (
-          <>
-            <span aria-hidden>·</span>
-            <span className="tabular-nums">{listTime(msg.at, space.now)}</span>
-          </>
-        )}
-      </div>
-      <p className="line-clamp-6 text-xs leading-snug whitespace-pre-wrap break-words text-foreground/90">
-        {body}
-      </p>
-    </div>
-  );
-}
-
 function FocusLoadMoreRow({
   remainingCount,
   onLoadMore,
@@ -470,22 +431,20 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
     queuedTopics,
     completedTopics,
     settledTopics,
-    pinnedMessages = [],
-    userName,
     mode,
     actions,
     onFocusMessage,
-    onUnpinMessage,
     onDismissPopover,
     timelineOpen = false,
     mediaOpen = false,
+    noticeOpen = false,
+    hasNotice = false,
     onToggleTimeline,
     onToggleMedia,
+    onToggleNotice,
   } = props;
-  const [pinnedExpanded, setPinnedExpanded] = useState(false);
   const [settledExpanded, setSettledExpanded] = useState(false);
   const [completedLimit, setCompletedLimit] = useState(INITIAL_VISIBLE_COUNT);
-  const [pinnedLimit, setPinnedLimit] = useState(INITIAL_VISIBLE_COUNT);
   const [settledLimit, setSettledLimit] = useState(INITIAL_VISIBLE_COUNT);
 
   const hasOpenItems =
@@ -494,7 +453,6 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
     runningTopics.length > 0 ||
     queuedTopics.length > 0 ||
     completedTopics.length > 0;
-  const hasPinned = pinnedMessages.length > 0;
   const hasSettled = settledTopics.length > 0;
   const hasDrawerActions = onToggleTimeline !== undefined || onToggleMedia !== undefined;
 
@@ -503,8 +461,6 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
     0,
     completedTopics.length - visibleCompletedTopics.length,
   );
-  const visiblePinnedMessages = pinnedMessages.slice(0, pinnedLimit);
-  const remainingPinnedCount = Math.max(0, pinnedMessages.length - visiblePinnedMessages.length);
   const visibleSettledTopics = settledTopics.slice(0, settledLimit);
   const remainingSettledCount = Math.max(0, settledTopics.length - visibleSettledTopics.length);
 
@@ -512,21 +468,8 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
     setCompletedLimit((current) => Math.min(completedTopics.length, current + LAZY_BATCH_SIZE));
   };
 
-  const loadMorePinned = () => {
-    setPinnedLimit((current) => Math.min(pinnedMessages.length, current + LAZY_BATCH_SIZE));
-  };
-
   const loadMoreSettled = () => {
     setSettledLimit((current) => Math.min(settledTopics.length, current + LAZY_BATCH_SIZE));
-  };
-
-  const togglePinned = () => {
-    setPinnedExpanded((expanded) => {
-      if (expanded) {
-        setPinnedLimit(INITIAL_VISIBLE_COUNT);
-      }
-      return !expanded;
-    });
   };
 
   const toggleSettled = () => {
@@ -545,11 +488,9 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
     }
     const distanceToBottom = target.scrollHeight - target.scrollTop - target.clientHeight;
     if (distanceToBottom > LOAD_MORE_SCROLL_THRESHOLD_PX) return;
-    if (pinnedExpanded && remainingPinnedCount > 0) {
-      loadMorePinned();
-    } else if (settledExpanded && remainingSettledCount > 0) {
+    if (settledExpanded && remainingSettledCount > 0) {
       loadMoreSettled();
-    } else if (!pinnedExpanded && !settledExpanded && remainingCompletedCount > 0) {
+    } else if (!settledExpanded && remainingCompletedCount > 0) {
       loadMoreCompleted();
     }
   };
@@ -562,15 +503,6 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
   const jumpToMessage = (seq: number) => {
     if (mode === "popover") onDismissPopover?.();
     onFocusMessage?.(seq);
-  };
-
-  const openPinnedMessage = (msg: MxMessage) => {
-    if (mode === "popover") onDismissPopover?.();
-    if (msg.thread !== undefined) {
-      actions.openThread(msg.roomId, msg.thread);
-      return;
-    }
-    onFocusMessage?.(msg.seq);
   };
 
   const triggerDrawer = (toggle: () => void) => {
@@ -945,96 +877,27 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
             </div>
           )}
 
-          {hasPinned && (
+          {onToggleNotice !== undefined && (
             <div className="mx-fc-sec">
               <button
                 type="button"
                 className="mx-fc-row"
-                aria-expanded={pinnedExpanded}
-                onClick={togglePinned}
+                aria-pressed={noticeOpen}
+                data-active={noticeOpen || undefined}
+                data-notice-drawer-toggle=""
+                onClick={() => triggerDrawer(onToggleNotice)}
               >
                 <span className="mx-fc-icon">
-                  <PinIcon className="size-4" />
+                  <MegaphoneIcon className="size-4" />
                 </span>
-                <span className="mx-fc-label" data-muted="">
-                  置顶消息
+                <span className="mx-fc-label" data-muted={!hasNotice || undefined}>
+                  群公告
                 </span>
                 <span className="mx-fc-meta">
-                  <span>{pinnedMessages.length}</span>
-                  <ChevronRightIcon
-                    className="size-4 mx-fc-chevron"
-                    data-open={pinnedExpanded || undefined}
-                  />
+                  <span>{hasNotice ? "已设置" : "未设置"}</span>
+                  <ChevronRightIcon className="size-4 mx-fc-chevron" />
                 </span>
               </button>
-
-              {pinnedExpanded && (
-                <div className="mx-fc-sub-list">
-                  {visiblePinnedMessages.map((msg) => {
-                    const author = msg.by === ME ? undefined : assistantOf(space, msg.by);
-                    const authorName = msg.by === ME ? userName || "你" : (author?.name ?? msg.by);
-                    const preview = oneLine(msg.text) || "（卡片消息）";
-                    return (
-                      <ThreadHoverCardTrigger
-                        key={`pin-${msg.seq}`}
-                        side="left"
-                        align="start"
-                        sideOffset={8}
-                        delay={HOVER_CARD_OPEN_DELAY_MS}
-                        card={<FocusPinnedHoverCard space={space} msg={msg} userName={userName} />}
-                        render={<div className="mx-fc-row-wrap mx-fc-sub-row-wrap" />}
-                      >
-                        <button
-                          type="button"
-                          className="mx-fc-row-main mx-fc-sub-row"
-                          onClick={() => openPinnedMessage(msg)}
-                        >
-                          {msg.by === ME ? (
-                            <span className="mx-fc-icon">
-                              <PinIcon className="size-3.5" />
-                            </span>
-                          ) : (
-                            <span className="mx-fc-face">
-                              <AssistantFace assistant={author} size={16} />
-                            </span>
-                          )}
-                          <span className="mx-fc-label">{preview}</span>
-                        </button>
-                        <span className="mx-fc-status-slot">
-                          <span className="mx-fc-status">{authorName}</span>
-                          {onUnpinMessage !== undefined && (
-                            <span className="mx-fc-hover-acts">
-                              <SharedTooltipTrigger
-                                side="top"
-                                label="取消置顶"
-                                render={
-                                  <button
-                                    type="button"
-                                    className="mx-fc-hover-btn mx-fc-hover-btn-icon"
-                                    aria-label="取消置顶"
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      onUnpinMessage(msg.seq);
-                                    }}
-                                  >
-                                    <XIcon className="size-3" aria-hidden="true" />
-                                  </button>
-                                }
-                              />
-                            </span>
-                          )}
-                        </span>
-                      </ThreadHoverCardTrigger>
-                    );
-                  })}
-                  {remainingPinnedCount > 0 && (
-                    <FocusLoadMoreRow
-                      remainingCount={remainingPinnedCount}
-                      onLoadMore={loadMorePinned}
-                    />
-                  )}
-                </div>
-              )}
             </div>
           )}
         </div>

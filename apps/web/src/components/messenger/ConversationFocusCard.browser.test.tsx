@@ -363,30 +363,11 @@ it("shows a detail hover card for tasks and unanswered choices", async () => {
 
 it("renders pinned messages in a collapsible block that jumps to the original message and supports unpinning", async () => {
   const actions = makeActions();
-  const onFocusMessage = vi.fn();
-  const onUnpinMessage = vi.fn();
+  const onToggleNotice = vi.fn();
   const onDismissPopover = vi.fn();
-  const pinnedMessages: MxMessage[] = [
-    {
-      seq: 51,
-      roomId: "dm-mira",
-      by: "mira",
-      at: SPACE.now - 120_000,
-      text: "最终发布方案：先灰度 10%，观察 30 分钟无异常再全量。",
-      kind: "text",
-    },
-    {
-      seq: 52,
-      roomId: "dm-mira",
-      by: "me",
-      at: SPACE.now - 60_000,
-      text: "确认，今天晚上 8 点开始执行。",
-      kind: "text",
-    },
-  ];
 
   const settledTask = makeTask({
-    id: "t-settled-for-pin-order",
+    id: "t-settled-for-notice-order",
     title: "整理发布记录",
     status: "done",
     archived: true,
@@ -403,55 +384,31 @@ it("renders pinned messages in a collapsible block that jumps to the original me
           queuedTopics={[]}
           completedTopics={[]}
           settledTopics={[makeTopic(settledTask, 50)]}
-          pinnedMessages={pinnedMessages}
-          userName="测试用户"
           mode="popover"
           actions={actions}
-          onFocusMessage={onFocusMessage}
-          onUnpinMessage={onUnpinMessage}
           onDismissPopover={onDismissPopover}
           onToggleTimeline={vi.fn()}
           onToggleMedia={vi.fn()}
+          hasNotice
+          onToggleNotice={onToggleNotice}
         />
       </div>
     </SharedTooltipProvider>,
     { router: false },
   );
 
-  // Pinned messages section sits at the very bottom after settled and drawer actions.
+  // Channel notice section sits at the very bottom after settled and drawer actions.
   const sectionFirstLabels = [...screen.container.querySelectorAll(".mx-fc-sec")].map(
     (section) => section.querySelector(".mx-fc-label")?.textContent,
   );
-  expect(sectionFirstLabels).toStrictEqual(["当前无待办", "已收尾", "话题脉络", "置顶消息"]);
+  expect(sectionFirstLabels).toStrictEqual(["当前无待办", "已收尾", "话题脉络", "群公告"]);
 
-  // Collapsed by default.
-  const pinToggle = screen.getByRole("button", { name: "置顶消息 2" });
-  await expect.element(pinToggle).toBeVisible();
-  expect(screen.getByText(/最终发布方案/).query()).toBeNull();
+  const noticeToggle = screen.getByRole("button", { name: "群公告 已设置" });
+  await expect.element(noticeToggle).toBeVisible();
 
-  // Expand pinned messages.
-  await userEvent.click(pinToggle);
-  await expect.element(screen.getByText(/最终发布方案/)).toBeVisible();
-  await expect.element(screen.getByText(/今天晚上 8 点开始执行/)).toBeVisible();
-
-  // Clicking a pinned message jumps to the original message and dismisses the popover.
-  await userEvent.click(screen.getByText(/最终发布方案/));
-  expect(onFocusMessage).toHaveBeenCalledWith(51);
+  await userEvent.click(noticeToggle);
+  expect(onToggleNotice).toHaveBeenCalledTimes(1);
   expect(onDismissPopover).toHaveBeenCalledTimes(1);
-
-  // Hovering reveals the unpin button and does not trigger jump when clicked.
-  const secondPinRow = screen
-    .getByText(/今天晚上 8 点开始执行/)
-    .element()
-    .closest(".mx-fc-row-wrap")!;
-  const unpinBtn = secondPinRow.querySelector<HTMLButtonElement>("button[aria-label='取消置顶']")!;
-  await userEvent.hover(secondPinRow);
-  await expect
-    .poll(() => getComputedStyle(unpinBtn.closest(".mx-fc-hover-acts")!).opacity)
-    .toBe("1");
-  await userEvent.click(unpinBtn);
-  expect(onUnpinMessage).toHaveBeenCalledWith(52);
-  expect(onFocusMessage).toHaveBeenCalledTimes(1);
 });
 
 it("renders timeline and media actions and dismisses popover on click", async () => {

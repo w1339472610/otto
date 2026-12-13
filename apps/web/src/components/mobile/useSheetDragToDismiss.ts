@@ -16,10 +16,14 @@ interface SheetDragGesture {
   readonly startY: number;
   readonly scrollParent: HTMLElement | null;
   locked: boolean;
+  lastX: number;
   lastY: number;
   lastTime: number;
+  velocityX: number;
   velocityY: number;
 }
+
+type SheetDragDirection = "down" | "left";
 
 function findScrollParent(element: Element | null): HTMLElement | null {
   let current = element?.parentElement ?? null;
@@ -32,10 +36,13 @@ function findScrollParent(element: Element | null): HTMLElement | null {
 }
 
 /**
- * Drag a bottom-sheet popup down to dismiss it. Vertical drags win only when the content is
- * scrolled to the top, so horizontal trays and scrollable bodies keep their native gestures.
+ * Drag a bottom-sheet down or a left drawer left to dismiss it. The other axis keeps its native
+ * scroll gesture, and downward drags require content at the top.
  */
-export function useSheetDragToDismiss(onDismiss: () => void) {
+export function useSheetDragToDismiss(
+  onDismiss: () => void,
+  direction: SheetDragDirection = "down",
+) {
   const [dragOffset, setDragOffset] = useState<number | null>(null);
   const gestureRef = useRef<SheetDragGesture | null>(null);
   const scrollGuardRef = useRef<{
@@ -63,8 +70,10 @@ export function useSheetDragToDismiss(onDismiss: () => void) {
       startY: event.clientY,
       scrollParent: findScrollParent(target),
       locked: false,
+      lastX: event.clientX,
       lastY: event.clientY,
       lastTime: event.timeStamp,
+      velocityX: 0,
       velocityY: 0,
     };
 
@@ -87,7 +96,9 @@ export function useSheetDragToDismiss(onDismiss: () => void) {
     if (!gesture.locked) {
       if (Math.abs(dx) < ACTIVATION_PX && Math.abs(dy) < ACTIVATION_PX) return;
       const scrolledDown = (gesture.scrollParent?.scrollTop ?? 0) > SCROLL_TOP_EPSILON_PX;
-      if (Math.abs(dx) >= Math.abs(dy) || dy <= 0 || scrolledDown) {
+      const locksDownward = dy > 0 && Math.abs(dy) > Math.abs(dx) && !scrolledDown;
+      const locksLeftward = dx < 0 && Math.abs(dx) > Math.abs(dy);
+      if (!(direction === "down" ? locksDownward : locksLeftward)) {
         gestureRef.current = null;
         releaseScrollGuard();
         return;
@@ -102,11 +113,13 @@ export function useSheetDragToDismiss(onDismiss: () => void) {
 
     const elapsed = event.timeStamp - gesture.lastTime;
     if (elapsed > 0) {
+      gesture.velocityX = (event.clientX - gesture.lastX) / elapsed;
       gesture.velocityY = (event.clientY - gesture.lastY) / elapsed;
+      gesture.lastX = event.clientX;
       gesture.lastY = event.clientY;
       gesture.lastTime = event.timeStamp;
     }
-    setDragOffset(Math.max(0, dy));
+    setDragOffset(direction === "down" ? Math.max(0, dy) : Math.min(0, dx));
   };
 
   const settle = (event: ReactPointerEvent<HTMLElement>) => {
@@ -126,10 +139,14 @@ export function useSheetDragToDismiss(onDismiss: () => void) {
     setDragOffset(null);
     if (!dragged) return;
 
-    const height = event.currentTarget.getBoundingClientRect().height;
-    const distance = Math.max(0, gesture.lastY - gesture.startY);
+    const size = event.currentTarget.getBoundingClientRect();
+    const [distance, velocity, movingTowardDismiss] =
+      direction === "down"
+        ? [Math.max(0, gesture.lastY - gesture.startY), gesture.velocityY, gesture.velocityY > 0]
+        : [Math.max(0, gesture.startX - gesture.lastX), gesture.velocityX, gesture.velocityX < 0];
     const shouldDismiss =
-      distance > height * CLOSE_DISTANCE_RATIO || gesture.velocityY > CLOSE_VELOCITY_PX_PER_MS;
+      distance > (direction === "down" ? size.height : size.width) * CLOSE_DISTANCE_RATIO ||
+      (movingTowardDismiss && Math.abs(velocity) > CLOSE_VELOCITY_PX_PER_MS);
     if (shouldDismiss) {
       suppressClickRef.current = true;
       onDismiss();
@@ -147,7 +164,11 @@ export function useSheetDragToDismiss(onDismiss: () => void) {
     style:
       dragOffset === null
         ? undefined
-        : { transform: `translateY(${dragOffset}px)`, transition: "none" },
+        : {
+            transform:
+              direction === "down" ? `translateY(${dragOffset}px)` : `translateX(${dragOffset}px)`,
+            transition: "none",
+          },
     props: {
       onPointerDown,
       onPointerMove,

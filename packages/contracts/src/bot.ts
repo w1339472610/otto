@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
+import { ProviderOptionSelections } from "./model.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 
 /**
@@ -15,6 +16,7 @@ export type BotAssistantId = typeof BotAssistantId.Type;
 export const BotModelSelection = Schema.Struct({
   instanceId: TrimmedNonEmptyString,
   model: TrimmedNonEmptyString,
+  options: Schema.optionalKey(ProviderOptionSelections),
 });
 export type BotModelSelection = typeof BotModelSelection.Type;
 
@@ -112,6 +114,12 @@ export const BotChannel = Schema.Struct({
   readSeq: Schema.optionalKey(Schema.Number),
   /** Highest message `seq` active when the user stopped work in this channel; late callbacks before it stay quiet. */
   stoppedThroughSeq: Schema.optionalKey(Schema.Number),
+  /** Optional shared channel notice / guidelines (Markdown) injected into channel assistants (not task threads). */
+  notice: Schema.optionalKey(Schema.String),
+  /** ISO timestamp when the channel notice was last updated. */
+  noticeUpdatedAt: Schema.optionalKey(IsoDateTime),
+  /** Who last updated the channel notice (`"user"` or an assistant id). */
+  noticeUpdatedBy: Schema.optionalKey(Schema.String),
   createdAt: IsoDateTime,
 });
 export type BotChannel = typeof BotChannel.Type;
@@ -397,6 +405,8 @@ export const BotBinding = Schema.Struct({
   lastSeenSeq: Schema.optionalKey(Schema.Number),
   /** Fingerprint of the static persona last injected into this session across restarts. */
   personaFingerprint: Schema.optionalKey(Schema.String),
+  /** Channel notice last delivered to this session, so mid-conversation edits propagate across restarts. */
+  noticeFingerprint: Schema.optionalKey(Schema.String),
 });
 export type BotBinding = typeof BotBinding.Type;
 
@@ -647,6 +657,7 @@ export const BotCommand = Schema.Union([
     avatar: Schema.optionalKey(Schema.NullOr(BotChannelAvatar)),
     autoReplyAssistantId: Schema.optionalKey(Schema.NullOr(BotAssistantId)),
     autoFollowUp: Schema.optionalKey(Schema.Boolean),
+    notice: Schema.optionalKey(Schema.NullOr(Schema.String)),
   }),
   Schema.Struct({
     type: Schema.Literal("deleteChannel"),

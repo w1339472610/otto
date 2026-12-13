@@ -546,6 +546,7 @@ const ACKNOWLEDGED_THREAD_EVENTS: ReadonlySet<string> = new Set<
   "thread.pin-reordered",
   "thread.active-reordered",
   "thread.model-selection-updated",
+  "thread.bot-origin-updated",
   "thread.provider-switched",
 ]);
 

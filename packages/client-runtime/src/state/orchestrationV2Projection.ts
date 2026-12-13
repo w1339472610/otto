@@ -333,6 +333,7 @@ export function applyOrchestrationV2ProjectionEvent(
     case "thread.runtime-mode-updated":
     case "thread.interaction-mode-updated":
     case "thread.model-selection-updated":
+    case "thread.bot-origin-updated":
     case "thread.provider-switched":
     case "thread.guest-share-updated":
       return { ...base, thread: event.payload };

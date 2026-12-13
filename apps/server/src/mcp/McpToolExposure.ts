@@ -121,7 +121,20 @@ export const make = (
         terms.push("schedule_task", "chat_save_routine", "chat_routines");
       }
       if (loweredQuery.includes("频道")) {
-        terms.push("chat_channels", "chat_post", "chat_create_channel", "chat_history");
+        terms.push(
+          "chat_channels",
+          "chat_post",
+          "chat_create_channel",
+          "chat_update_channel_notice",
+          "chat_history",
+        );
+      }
+      if (
+        loweredQuery.includes("公告") ||
+        loweredQuery.includes("群规") ||
+        loweredQuery.includes("规范")
+      ) {
+        terms.push("chat_update_channel_notice", "chat_channels");
       }
       if (loweredQuery.includes("发消息") || loweredQuery.includes("通知")) {
         terms.push("chat_post", "chat_channels");

@@ -210,6 +210,7 @@ const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread |
     case "thread.guest-share-updated":
     case "thread.metadata-updated":
     case "thread.model-selection-updated":
+    case "thread.bot-origin-updated":
     case "thread.provider-switched":
       return event.payload;
     default:

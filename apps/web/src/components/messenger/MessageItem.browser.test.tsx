@@ -3,7 +3,7 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";
 import {
   globalRightPanelRef,
@@ -256,7 +256,7 @@ it("shows new topic button and Mira-aligned vertical more menu", async () => {
   await userEvent.hover(screen.getByText("你好，有什么可以帮你？"));
   await userEvent.click(screen.getByRole("button", { name: "更多" }));
   await userEvent.hover(page.getByRole("menuitem", { name: "更多" }));
-  await expect.element(page.getByRole("menuitem", { name: "置顶消息" })).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "置顶消息" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("menuitem", { name: "复制链接" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("menuitem", { name: "记为事项" })).not.toBeInTheDocument();
 });
@@ -1262,10 +1262,11 @@ it("highlights @我 inline inside assistant markdown replies and marks the bubbl
   expect(screen.container.querySelector("code")?.textContent).toBe("@我");
 });
 
-it("hides the desktop hover bar on mobile and opens the bottom action sheet on a non-interactive touch tap", async () => {
+it("hides the desktop hover bar and opens message actions on a touch long press", async () => {
   const previousViewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(390, 844);
   try {
+    using _timers = fakeTimers();
     const actions = makeActions();
     await using screen = await render(
       <div className="mx-root" data-mobile-layout="true" style={{ width: 390 }}>
@@ -1307,6 +1308,19 @@ it("hides the desktop hover bar on mobile and opens the bottom action sheet on a
       }),
     );
 
+    await expect.element(page.getByRole("button", { name: "复制文字" })).not.toBeInTheDocument();
+
+    msgEl.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: "touch",
+        clientX: 120,
+        clientY: 120,
+      }),
+    );
+    await act(() => vi.advanceTimersByTime(560));
+
     const likeButton = page.getByRole("button", { name: "赞" });
     await expect.element(likeButton).toBeVisible();
     await expect.element(page.getByRole("button", { name: "复制文字" })).toBeVisible();
@@ -1317,10 +1331,11 @@ it("hides the desktop hover bar on mobile and opens the bottom action sheet on a
   }
 });
 
-it("does not open the message action sheet from an existing interactive touch target", async () => {
+it("does not open message actions by holding an interactive touch target", async () => {
   const previousViewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(390, 844);
   try {
+    using _timers = fakeTimers();
     const quoted = { ...message, seq: 11, text: "上一条" };
     const reply = { ...message, seq: 12, replyTo: quoted.seq };
     await using screen = await render(
@@ -1360,8 +1375,287 @@ it("does not open the message action sheet from an existing interactive touch ta
       }),
     );
 
+    await act(() => vi.advanceTimersByTime(560));
+
     await expect.element(page.getByRole("button", { name: "复制文字" })).not.toBeInTheDocument();
   } finally {
     await page.viewport(previousViewport.width, previousViewport.height);
   }
+});
+
+it("adapts digest cards to mobile viewports with full width, stacked header, and touch-friendly rows", async () => {
+  const previousViewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(390, 844);
+  try {
+    const actDigestItem = vi.fn();
+    const actions = { ...makeActions(), actDigestItem };
+    const briefingMessage: MxMessage = {
+      seq: 33,
+      roomId: "dm-lead",
+      by: "lead",
+      at: 2_000,
+      text: "【每日简报】",
+      kind: "text",
+      digest: {
+        kind: "briefing",
+        title: "每日简报",
+        summary: "1 项需接手 · 1 项自动收尾",
+        items: [
+          {
+            id: "choice:1",
+            title: "生产库迁移授权：升级主库索引并切换线上只读流量",
+            meta: "已等 28 分钟",
+            detail: "等待确认是否执行迁移脚本",
+            reason: "涉及生产库变更，需你授权",
+            tier: "needs_you",
+            approval: true,
+            status: "open",
+            tone: "warn",
+            channelId: "dm-lead",
+          },
+          {
+            id: "inbox:2",
+            title: "制作新年快乐网页",
+            meta: "已交付",
+            tier: "needs_you",
+            status: "done",
+            tone: "info",
+            channelId: "dm-lead",
+          },
+        ],
+      },
+    };
+
+    await using screen = await render(
+      <div className="mx-root" data-mobile-layout="true" style={{ width: 390 }}>
+        <style>{appStyles}</style>
+        <div className="mx-scroll-inner">
+          <MessageItem
+            space={space}
+            message={briefingMessage}
+            now={2_000}
+            userName="你"
+            actions={actions}
+            onOpenThread={vi.fn()}
+          />
+        </div>
+      </div>,
+      { router: false },
+    );
+
+    const bodyEl = screen.container.querySelector<HTMLElement>(".mx-body")!;
+    const cardEl = screen.container.querySelector<HTMLElement>(".mx-digest")!;
+    const headTextEl = screen.container.querySelector<HTMLElement>(".mx-digest-head-text")!;
+    const summaryEl = screen.container.querySelector<HTMLElement>(".mx-digest-summary")!;
+    const rowEl = screen.container.querySelector<HTMLElement>(".mx-digest-row")!;
+    const titleEl = screen.container.querySelector<HTMLElement>(".mx-digest-title")!;
+    const metaEl = screen.container.querySelector<HTMLElement>(".mx-digest-meta")!;
+    const hoverActionsEl = screen.container.querySelector<HTMLElement>(".mx-digest-hover-actions")!;
+
+    expect(
+      Math.abs(cardEl.getBoundingClientRect().width - bodyEl.getBoundingClientRect().width),
+    ).toBeLessThanOrEqual(2);
+    expect(getComputedStyle(headTextEl).flexDirection).toBe("column");
+    expect(getComputedStyle(summaryEl).whiteSpace).toBe("normal");
+    expect(rowEl.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    expect(getComputedStyle(titleEl).whiteSpace).toBe("normal");
+
+    await userEvent.click(rowEl);
+    expect(getComputedStyle(hoverActionsEl).display).toBe("none");
+    expect(getComputedStyle(metaEl).display).not.toBe("none");
+
+    const doneBtn = screen.container.querySelector<HTMLElement>(
+      '.mx-digest-expand .mx-digest-action-btn[data-primary="true"]',
+    )!;
+    expect(doneBtn.getBoundingClientRect().height).toBeGreaterThanOrEqual(36);
+  } finally {
+    await page.viewport(previousViewport.width, previousViewport.height);
+  }
+});
+
+it("docks dispatched assistant thread entry inside a working live bubble and supports expanding and stopping", async () => {
+  const stopTurn = vi.fn();
+  const onOpenThread = vi.fn();
+  const devAssistant = {
+    ...assistant,
+    id: "dev",
+    name: "开发助手",
+    color: "#f97316",
+  };
+  const userRequest: MxMessage = {
+    seq: 20,
+    roomId: room.id,
+    by: ME,
+    at: 1_000,
+    text: "请你帮我让开发助手写一个新年快乐的网页。",
+    kind: "text",
+  };
+  const liveLead: MxMessage = {
+    seq: 21,
+    roomId: room.id,
+    by: assistant.id,
+    at: 1_100,
+    replyTo: userRequest.seq,
+    text: "",
+    kind: "answer",
+    state: "working",
+    trail: [{ k: "tool", target: "chat_start_task" }],
+  };
+  const dispatchedPrompt: MxMessage = {
+    seq: 22,
+    thread: liveLead.seq,
+    roomId: room.id,
+    by: assistant.id,
+    at: 1_200,
+    text: "开发助手：请创建新年快乐主题网页。",
+    kind: "text",
+    task: {
+      id: "task-dev-1",
+      title: "制作新年快乐网页",
+      brief: "请创建新年快乐主题网页。",
+      roomId: room.id,
+      requesterId: assistant.id,
+      doerId: devAssistant.id,
+      status: "running",
+      startedAt: 1_200,
+    },
+  };
+  const devWorking: MxMessage = {
+    seq: 23,
+    thread: liveLead.seq,
+    roomId: room.id,
+    by: devAssistant.id,
+    at: 1_300,
+    text: "",
+    kind: "answer",
+    state: "working",
+  };
+  const liveSpace: MxSpace = {
+    ...space,
+    assistants: [...space.assistants, devAssistant],
+    messages: [userRequest, liveLead, dispatchedPrompt, devWorking],
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 680 }}>
+      <style>{appStyles}</style>
+      <div className="mx-scroll-inner">
+        <MessageItem
+          space={liveSpace}
+          message={liveLead}
+          now={5_000}
+          userName="你"
+          actions={{ ...makeActions(), stopTurn }}
+          onOpenThread={onOpenThread}
+        />
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const liveBubble = screen.container.querySelector<HTMLElement>('.mx-bubble[data-kind="live"]')!;
+  expect(liveBubble).not.toBeNull();
+  expect(liveBubble.dataset.hasThread).toBe("true");
+  expect(liveBubble.querySelector<HTMLElement>(".mx-live-icon")?.dataset.action).toBe("dispatch");
+  expect(liveBubble.querySelector(".mx-live-text")?.textContent).toBe(
+    "已派发给 开发助手，等待结果",
+  );
+
+  const dockedEntry = liveBubble.querySelector<HTMLElement>(".mx-thread[data-docked]");
+  expect(dockedEntry).not.toBeNull();
+  expect(screen.container.querySelectorAll(".mx-thread")).toHaveLength(1);
+  expect(dockedEntry!.textContent).toContain("开发助手 工作中");
+
+  await userEvent.click(dockedEntry!);
+  expect(onOpenThread).toHaveBeenCalledWith(liveLead.seq);
+
+  const liveHead = liveBubble.querySelector<HTMLElement>(".mx-live-head")!;
+  await userEvent.click(liveHead);
+  expect(liveBubble.dataset.open).toBe("true");
+  expect(liveBubble.querySelector(".mx-work-body")).not.toBeNull();
+
+  const stopButton = liveBubble.querySelector<HTMLElement>(".mx-live-stop")!;
+  await userEvent.click(stopButton);
+  expect(stopTurn).toHaveBeenCalledWith(room.id, liveLead.seq);
+});
+
+it("renders semantic live action icons matching each assistant behavior", async () => {
+  const cases: ReadonlyArray<{
+    readonly seq: number;
+    readonly msg: Partial<MxMessage>;
+    readonly expectedAction: string;
+    readonly expectedText: string;
+  }> = [
+    {
+      seq: 30,
+      msg: { state: "working" },
+      expectedAction: "think",
+      expectedText: "正在思考…",
+    },
+    {
+      seq: 31,
+      msg: { state: "working", trail: [{ k: "read", target: "MessageItem.tsx" }] },
+      expectedAction: "read",
+      expectedText: "在读 MessageItem.tsx",
+    },
+    {
+      seq: 32,
+      msg: { state: "working", trail: [{ k: "edit", target: "messenger.css" }] },
+      expectedAction: "edit",
+      expectedText: "在改 messenger.css",
+    },
+    {
+      seq: 33,
+      msg: { state: "working", trail: [{ k: "test" }] },
+      expectedAction: "shell",
+      expectedText: "在运行测试",
+    },
+    {
+      seq: 34,
+      msg: { state: "working", waiting: true },
+      expectedAction: "wait",
+      expectedText: "等你回答",
+    },
+  ];
+  const messages: MxMessage[] = cases.map((item) => ({
+    seq: item.seq,
+    roomId: room.id,
+    by: assistant.id,
+    at: 1_000,
+    text: "",
+    kind: "answer",
+    ...item.msg,
+  }));
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 680 }}>
+      <style>{appStyles}</style>
+      <div className="mx-scroll-inner">
+        {messages.map((item) => (
+          <MessageItem
+            key={item.seq}
+            space={{ ...space, messages }}
+            message={item}
+            now={5_000}
+            userName="你"
+            actions={makeActions()}
+            onOpenThread={vi.fn()}
+          />
+        ))}
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const bubbles = Array.from(
+    screen.container.querySelectorAll<HTMLElement>('.mx-bubble[data-kind="live"]'),
+  );
+  expect(bubbles).toHaveLength(cases.length);
+  cases.forEach((item, index) => {
+    const bubble = bubbles[index]!;
+    expect(bubble.querySelector<HTMLElement>(".mx-live-icon")?.dataset.action).toBe(
+      item.expectedAction,
+    );
+    expect(bubble.querySelector(".mx-live-text")?.textContent).toBe(item.expectedText);
+  });
 });

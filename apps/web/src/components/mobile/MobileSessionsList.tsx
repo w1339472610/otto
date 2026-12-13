@@ -100,7 +100,7 @@ const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Ma
 
 const mobileInboxReturns = createInboxReturnTracker();
 
-type MobileSessionsFilter = "all" | "working" | "settled";
+type MobileSessionsFilter = "all" | "completed" | "working" | "settled";
 
 function MobileShelfHeader(props: {
   readonly label: string;
@@ -178,6 +178,9 @@ export function MobileSessionsList() {
     "hide-bot",
     Schema.String,
   );
+  const [completedShelfExpanded, setCompletedShelfExpanded] = useState(true);
+  const [workingShelfExpanded, setWorkingShelfExpanded] = useState(false);
+  const [settledShelfExpanded, setSettledShelfExpanded] = useState(false);
   const botWorkspacesFilter = parseSidebarBotWorkspacesFilter(storedBotWorkspacesFilter);
 
   const scopeResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${botFilter}:${botWorkspacesFilter}:${query.trim()}`;
@@ -297,16 +300,16 @@ export function MobileSessionsList() {
   });
   const olderSettledShelf = useOlderSettledShelf({
     scopes: olderSettledScopes,
-    expanded: sessionFilter === "settled",
+    expanded: settledShelfExpanded,
     visibleCount: query.trim().length === 0 ? settledVisibleCount : 0,
   });
   const shelves = deriveThreadListShelves({
     workingThreads: partition.workingThreads,
     snoozedThreads: partition.snoozedThreads,
     settledThreads: partition.settledThreads,
-    workingShelfExpanded: true,
+    workingShelfExpanded: sessionFilter === "working" || workingShelfExpanded,
     snoozedShelfExpanded,
-    settledShelfExpanded: sessionFilter === "settled",
+    settledShelfExpanded: settledShelfExpanded,
     workingRouteThreadKey: null,
     parkedRouteThreadKey: null,
     settledLimit: settledVisibleCount,
@@ -441,6 +444,13 @@ export function MobileSessionsList() {
       });
   };
 
+  const selectSessionFilter = (filter: MobileSessionsFilter) => {
+    setSessionFilter(filter);
+    setCompletedShelfExpanded(filter === "all" || filter === "completed");
+    setWorkingShelfExpanded(filter === "working");
+    setSettledShelfExpanded(filter === "settled");
+  };
+
   const renderThreadRow = (input: {
     readonly thread: EnvironmentThreadShell;
     readonly variant: "card" | "slim";
@@ -508,8 +518,9 @@ export function MobileSessionsList() {
     ...partition.pinnedThreads.map((thread) => ({ thread, pinned: true })),
     ...partition.activeThreads.map((thread) => ({ thread, pinned: false })),
   ];
+  const completedCount = primaryRows.length;
   const allSessionsCount =
-    primaryRows.length + shelves.workingCount + shelves.snoozedCount + shelves.settledCount;
+    completedCount + shelves.workingCount + shelves.snoozedCount + shelves.settledCount;
   const hasAnyVisibleSection =
     primaryRows.length > 0 ||
     shelves.workingCount > 0 ||
@@ -517,6 +528,76 @@ export function MobileSessionsList() {
     shelves.settledCount > 0;
   const hasFilters = effectiveEnvironmentId !== null || selectedProjectScope !== null;
   const hasWorking = filteredThreads.some((thread) => isThreadWorking(thread));
+
+  const renderCompletedRows = () =>
+    primaryRows.map(({ thread, pinned }, index) =>
+      renderThreadRow({
+        thread,
+        variant: "card",
+        snoozed: false,
+        pinned,
+        showSeparator: index < primaryRows.length - 1,
+      }),
+    );
+
+  const renderWorkingRows = () =>
+    shelves.visibleWorkingThreads.map((thread, index) =>
+      renderThreadRow({
+        thread,
+        variant: "card",
+        snoozed: false,
+        pinned: false,
+        showSeparator: index < shelves.visibleWorkingThreads.length - 1,
+      }),
+    );
+
+  const renderSettledRows = () => (
+    <>
+      {shelves.renderedSettledThreads.map((thread, index) =>
+        renderThreadRow({
+          thread,
+          variant: "slim",
+          snoozed: false,
+          pinned: thread.pinnedAt != null,
+          showSeparator: index < shelves.renderedSettledThreads.length - 1,
+        }),
+      )}
+      {shelves.hiddenSettledCount > 0 ? (
+        <button
+          type="button"
+          disabled={olderSettledShelf.loading}
+          onClick={() => {
+            if (olderSettledShelf.loading) return;
+            olderSettledShelf.retry();
+            if (!olderSettledShelf.failed) {
+              setSettledTail((current) => ({
+                scopeKey: current.scopeKey,
+                count: current.count + THREAD_LIST_SETTLED_PAGE_COUNT,
+              }));
+            }
+          }}
+          className="flex min-h-10 w-full items-center gap-2 px-4 py-2 text-left text-sm text-muted-foreground transition-opacity active:opacity-65 disabled:opacity-50"
+        >
+          <ChevronDownIcon className="size-4 shrink-0" aria-hidden="true" />
+          <span>
+            {olderSettledShelf.loading
+              ? gt`Loading`
+              : olderSettledShelf.failed
+                ? gt`Could not load older threads. Retry`
+                : gt`${plural(
+                    {
+                      count: Math.min(shelves.hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT),
+                    },
+                    {
+                      one: part`Show ${{ count: Math.min(shelves.hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
+                      other: part`Show ${{ count: Math.min(shelves.hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
+                    },
+                  )}`}
+          </span>
+        </button>
+      ) : null}
+    </>
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the layout-owned dock's working dot in step with the visible tab
   useLayoutEffect(() => {
@@ -694,44 +775,6 @@ export function MobileSessionsList() {
               </button>
             </div>
           ) : null}
-
-          {!isSearching && hasAnyVisibleSection ? (
-            <div className="pointer-events-auto mt-2 flex items-center gap-2 overflow-x-auto pb-1.5">
-              <button
-                type="button"
-                data-active={sessionFilter === "all" ? "true" : undefined}
-                onClick={() => setSessionFilter("all")}
-                className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
-              >
-                <span>
-                  <T>Completed</T>
-                </span>
-                <span className="tabular-nums opacity-75">{allSessionsCount}</span>
-              </button>
-              <button
-                type="button"
-                data-active={sessionFilter === "working" ? "true" : undefined}
-                onClick={() => setSessionFilter("working")}
-                className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
-              >
-                <span>
-                  <T>Working</T>
-                </span>
-                <span className="tabular-nums opacity-75">{shelves.workingCount}</span>
-              </button>
-              <button
-                type="button"
-                data-active={sessionFilter === "settled" ? "true" : undefined}
-                onClick={() => setSessionFilter("settled")}
-                className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
-              >
-                <span>
-                  <T>Settled</T>
-                </span>
-                <span className="tabular-nums opacity-75">{shelves.settledCount}</span>
-              </button>
-            </div>
-          ) : null}
         </header>
 
         <div
@@ -794,90 +837,143 @@ export function MobileSessionsList() {
             </div>
           ) : (
             <div>
-              {sortedProjectScopes.length > 0 && selectedProjectScope === null ? (
-                <section aria-label={gt`Workspaces`} className="px-4 pt-1">
-                  <div className="pb-2.5 text-xs font-semibold text-muted-foreground">
-                    <T>Workspaces</T>
-                  </div>
-                  <div className="grid grid-cols-3 gap-3">
-                    {sortedProjectScopes.slice(0, 2).map((scope) => (
-                      <div
-                        key={scope.key}
-                        className="mobile-glass-card flex min-h-[100px] flex-col justify-between rounded-3xl p-3"
-                      >
-                        <div className="flex min-w-0 items-start">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedProjectKey(scope.key)}
-                            className="min-w-0 flex-1 text-left"
-                          >
-                            <span className="block truncate text-xs font-semibold leading-tight text-foreground">
-                              {scope.title}
-                            </span>
-                          </button>
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedProjectKey(scope.key)}
-                            className="flex min-w-0 items-center gap-1 text-left text-2xs text-muted-foreground"
-                          >
-                            <FolderIcon className="size-3.5 shrink-0 text-primary/80" />
-                            <span className="truncate">{gt`Filter`}</span>
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={gt`New thread in ${{ project: scope.title }}`}
-                            onClick={() => {
-                              void handleNewThread(
-                                scopeProjectRef(
-                                  scope.representative.environmentId,
-                                  scope.representative.id,
-                                ),
-                                { replace: false },
-                              );
-                            }}
-                            className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] text-foreground transition-transform active:scale-90"
-                          >
-                            <PlusIcon className="size-3.5" strokeWidth={2} />
-                          </button>
-                        </div>
+              {!isSearching && hasAnyVisibleSection ? (
+                <>
+                  {sortedProjectScopes.length > 0 && selectedProjectScope === null ? (
+                    <section aria-label={gt`Workspaces`} className="px-4 pt-1">
+                      <div className="pb-2.5 text-xs font-semibold text-muted-foreground">
+                        <T>Workspaces</T>
                       </div>
-                    ))}
-                    {sortedProjectScopes.length > 2 ? (
-                      <button
-                        type="button"
-                        onClick={() => setWorkspaceSheetOpen(true)}
-                        className="mobile-glass-card flex min-h-[100px] flex-col items-center justify-center gap-2 rounded-3xl p-3 text-center transition-transform active:scale-[0.98]"
-                      >
-                        <span className="flex size-8 items-center justify-center rounded-full bg-foreground/[0.06] text-muted-foreground">
-                          <EllipsisIcon className="size-4" strokeWidth={2} />
-                        </span>
-                        <span className="text-sm font-semibold leading-tight text-foreground">
-                          <span className="flex items-center gap-1.5">
-                            <T>More projects</T>
-                            <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                              +{sortedProjectScopes.length - 2}
+                      <div className="grid grid-cols-3 gap-3">
+                        {sortedProjectScopes.slice(0, 2).map((scope) => (
+                          <div
+                            key={scope.key}
+                            className="mobile-glass-card flex min-h-[100px] flex-col justify-between rounded-3xl p-3"
+                          >
+                            <div className="flex min-w-0 items-start">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedProjectKey(scope.key)}
+                                className="min-w-0 flex-1 text-left"
+                              >
+                                <span className="block truncate text-xs font-semibold leading-tight text-foreground">
+                                  {scope.title}
+                                </span>
+                              </button>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedProjectKey(scope.key)}
+                                className="flex min-w-0 items-center gap-1 text-left text-2xs text-muted-foreground"
+                              >
+                                <FolderIcon className="size-3.5 shrink-0 text-primary/80" />
+                                <span className="truncate">{gt`Filter`}</span>
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={gt`New thread in ${{ project: scope.title }}`}
+                                onClick={() => {
+                                  void handleNewThread(
+                                    scopeProjectRef(
+                                      scope.representative.environmentId,
+                                      scope.representative.id,
+                                    ),
+                                    { replace: false },
+                                  );
+                                }}
+                                className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] text-foreground transition-transform active:scale-90"
+                              >
+                                <PlusIcon className="size-3.5" strokeWidth={2} />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                        {sortedProjectScopes.length > 2 ? (
+                          <button
+                            type="button"
+                            onClick={() => setWorkspaceSheetOpen(true)}
+                            className="mobile-glass-card flex min-h-[100px] flex-col items-center justify-center gap-2 rounded-3xl p-3 text-center transition-transform active:scale-[0.98]"
+                          >
+                            <span className="flex size-8 items-center justify-center rounded-full bg-foreground/[0.06] text-muted-foreground">
+                              <EllipsisIcon className="size-4" strokeWidth={2} />
                             </span>
-                          </span>
-                        </span>
-                      </button>
-                    ) : null}
+                            <span className="text-sm font-semibold leading-tight text-foreground">
+                              <span className="flex items-center gap-1.5">
+                                <T>More projects</T>
+                                <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                                  +{sortedProjectScopes.length - 2}
+                                </span>
+                              </span>
+                            </span>
+                          </button>
+                        ) : null}
+                      </div>
+                    </section>
+                  ) : null}
+
+                  <div className="mobile-sticky-filter-tabs pointer-events-auto flex items-center gap-2 overflow-x-auto px-4 pb-1.5">
+                    <button
+                      type="button"
+                      data-active={sessionFilter === "all" ? "true" : undefined}
+                      onClick={() => selectSessionFilter("all")}
+                      className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
+                    >
+                      <span>
+                        <T>All</T>
+                      </span>
+                      <span className="tabular-nums opacity-75">{allSessionsCount}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-active={sessionFilter === "completed" ? "true" : undefined}
+                      onClick={() => selectSessionFilter("completed")}
+                      className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
+                    >
+                      <span>
+                        <T>Completed</T>
+                      </span>
+                      <span className="tabular-nums opacity-75">{completedCount}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-active={sessionFilter === "working" ? "true" : undefined}
+                      onClick={() => selectSessionFilter("working")}
+                      className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
+                    >
+                      <span>
+                        <T>Working</T>
+                      </span>
+                      <span className="tabular-nums opacity-75">{shelves.workingCount}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-active={sessionFilter === "settled" ? "true" : undefined}
+                      onClick={() => selectSessionFilter("settled")}
+                      className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
+                    >
+                      <span>
+                        <T>Settled</T>
+                      </span>
+                      <span className="tabular-nums opacity-75">{shelves.settledCount}</span>
+                    </button>
                   </div>
-                </section>
+                </>
               ) : null}
 
               {sessionFilter === "all" ? (
                 <>
-                  {primaryRows.map(({ thread, pinned }, index) =>
-                    renderThreadRow({
-                      thread,
-                      variant: "card",
-                      snoozed: false,
-                      pinned,
-                      showSeparator: index < primaryRows.length - 1,
-                    }),
-                  )}
+                  {completedCount > 0 ? (
+                    <section aria-label={gt({ context: "thread list section" })`Completed`}>
+                      <MobileShelfHeader
+                        label={gt({ context: "thread list section" })`Completed`}
+                        count={completedCount}
+                        expanded={completedShelfExpanded}
+                        onToggle={() => setCompletedShelfExpanded((value) => !value)}
+                      />
+                      {completedShelfExpanded ? renderCompletedRows() : null}
+                    </section>
+                  ) : null}
 
                   {shelves.snoozedCount > 0 ? (
                     <section aria-label={gt({ context: "thread list section" })`Snoozed`}>
@@ -900,20 +996,51 @@ export function MobileSessionsList() {
                         : null}
                     </section>
                   ) : null}
+
+                  {shelves.workingCount > 0 ? (
+                    <section aria-label={gt({ context: "thread list section" })`Working`}>
+                      <MobileShelfHeader
+                        label={gt({ context: "thread list section" })`Working`}
+                        count={shelves.workingCount}
+                        expanded={workingShelfExpanded}
+                        onToggle={() => setWorkingShelfExpanded((value) => !value)}
+                      />
+                      {workingShelfExpanded ? renderWorkingRows() : null}
+                    </section>
+                  ) : null}
+
+                  {shelves.settledCount > 0 ? (
+                    <section aria-label={gt({ context: "thread list section" })`Settled`}>
+                      <MobileShelfHeader
+                        label={gt({ context: "thread list section" })`Settled`}
+                        count={shelves.settledCount}
+                        expanded={settledShelfExpanded}
+                        onToggle={() => setSettledShelfExpanded((value) => !value)}
+                      />
+                      {settledShelfExpanded ? renderSettledRows() : null}
+                    </section>
+                  ) : null}
                 </>
+              ) : null}
+
+              {sessionFilter === "completed" ? (
+                completedCount > 0 ? (
+                  renderCompletedRows()
+                ) : (
+                  <div className="px-6 py-16 text-center">
+                    <p className="text-sm font-medium text-foreground">
+                      <T>No completed chats</T>
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      <T>Idle coding sessions will show up here.</T>
+                    </p>
+                  </div>
+                )
               ) : null}
 
               {sessionFilter === "working" ? (
                 shelves.visibleWorkingThreads.length > 0 ? (
-                  shelves.visibleWorkingThreads.map((thread, index) =>
-                    renderThreadRow({
-                      thread,
-                      variant: "card",
-                      snoozed: false,
-                      pinned: false,
-                      showSeparator: index < shelves.visibleWorkingThreads.length - 1,
-                    }),
-                  )
+                  renderWorkingRows()
                 ) : (
                   <div className="px-6 py-16 text-center">
                     <p className="text-sm font-medium text-foreground">
@@ -928,54 +1055,7 @@ export function MobileSessionsList() {
 
               {sessionFilter === "settled" ? (
                 shelves.renderedSettledThreads.length > 0 ? (
-                  <>
-                    {shelves.renderedSettledThreads.map((thread, index) =>
-                      renderThreadRow({
-                        thread,
-                        variant: "slim",
-                        snoozed: false,
-                        pinned: thread.pinnedAt != null,
-                        showSeparator: index < shelves.renderedSettledThreads.length - 1,
-                      }),
-                    )}
-                    {shelves.hiddenSettledCount > 0 ? (
-                      <button
-                        type="button"
-                        disabled={olderSettledShelf.loading}
-                        onClick={() => {
-                          if (olderSettledShelf.loading) return;
-                          olderSettledShelf.retry();
-                          if (!olderSettledShelf.failed) {
-                            setSettledTail((current) => ({
-                              scopeKey: current.scopeKey,
-                              count: current.count + THREAD_LIST_SETTLED_PAGE_COUNT,
-                            }));
-                          }
-                        }}
-                        className="flex min-h-10 w-full items-center gap-2 px-4 py-2 text-left text-sm text-muted-foreground transition-opacity active:opacity-65 disabled:opacity-50"
-                      >
-                        <ChevronDownIcon className="size-4 shrink-0" aria-hidden="true" />
-                        <span>
-                          {olderSettledShelf.loading
-                            ? gt`Loading`
-                            : olderSettledShelf.failed
-                              ? gt`Could not load older threads. Retry`
-                              : gt`${plural(
-                                  {
-                                    count: Math.min(
-                                      shelves.hiddenSettledCount,
-                                      THREAD_LIST_SETTLED_PAGE_COUNT,
-                                    ),
-                                  },
-                                  {
-                                    one: part`Show ${{ count: Math.min(shelves.hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
-                                    other: part`Show ${{ count: Math.min(shelves.hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
-                                  },
-                                )}`}
-                        </span>
-                      </button>
-                    ) : null}
-                  </>
+                  renderSettledRows()
                 ) : (
                   <div className="px-6 py-16 text-center">
                     <p className="text-sm font-medium text-foreground">

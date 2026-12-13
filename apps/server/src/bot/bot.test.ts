@@ -933,6 +933,13 @@ it("parses and formats flat typed memory facts", () => {
     "",
     "- 2026-12-05 Rule: 先读测试再改",
     "- 2026-12-05 Lesson: 建表完成 · from: general#10",
+    "",
+    "## Done",
+    "",
+    "- 2026-12-05 已完成的一次性任务",
+    "",
+    "## Notes",
+    "",
     "- 无日期的旧事实",
   ].join("\n");
   const facts = parseBotMemoryFacts(raw);
@@ -954,6 +961,8 @@ it("parses and formats flat typed memory facts", () => {
     }),
   ).toBe("- 2026-12-05 Fact: 主仓库在 /repo · from: general#1");
   expect(formatMemoryForPrompt(raw)).toContain("先读测试再改");
+  expect(formatMemoryForPrompt(raw)).not.toContain("## Done");
+  expect(formatMemoryForPrompt(raw)).not.toContain("已完成的一次性任务");
   expect(formatMemoryForPrompt("")).toBe("");
 });
 
@@ -1022,12 +1031,13 @@ function makeBotTestLayer(
   const projects = new Map<string, Project>(
     (overrides.initialProjects ?? []).map((project) => [project.workspaceRoot, project]),
   );
+  const dispatch = overrides.dispatch ?? (() => Effect.succeed({ sequence: 0, storedEvents: [] }));
   return botLayer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-bot-dispatch-" }),
         Layer.mock(OrchestratorV2)({
-          dispatch: overrides.dispatch ?? (() => Effect.succeed({ sequence: 0, storedEvents: [] })),
+          dispatch,
         }),
         Layer.mock(DocumentText)({}),
         Layer.mock(ProjectService)({
@@ -1102,6 +1112,7 @@ function makeBotTestLayer(
             }),
         }),
         Layer.mock(ThreadManagementService)({
+          dispatch,
           getThreadEventSequence: () => Effect.succeed(0),
           getThreadShell: () =>
             Effect.succeed({
@@ -3027,7 +3038,11 @@ it.effect(
         brief: "用 fast",
         say: "派发 A",
         assistant: "dev",
-        modelSelection: { instanceId: "replay", model: "fast" },
+        modelSelection: {
+          instanceId: "replay",
+          model: "fast",
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
       });
       expect(startedReply).toContain("模型 replay/fast-model");
 
@@ -3044,11 +3059,16 @@ it.effect(
       expect(snap.assistants.find((a) => a.id === "dev")?.modelSelection).toBeNull();
       const taskA = snap.tasks.find((t) => t.title === "任务 A")!;
       const taskB = snap.tasks.find((t) => t.title === "任务 B")!;
-      expect(taskA.modelSelection).toEqual({ instanceId: "replay", model: "fast-model" });
+      expect(taskA.modelSelection).toEqual({
+        instanceId: "replay",
+        model: "fast-model",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      });
       expect(taskB.modelSelection).toEqual({ instanceId: "codex", model: "gpt-5" });
       expect(launchedModelsByThread.get(ThreadId.make(taskA.threadId!))).toEqual({
         instanceId: ProviderInstanceId.make("replay"),
         model: "fast-model",
+        options: [{ id: "reasoningEffort", value: "high" }],
       });
 
       const listText = yield* bot.tasksText(taskA.threadId!);
@@ -3089,6 +3109,7 @@ it.effect(
       expect(launchedModelsByThread.get(ThreadId.make(retriedA.threadId!))).toEqual({
         instanceId: ProviderInstanceId.make("replay"),
         model: "fast-model",
+        options: [{ id: "reasoningEffort", value: "high" }],
       });
     }).pipe(
       Effect.provide(
@@ -4649,6 +4670,7 @@ it.effect(
     const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
     const promptsByThread = new Map<string, string[]>();
     const botOriginsByThread = new Map<string, OrchestrationV2BotOrigin>();
+    const personaOriginUpdates: Array<OrchestrationV2ServerCommand> = [];
     const answersByThread = new Map<string, string>();
     const seqByThread = new Map<string, number>();
     const completeTurn = (threadIdStr: string, reply: string) =>
@@ -4800,12 +4822,30 @@ it.effect(
         ),
       );
       const personaChangePrompt = (promptsByThread.get(leadThread) ?? []).at(-1)!;
-      expect(personaChangePrompt).toContain("你的助手人设已更新");
-      expect(personaChangePrompt).toContain("负责变更后的结论审核");
+      expect(personaChangePrompt).not.toContain("你的助手人设已更新");
+      expect(personaChangePrompt).not.toContain("负责变更后的结论审核");
       expect(personaChangePrompt).toContain("按新人设再看一次");
+      expect(personaOriginUpdates.at(-1)).toMatchObject({
+        type: "thread.bot-origin.set",
+        threadId: leadThread,
+      });
+      expect(botOriginsByThread.get(leadThread)?.personaText).toContain("负责变更后的结论审核");
     }).pipe(
       Effect.provide(
         makeBotTestLayer(events, {
+          dispatch: (command) => {
+            if (command.type === "thread.bot-origin.set") {
+              personaOriginUpdates.push(command);
+              const origin = botOriginsByThread.get(command.threadId);
+              if (origin !== undefined) {
+                botOriginsByThread.set(command.threadId, {
+                  ...origin,
+                  personaText: command.personaText,
+                });
+              }
+            }
+            return Effect.succeed({ sequence: 0, storedEvents: [] });
+          },
           sendToThread: ({ threadId, messageId, text }) => {
             const list = promptsByThread.get(threadId) ?? [];
             list.push(text);
@@ -5454,6 +5494,277 @@ it.effect(
               list.push(prompt);
               promptsByThread.set(threadId, list);
             }
+          },
+          sendToThread: ({ threadId, messageId, text }) => {
+            const list = promptsByThread.get(threadId) ?? [];
+            list.push(text);
+            promptsByThread.set(threadId, list);
+            const run = makeBotRun(threadId, messageId, "running");
+            runsByThread.set(threadId, run);
+            return Effect.succeed({
+              message: { attachments: [] },
+              delivery: "started",
+              run,
+            } as unknown as ThreadManagementSendResult);
+          },
+          getThreadRecords: (threadId) => {
+            const ans = answersByThread.get(threadId);
+            return Effect.succeed({
+              turnItems: ans === undefined ? [] : [said(1, ans)],
+            } as unknown as OrchestrationV2ThreadProjection);
+          },
+        }),
+      ),
+    );
+  },
+);
+
+it("injects channel notice into public channel persona only, never DM or task sessions", () => {
+  const lead: BotAssistant = {
+    id: "lead",
+    name: "主管",
+    tagline: "拆解需求并派活",
+    job: "统筹调度",
+    canDispatch: true,
+    workspaceRoot: "",
+    modelSelection: null,
+    runtimeMode: "full-access",
+  };
+  const notice = "## 项目目录\n- `/Volumes/work/t3-mira-bot`";
+
+  const channelPersona = persona({
+    assistant: lead,
+    assistants: [lead],
+    channelName: "研发群",
+    channelKind: "channel",
+    channelNotice: notice,
+  });
+  expect(channelPersona).toContain("## 群公告（本群共同规范与背景，全群频道助手共同遵守）");
+  expect(channelPersona).toContain(notice);
+
+  const dmPersona = persona({
+    assistant: lead,
+    assistants: [lead],
+    channelName: "主管",
+    channelKind: "dm",
+    channelNotice: notice,
+  });
+  expect(dmPersona).not.toContain("## 群公告");
+
+  const taskPersona = persona({
+    assistant: lead,
+    assistants: [lead],
+    channelName: "研发群",
+    channelKind: "channel",
+    channelNotice: notice,
+    inTask: true,
+  });
+  expect(taskPersona).not.toContain("## 群公告");
+});
+
+it.effect(
+  "persists channel notice updates, supports supervisor MCP edits, and pushes delta to active channel sessions without injecting into tasks",
+  () => {
+    const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+    const promptsByThread = new Map<string, string[]>();
+    const botOriginsByThread = new Map<string, { personaText?: string }>();
+    const runsByThread = new Map<string, OrchestrationV2Run>();
+    const answersByThread = new Map<string, string>();
+    let eventSeq = 0;
+
+    const finishTurn = (threadId: string, answerText: string) =>
+      Effect.gen(function* () {
+        answersByThread.set(threadId, answerText);
+        const tid = ThreadId.make(threadId);
+        const run = runsByThread.get(threadId) ?? makeBotRun(tid, MessageId.make("m"), "running");
+        const queue = events.get(tid)!;
+        eventSeq += 1;
+        yield* Queue.offer(queue, {
+          sequence: eventSeq,
+          commandId: null,
+          event: {
+            id: EventId.make(`done:${run.id}:${eventSeq}`),
+            occurredAt: at,
+            threadId: tid,
+            type: "run.updated",
+            payload: { ...run, status: "completed" },
+          },
+        });
+      });
+
+    return Effect.gen(function* () {
+      const bot = yield* Bot;
+      const waitFor = (
+        predicate: (snapshot: Effect.Success<Bot["Service"]["snapshot"]>) => boolean,
+      ) =>
+        Effect.gen(function* () {
+          const nowSnapshot = yield* bot.snapshot;
+          if (predicate(nowSnapshot)) return nowSnapshot;
+          return yield* Stream.runHead(bot.streamChanges.pipe(Stream.filter(predicate))).pipe(
+            Effect.map(Option.getOrThrow),
+          );
+        });
+
+      yield* bot.command({
+        type: "saveAssistant",
+        assistant: {
+          id: "dev",
+          name: "开发助手",
+          tagline: "写代码",
+          job: "开发",
+          canDispatch: false,
+          workspaceRoot: "",
+          modelSelection: null,
+          runtimeMode: "full-access",
+        },
+      });
+      const created = yield* bot.command({
+        type: "createChannel",
+        name: "客户端研发群",
+        memberIds: ["lead", "dev"],
+      });
+      const channel = created.channels.find((candidate) => candidate.name === "客户端研发群")!;
+      yield* bot.command({
+        type: "updateChannel",
+        channelId: channel.id,
+        autoReplyAssistantId: "lead",
+      });
+
+      // Turn 1 before any notice exists.
+      const firstSnap = yield* bot.command({
+        type: "postMessage",
+        channelId: channel.id,
+        text: "先聊聊需求",
+      });
+      const leadThread = firstSnap.bindings.find(
+        (binding) => binding.channelId === channel.id && binding.assistantId === "lead",
+      )!.threadId;
+      expect(botOriginsByThread.get(leadThread)?.personaText).not.toContain("## 群公告");
+      yield* finishTurn(leadThread, "好的，我们开始。");
+      yield* waitFor((snap) =>
+        snap.messages.some(
+          (message) =>
+            message.channelId === channel.id &&
+            message.by === "lead" &&
+            message.card?.state === "done",
+        ),
+      );
+
+      // User sets the channel notice via updateChannel.
+      const withNotice = yield* bot.command({
+        type: "updateChannel",
+        channelId: channel.id,
+        notice: "## 项目目录\n- `/Volumes/work/t3-mira-bot`",
+      });
+      const updatedChannel = withNotice.channels.find((candidate) => candidate.id === channel.id)!;
+      expect(updatedChannel.notice).toBe("## 项目目录\n- `/Volumes/work/t3-mira-bot`");
+      expect(updatedChannel.noticeUpdatedBy).toBe("user");
+      expect(updatedChannel.noticeUpdatedAt).toBeTruthy();
+
+      // Turn 2 on the existing session receives the updated persona + incremental delta once.
+      yield* bot.command({
+        type: "postMessage",
+        channelId: channel.id,
+        text: "按群公告准备开工",
+      });
+      expect(botOriginsByThread.get(leadThread)?.personaText).toContain("## 群公告");
+      const turn2Prompt = promptsByThread.get(leadThread)?.at(-1) ?? "";
+      expect(turn2Prompt).toContain("[本群公告已更新]");
+      expect(turn2Prompt).toContain("/Volumes/work/t3-mira-bot");
+      yield* finishTurn(leadThread, "收到。");
+      yield* waitFor(
+        (snap) =>
+          snap.messages.filter(
+            (message) =>
+              message.channelId === channel.id &&
+              message.by === "lead" &&
+              message.card?.state === "done",
+          ).length >= 2,
+      );
+
+      // Turn 3 with no notice change does not repeat the notice delta.
+      yield* bot.command({
+        type: "postMessage",
+        channelId: channel.id,
+        text: "继续下一步",
+      });
+      const turn3Prompt = promptsByThread.get(leadThread)?.at(-1) ?? "";
+      expect(turn3Prompt).not.toContain("[本群公告已更新]");
+
+      // Supervisor updates the notice via MCP tool; dispatched task does NOT get the notice in personaText.
+      const mcpReply = yield* bot.updateChannelNoticeFromThread(leadThread, {
+        notice: "## 发版规范\n- 提交前跑 `vp run check:changed`",
+      });
+      expect(mcpReply).toContain("已更新频道「客户端研发群」的群公告");
+      const afterMcp = yield* bot.snapshot;
+      expect(
+        afterMcp.channels.find((candidate) => candidate.id === channel.id)?.noticeUpdatedBy,
+      ).toBe("lead");
+
+      yield* bot.startTask(leadThread, {
+        assistant: "dev",
+        title: "修复样式",
+        brief: "在 `/Volumes/work/t3-mira-bot` 下修复抽屉样式",
+        say: "已派给开发助手",
+      });
+      const taskSnap = yield* bot.snapshot;
+      const task = taskSnap.tasks.find((candidate) => candidate.title === "修复样式")!;
+      expect(botOriginsByThread.get(task.threadId!)?.personaText).not.toContain("## 群公告");
+
+      // A non-dispatching channel member (`dev`) can also update the channel notice from the channel,
+      // while a task thread cannot.
+      const taskAttempt = yield* bot.updateChannelNoticeFromThread(task.threadId!, {
+        notice: "不应生效",
+      });
+      expect(taskAttempt).toContain("任务会话里不能直接改群公告");
+
+      yield* bot.command({
+        type: "postMessage",
+        channelId: channel.id,
+        text: "@开发助手 把构建命令也记进群公告",
+      });
+      const withDevSnap = yield* bot.snapshot;
+      const devChannelThread = withDevSnap.bindings.find(
+        (binding) => binding.channelId === channel.id && binding.assistantId === "dev",
+      )!.threadId;
+      const devReply = yield* bot.updateChannelNoticeFromThread(devChannelThread, {
+        notice: "## 构建与验证\n- `vp run check:changed`",
+      });
+      expect(devReply).toContain("已更新频道「客户端研发群」的群公告");
+      const afterDev = yield* bot.snapshot;
+      expect(
+        afterDev.channels.find((candidate) => candidate.id === channel.id)?.noticeUpdatedBy,
+      ).toBe("dev");
+
+      // Clearing the notice via updateChannel removes it.
+      const cleared = yield* bot.command({
+        type: "updateChannel",
+        channelId: channel.id,
+        notice: null,
+      });
+      expect(
+        cleared.channels.find((candidate) => candidate.id === channel.id)?.notice,
+      ).toBeUndefined();
+    }).pipe(
+      Effect.provide(
+        makeBotTestLayer(events, {
+          onLaunch: ({ threadId, botOrigin, prompt }) => {
+            if (botOrigin !== undefined) {
+              botOriginsByThread.set(threadId, botOrigin);
+            }
+            if (prompt !== undefined) {
+              const list = promptsByThread.get(threadId) ?? [];
+              list.push(prompt);
+              promptsByThread.set(threadId, list);
+            }
+          },
+          dispatch: (command) => {
+            if (command.type === "thread.bot-origin.set") {
+              botOriginsByThread.set(command.threadId, {
+                personaText: command.personaText,
+              });
+            }
+            return Effect.succeed({ sequence: 0, storedEvents: [] });
           },
           sendToThread: ({ threadId, messageId, text }) => {
             const list = promptsByThread.get(threadId) ?? [];

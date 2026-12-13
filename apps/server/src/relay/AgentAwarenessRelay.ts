@@ -123,6 +123,7 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.visit-recorded":
     case "thread.marked-unread":
     case "thread.runtime-mode-updated":
+    case "thread.bot-origin-updated":
     case "thread.interaction-mode-updated":
     case "run.background-work-cancelled":
     case "run.output-submitted":

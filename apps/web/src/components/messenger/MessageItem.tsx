@@ -24,7 +24,6 @@ import {
   MessageSquareIcon,
   MoreHorizontalIcon,
   PaperclipIcon,
-  PinIcon,
   ReplyIcon,
   RotateCcwIcon,
   SendIcon,
@@ -67,7 +66,6 @@ import {
 } from "./digestSnooze";
 import { AssistantFace, IdentityFace } from "./Faces";
 import { useFlash } from "./messengerContext";
-import { togglePinMessage, useMessengerUiState } from "./messengerUiStore";
 import {
   ME,
   HOST,
@@ -254,6 +252,163 @@ function QueuedTopicReply(props: {
   );
 }
 
+type LiveActionKind =
+  | "think"
+  | "read"
+  | "search"
+  | "edit"
+  | "shell"
+  | "write"
+  | "dispatch"
+  | "wait";
+
+function resolveLiveActionKind(args: {
+  readonly waiting: boolean;
+  readonly last: { k: string; target?: string } | undefined;
+  readonly statusText: string | undefined;
+  readonly hasNotes: boolean;
+  readonly hasActiveSubtask: boolean;
+}): LiveActionKind {
+  if (args.waiting) return "wait";
+  const kind = args.last?.k;
+  if (kind === "read") return "read";
+  if (kind === "find" || kind === "web" || kind === "git") return "search";
+  if (kind === "edit" || kind === "commit") return "edit";
+  if (kind === "shell" || kind === "test" || kind === "check") return "shell";
+  if (kind === "write" || args.statusText === "在写回答" || (kind === undefined && args.hasNotes)) {
+    return "write";
+  }
+  if (args.hasActiveSubtask || (kind === "tool" && args.last?.target === "chat_start_task")) {
+    return "dispatch";
+  }
+  return "think";
+}
+
+function LiveActionIcon(props: { readonly kind: LiveActionKind }) {
+  switch (props.kind) {
+    case "read":
+      return (
+        <svg
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.5}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path
+            d="M4 2.5h5.5L12.5 5.5v8a1 1 0 0 1-1 1h-7.5a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"
+            opacity="0.55"
+          />
+          <line className="mx-live-anim-scan" x1="5" y1="8.5" x2="11" y2="8.5" strokeWidth={1.7} />
+        </svg>
+      );
+    case "search":
+      return (
+        <svg
+          className="mx-live-anim-search"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.6}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <circle cx="7" cy="7" r="4.2" />
+          <path d="M10.2 10.2L13.5 13.5" />
+        </svg>
+      );
+    case "edit":
+      return (
+        <svg
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.5}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <g className="mx-live-anim-pencil">
+            <path d="M11.4 2.6a1.4 1.4 0 0 1 2 2L6.2 11.8l-2.7.7.7-2.7 7.2-7.2Z" />
+          </g>
+          <line x1="3" y1="14" x2="13" y2="14" opacity="0.4" />
+        </svg>
+      );
+    case "shell":
+      return (
+        <svg
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.6}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M3.2 4.8L6.8 8l-3.6 3.2" />
+          <line className="mx-live-anim-cursor" x1="8.2" y1="11.2" x2="12.8" y2="11.2" />
+        </svg>
+      );
+    case "write":
+      return (
+        <svg
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.5}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path
+            d="M3 4a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 13 4v5.5A1.5 1.5 0 0 1 11.5 11H6.5L3.5 13.5V11H4.5A1.5 1.5 0 0 1 3 9.5V4Z"
+            opacity="0.55"
+          />
+          <line className="mx-live-anim-write-a" x1="5.5" y1="6" x2="10.5" y2="6" />
+          <line className="mx-live-anim-write-b" x1="5.5" y1="8.5" x2="8.8" y2="8.5" />
+        </svg>
+      );
+    case "dispatch":
+      return (
+        <svg
+          className="mx-live-anim-send"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.5}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M13.5 2.5L7.4 8.6" />
+          <path d="M13.5 2.5L9.4 13.5L7.4 8.6L2.5 6.6L13.5 2.5Z" />
+        </svg>
+      );
+    case "wait":
+      return (
+        <svg
+          className="mx-live-anim-wait"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.6}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <circle cx="8" cy="8" r="5.5" opacity="0.45" />
+          <path d="M6.6 6.4a1.5 1.5 0 1 1 2.2 1.3c-.5.3-.8.6-.8 1.2" />
+          <circle cx="8" cy="11.2" r="0.6" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case "think":
+    default:
+      return (
+        <span className="mx-live-dots">
+          <i />
+          <i />
+          <i />
+        </span>
+      );
+  }
+}
+
 /** An assistant's turn under way: a status line that keeps talking, then what it has said and done. */
 function LiveStatus(props: {
   readonly space: MxSpace;
@@ -263,18 +418,43 @@ function LiveStatus(props: {
   readonly quoted: ReadonlyArray<MxMessage>;
   readonly onOpenQuote?: ((quoted: MxMessage) => void) | undefined;
   readonly onStop?: (() => void) | undefined;
+  readonly dockedThreadEntry?: ReactNode;
 }) {
-  const { message, now } = props;
+  const { space, message, now } = props;
   const gt = useGT();
   const trail = message.trail ?? [];
   const notes = message.notes ?? [];
   const [open, setOpen] = useState(false);
   const last = trail.at(-1);
-  const word =
-    message.waiting === true
-      ? "等你回答"
-      : (message.statusText ??
-        (last === undefined
+  const waiting = message.waiting === true;
+  const hasDockedThread = props.dockedThreadEntry !== undefined;
+  const activeSubtask = hasDockedThread
+    ? threadReplies(space, message.seq, message.roomId)
+        .map((reply) => reply.task)
+        .findLast(
+          (candidate): candidate is NonNullable<MxMessage["task"]> =>
+            candidate !== undefined &&
+            (candidate.status === "running" ||
+              candidate.status === "queued" ||
+              candidate.status === "waiting_dependency" ||
+              candidate.status === "waiting"),
+        )
+    : undefined;
+  const activeSubtaskDoer =
+    activeSubtask === undefined ? undefined : assistantOf(space, activeSubtask.doerId);
+  const actionKind = resolveLiveActionKind({
+    waiting,
+    last,
+    statusText: message.statusText,
+    hasNotes: notes.length > 0,
+    hasActiveSubtask: activeSubtask !== undefined,
+  });
+  const word = waiting
+    ? "等你回答"
+    : (message.statusText ??
+      (actionKind === "dispatch" && activeSubtaskDoer !== undefined
+        ? `已派发给 ${activeSubtaskDoer.name}，等待结果`
+        : last === undefined
           ? message.startedAt === undefined
             ? "正在思考…"
             : gt`Reading your message`
@@ -282,21 +462,30 @@ function LiveStatus(props: {
   const waited = now - (message.startedAt ?? message.at);
   const counts = tally(trail);
   return (
-    <div className="mx-bubble" data-kind="live" data-filled={notes.length > 0 || undefined}>
+    <div
+      className="mx-bubble"
+      data-kind="live"
+      data-filled={notes.length > 0 || undefined}
+      data-waiting={waiting || undefined}
+      data-open={open || undefined}
+      data-has-thread={hasDockedThread || undefined}
+    >
       <QuoteList
-        space={props.space}
+        space={space}
         quoted={props.quoted}
         userName={props.userName}
         onOpenQuote={props.onOpenQuote}
       />
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      <div className="mx-live-bar">
         <button
           type="button"
           className="mx-live-head"
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
         >
-          <Star still={message.waiting === true} />
+          <span className="mx-live-icon" data-action={actionKind} aria-hidden>
+            <LiveActionIcon kind={actionKind} />
+          </span>
           <span className="mx-live-text">{word}</span>
           {waited >= (message.startedAt === undefined ? 60_000 : 1_000) && (
             <span className="mx-live-time">{elapsedText(waited)}</span>
@@ -304,13 +493,9 @@ function LiveStatus(props: {
           <Chevron />
         </button>
         {props.onStop !== undefined && (
-          <button
-            type="button"
-            className="mx-section-link"
-            style={{ marginLeft: "auto" }}
-            onClick={props.onStop}
-          >
-            停止
+          <button type="button" className="mx-live-stop" onClick={props.onStop}>
+            <span className="mx-live-stop-dot" aria-hidden />
+            <span>停止</span>
           </button>
         )}
       </div>
@@ -335,10 +520,7 @@ function LiveStatus(props: {
           ))}
         </div>
       )}
-      <div className="mx-skel" aria-hidden>
-        <i style={{ width: notes.length > 0 ? "58%" : "76%" }} />
-        <i style={{ width: "38%" }} />
-      </div>
+      {props.dockedThreadEntry}
     </div>
   );
 }
@@ -390,6 +572,7 @@ function WorkLine(props: {
 export { TASK_WORDS };
 
 const TOUCH_TAP_SLOP_SQUARED = 64;
+const MESSAGE_LONG_PRESS_MS = 500;
 const MESSAGE_TAP_INTERACTIVE_SELECTOR = [
   "a",
   "button",
@@ -1478,11 +1661,9 @@ function HoverBar(props: {
 }) {
   const { space, message, actions } = props;
   const flash = useFlash();
-  const ui = useMessengerUiState();
   const [menu, setMenu] = useState(false);
   const liked =
     message.reacts?.some((react) => react.word === "赞" && react.who.includes(ME)) === true;
-  const pinned = (ui.pinnedMessageSeqs[message.roomId] ?? []).includes(message.seq);
   const task = message.task;
   const room = space.rooms.find((candidate) => candidate.id === message.roomId);
   const bindingAssistantId =
@@ -1683,16 +1864,6 @@ function HoverBar(props: {
               <span>更多</span>
             </MenuSubTrigger>
             <MenuSubPopup>
-              <MenuItem
-                onClick={() => {
-                  togglePinMessage(message.roomId, message.seq);
-                  flash(pinned ? "已取消置顶" : "已置顶消息");
-                }}
-              >
-                <PinIcon className="size-4" />
-                <MenuItemLabel>{pinned ? "取消置顶" : "置顶消息"}</MenuItemLabel>
-              </MenuItem>
-              <MenuSeparator />
               {QUICK_WORDS.map((word) => (
                 <MenuItem
                   key={word}
@@ -1749,8 +1920,6 @@ function MobileMessageActionSheet(props: {
 }) {
   const { space, message, actions } = props;
   const flash = useFlash();
-  const ui = useMessengerUiState();
-  const pinned = (ui.pinnedMessageSeqs[message.roomId] ?? []).includes(message.seq);
   const liked = message.reacts?.some((r) => r.word === "赞" && r.who.includes(ME)) ?? false;
   const task = message.task;
   const room = space.rooms.find((candidate) => candidate.id === message.roomId);
@@ -1896,16 +2065,6 @@ function MobileMessageActionSheet(props: {
           }}
         />
       ) : null}
-
-      <MobileBottomSheetItem
-        icon={<PinIcon className="size-5" />}
-        label={pinned ? "取消置顶" : "置顶消息"}
-        onClick={() => {
-          close();
-          togglePinMessage(message.roomId, message.seq);
-          flash(pinned ? "已取消置顶" : "已置顶消息");
-        }}
-      />
 
       {canOpenSession ? (
         <MobileBottomSheetItem
@@ -2068,14 +2227,17 @@ export function MessageItem(props: MessageItemProps) {
   const rootTask = props.rootTask;
   const projects = useProjects();
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
-  const touchTapRef = useRef<{
+  const touchPressRef = useRef<{
     readonly x: number;
     readonly y: number;
     readonly target: Element;
+    readonly timeout: ReturnType<typeof setTimeout>;
   } | null>(null);
 
-  const cancelTouchTap = () => {
-    touchTapRef.current = null;
+  const cancelTouchPress = () => {
+    const press = touchPressRef.current;
+    if (press !== null) clearTimeout(press.timeout);
+    touchPressRef.current = null;
   };
 
   const task = message.task;
@@ -2194,7 +2356,7 @@ export function MessageItem(props: MessageItemProps) {
     message.kind !== "report" &&
     message.kind !== "task-mirror" &&
     (replies.length > 0 || pendingTask);
-  const dockedThread = showThread && !queued && !working && message.digest === undefined;
+  const dockedThread = showThread && !queued && message.digest === undefined;
 
   const showTopicChip =
     props.compact !== true && !props.inThread && message.kind === "report" && task !== undefined;
@@ -2254,6 +2416,18 @@ export function MessageItem(props: MessageItemProps) {
           actions.stopTurn === undefined
             ? undefined
             : () => actions.stopTurn?.(message.roomId, message.seq)
+        }
+        dockedThreadEntry={
+          dockedThread ? (
+            <ThreadEntry
+              space={space}
+              message={message}
+              userName={userName}
+              docked
+              active={props.threadActive}
+              onOpen={openThread}
+            />
+          ) : undefined
         }
       />
     );
@@ -2389,37 +2563,32 @@ export function MessageItem(props: MessageItemProps) {
         if (isInteractiveMessageTapTarget(event.target)) {
           return;
         }
-        touchTapRef.current = {
+        cancelTouchPress();
+        const press = {
           x: event.clientX,
           y: event.clientY,
           target: event.target instanceof Element ? event.target : event.currentTarget,
+          timeout: setTimeout(() => {
+            touchPressRef.current = null;
+            setMobileSheetOpen(true);
+          }, MESSAGE_LONG_PRESS_MS),
         };
+        touchPressRef.current = press;
       }}
       onPointerMove={(event) => {
-        const origin = touchTapRef.current;
-        if (origin === null) return;
-        const dx = event.clientX - origin.x;
-        const dy = event.clientY - origin.y;
+        const press = touchPressRef.current;
+        if (press === null) return;
+        const dx = event.clientX - press.x;
+        const dy = event.clientY - press.y;
         if (dx * dx + dy * dy > TOUCH_TAP_SLOP_SQUARED) {
-          cancelTouchTap();
+          cancelTouchPress();
         }
       }}
       onPointerUp={(event) => {
-        const origin = touchTapRef.current;
-        if (origin === null || event.pointerType !== "touch") return;
-        cancelTouchTap();
-        const dx = event.clientX - origin.x;
-        const dy = event.clientY - origin.y;
-        if (
-          dx * dx + dy * dy > TOUCH_TAP_SLOP_SQUARED ||
-          isInteractiveMessageTapTarget(origin.target) ||
-          isInteractiveMessageTapTarget(event.target)
-        ) {
-          return;
-        }
-        setMobileSheetOpen(true);
+        if (touchPressRef.current === null || event.pointerType !== "touch") return;
+        cancelTouchPress();
       }}
-      onPointerCancel={cancelTouchTap}
+      onPointerCancel={cancelTouchPress}
     >
       <div className="mx-gutter">
         {grouped ? (

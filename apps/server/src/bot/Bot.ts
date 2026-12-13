@@ -107,9 +107,9 @@ import {
   buildMemoryOpsPrompt,
   channelContext,
   firstParagraph,
+  formatChannelNoticeUpdate,
   formatDispatchTargetsUpdate,
   formatMemoryDeltaUpdate,
-  formatPersonaReplacementUpdate,
   inferLastSeenSeq,
   isBotTaskThread,
   isBotThread,
@@ -272,7 +272,7 @@ interface TakeInput {
   readonly cardSeq?: number;
   readonly queuedReply?: true;
   readonly promoteQueuedCard?: true;
-  /** The assistant's dynamic persona for the system prompt; set once per thread. */
+  /** The assistant's dynamic persona for the provider system prompt. */
   readonly personaText?: string;
   readonly thread?: number;
   readonly taskId?: string;
@@ -285,6 +285,7 @@ interface TakeInput {
     readonly key: string;
     readonly lastSeenSeq: number;
     readonly personaFingerprint: string;
+    readonly noticeFingerprint: string;
   };
 }
 
@@ -317,6 +318,13 @@ export interface BotPostToChannelInput {
   readonly channel: string;
   readonly text: string;
 }
+
+export interface BotUpdateChannelNoticeInput {
+  readonly notice: string;
+  readonly channel?: string | undefined;
+}
+
+const CHANNEL_NOTICE_MAX_CHARS = 4_000;
 
 type TurnEffect = Effect.fn.Return<void, BotError>;
 
@@ -834,6 +842,16 @@ function supportedMode(
   );
 }
 
+/** Legacy selections may be stored as an option map; compare them by normalized id/value pairs. */
+function sameModelSelectionOptions(
+  left: BotModelSelection["options"],
+  right: BotModelSelection["options"],
+): boolean {
+  const canonical = (options: typeof left) =>
+    JSON.stringify((options ?? []).toSorted((left, right) => left.id.localeCompare(right.id)));
+  return canonical(left) === canonical(right);
+}
+
 /** The words of a text without its markdown; its marks are noise in a one-line excerpt. */
 export const plainText = (text: string) =>
   text
@@ -930,6 +948,10 @@ export class Bot extends Context.Service<
     readonly postToChannel: (
       threadId: string,
       input: BotPostToChannelInput,
+    ) => Effect.Effect<string, BotError>;
+    readonly updateChannelNoticeFromThread: (
+      threadId: string,
+      input: BotUpdateChannelNoticeInput,
     ) => Effect.Effect<string, BotError>;
     readonly routinesText: (threadId: string) => Effect.Effect<string, BotError>;
     readonly saveRoutineFromThread: (
@@ -1533,9 +1555,23 @@ const make = Effect.gen(function* () {
           error: `提供方「${provider.instanceId}」下没有找到模型「${model}」，请用 orchestrator_capabilities 确认模型 id 后再派活。`,
         };
       }
-      return { ok: true, modelSelection: { instanceId: provider.instanceId, model: matched.slug } };
+      return {
+        ok: true,
+        modelSelection: {
+          instanceId: provider.instanceId,
+          model: matched.slug,
+          ...(requested.options === undefined ? {} : { options: requested.options }),
+        },
+      };
     }
-    return { ok: true, modelSelection: { instanceId: provider.instanceId, model } };
+    return {
+      ok: true,
+      modelSelection: {
+        instanceId: provider.instanceId,
+        model,
+        ...(requested.options === undefined ? {} : { options: requested.options }),
+      },
+    };
   });
 
   const resolveModel = Effect.fn("Bot.resolveModel")(function* (
@@ -1562,7 +1598,11 @@ const make = Effect.gen(function* () {
         );
       return {
         provider,
-        selection: { instanceId, model: chosen.model } satisfies ModelSelection,
+        selection: {
+          instanceId,
+          model: chosen.model,
+          ...(chosen.options === undefined ? {} : { options: chosen.options }),
+        } satisfies ModelSelection,
       };
     }
     const projectDefault = project.defaultModelSelection;
@@ -2725,8 +2765,13 @@ const make = Effect.gen(function* () {
       input.target === undefined &&
       binding.modelSelection !== undefined &&
       (binding.modelSelection.instanceId !== chosen.instanceId ||
-        binding.modelSelection.model !== chosen.model)
-        ? { instanceId: ProviderInstanceId.make(chosen.instanceId), model: chosen.model }
+        binding.modelSelection.model !== chosen.model ||
+        !sameModelSelectionOptions(chosen.options, binding.modelSelection.options))
+        ? {
+            instanceId: ProviderInstanceId.make(chosen.instanceId),
+            model: chosen.model,
+            ...(chosen.options === undefined ? {} : { options: chosen.options }),
+          }
         : undefined;
     const afterSequence = yield* threads
       .getThreadEventSequence(ThreadId.make(binding.threadId))
@@ -2747,7 +2792,8 @@ const make = Effect.gen(function* () {
       const nextSeenSeq = Math.max(current.lastSeenSeq ?? 0, cursor.lastSeenSeq);
       if (
         current.lastSeenSeq === nextSeenSeq &&
-        current.personaFingerprint === cursor.personaFingerprint
+        current.personaFingerprint === cursor.personaFingerprint &&
+        (current.noticeFingerprint ?? "") === cursor.noticeFingerprint
       ) {
         return state;
       }
@@ -2759,6 +2805,7 @@ const make = Effect.gen(function* () {
             ...current,
             lastSeenSeq: nextSeenSeq,
             personaFingerprint: cursor.personaFingerprint,
+            noticeFingerprint: cursor.noticeFingerprint,
           },
         },
       };
@@ -3112,9 +3159,11 @@ const make = Effect.gen(function* () {
     const channel = state.channels.find((candidate) => candidate.id === channelId);
     const channelName = channel?.name ?? channelId;
     const channelKind = channel?.kind ?? "channel";
+    const channelNotice =
+      channelKind === "channel" ? channel?.notice?.trim() || undefined : undefined;
     const notes = assistant.memoryEnabled === false ? undefined : yield* memory.read(assistant.id);
     const notesBlock = notes === undefined ? "" : formatMemoryForPrompt(notes.raw);
-    const staticFp = staticPersonaFingerprint(assistant, channelName, channelKind);
+    const staticFp = staticPersonaFingerprint(assistant, channelName, channelKind, channelNotice);
     const targetsKey = dispatchTargetsKey(assistant, state.assistants, state.channels);
     const currentMemory: MemoryDeltaSnapshot = {
       facts: notes === undefined ? [] : notes.facts.map((fact) => fact.text),
@@ -3143,6 +3192,7 @@ const make = Effect.gen(function* () {
       channels: state.channels,
       channelName,
       channelKind,
+      ...(channelNotice === undefined ? {} : { channelNotice }),
       ...(notes === undefined ? {} : { notesPath: notes.path }),
       notesBlock,
       roomsDir: store.roomsDir,
@@ -3152,7 +3202,21 @@ const make = Effect.gen(function* () {
     if (!isFirstTurn) {
       const heldFp = cached?.staticPersonaFingerprint ?? existingBinding?.personaFingerprint;
       if (heldFp !== staticFp) {
-        contextUpdates.push(formatPersonaReplacementUpdate(personaText));
+        yield* threads
+          .dispatch({
+            type: "thread.bot-origin.set",
+            commandId: CommandId.make(`bot:persona:${yield* uuid}`),
+            threadId: ThreadId.make(existingBinding.threadId),
+            personaText,
+          })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new BotError({
+                  message: `没能更新助手人设：${error.message}`,
+                }),
+            ),
+          );
       }
       if (cached !== undefined) {
         const memoryDelta = formatMemoryDeltaUpdate(cached.memory, currentMemory);
@@ -3166,6 +3230,12 @@ const make = Effect.gen(function* () {
             }),
           );
         }
+      }
+      if (
+        channelKind === "channel" &&
+        (existingBinding.noticeFingerprint ?? "") !== (channelNotice ?? "")
+      ) {
+        contextUpdates.push(formatChannelNoticeUpdate(channelNotice));
       }
     }
     const roomBefore = state.messages.filter(
@@ -3209,6 +3279,7 @@ const make = Effect.gen(function* () {
         key,
         lastSeenSeq: last.seq,
         personaFingerprint: staticFp,
+        noticeFingerprint: channelNotice ?? "",
       },
       ...(isFirstTurn ? { personaText } : {}),
       attachments: turnAttachments(messages, quoted),
@@ -4671,6 +4742,70 @@ ${unseenTopicHistory}
     return `已发送到频道「${targetChannel.name}」（id ${targetChannel.id}，#${posted.seq}）。`;
   });
 
+  const updateChannelNoticeFromThread = Effect.fn("Bot.updateChannelNoticeFromThread")(function* (
+    threadId: string,
+    input: BotUpdateChannelNoticeInput,
+  ) {
+    if (isBotTaskThread(threadId)) {
+      return "任务会话里不能直接改群公告，请回到群里修改。";
+    }
+    const state = yield* Ref.get(stateRef);
+    const context = speakerOfThread(state, threadId);
+    if (context === undefined) {
+      return "这个会话不在空间里，不能修改群公告。";
+    }
+    const speaker = context.assistant;
+    const targetRef = input.channel?.trim() || context.channelId;
+    const targetChannel = (() => {
+      if (input.channel?.trim()) {
+        const resolved = resolvePublicChannel(state.channels, input.channel);
+        return resolved.ok ? resolved.channel : resolved.error;
+      }
+      const found = state.channels.find((candidate) => candidate.id === targetRef);
+      if (found === undefined) return "找不到当前频道。";
+      if (found.kind === "dm") return "私聊不支持群公告，请指定公共频道或到对应群里设置。";
+      return found;
+    })();
+    if (typeof targetChannel === "string") return targetChannel;
+    if (
+      !speaker.canDispatch &&
+      targetChannel.memberIds !== undefined &&
+      !targetChannel.memberIds.includes(speaker.id)
+    ) {
+      return `你不在频道「${targetChannel.name}」里，不能修改它的群公告。`;
+    }
+    const trimmed = input.notice.trim();
+    if (trimmed.length > CHANNEL_NOTICE_MAX_CHARS) {
+      return `群公告最多 ${CHANNEL_NOTICE_MAX_CHARS} 字，当前 ${trimmed.length} 字，请精简后再试。`;
+    }
+    const updatedAt = yield* now();
+    yield* mutate((latest) => [
+      undefined,
+      {
+        ...latest,
+        channels: latest.channels.map((candidate) => {
+          if (candidate.id !== targetChannel.id) return candidate;
+          const {
+            notice: _prevNotice,
+            noticeUpdatedAt: _prevAt,
+            noticeUpdatedBy: _prevBy,
+            ...rest
+          } = candidate;
+          if (trimmed === "") return rest;
+          return {
+            ...rest,
+            notice: trimmed,
+            noticeUpdatedAt: updatedAt,
+            noticeUpdatedBy: speaker.id,
+          };
+        }),
+      },
+    ]);
+    return trimmed === ""
+      ? `已清空频道「${targetChannel.name}」的群公告。`
+      : `已更新频道「${targetChannel.name}」的群公告（${trimmed.length} 字）。`;
+  });
+
   const routinesText = Effect.fn("Bot.routinesText")(function* (threadId: string) {
     const state = yield* Ref.get(stateRef);
     const found = speakerOfThread(state, threadId);
@@ -5882,6 +6017,13 @@ ${unseenTopicHistory}
         if (input.name !== undefined && nextName === "") {
           return yield* fail("频道名是空的。");
         }
+        const nextNoticeRaw =
+          input.notice === undefined ? undefined : input.notice === null ? "" : input.notice.trim();
+        if (nextNoticeRaw !== undefined && nextNoticeRaw.length > CHANNEL_NOTICE_MAX_CHARS) {
+          return yield* fail(`群公告最多 ${CHANNEL_NOTICE_MAX_CHARS} 字。`);
+        }
+        const noticeUpdatedAt =
+          nextNoticeRaw !== undefined && nextNoticeRaw !== "" ? yield* now() : undefined;
         let nextAvatar: BotChannelAvatar | null | undefined = undefined;
         if (input.avatar === null) {
           nextAvatar = null;
@@ -5961,6 +6103,9 @@ ${unseenTopicHistory}
                   avatar: prevAvatar,
                   autoReplyAssistantId: prevAutoReplyAssistantId,
                   autoFollowUp: prevAutoFollowUp,
+                  notice: prevNotice,
+                  noticeUpdatedAt: prevNoticeUpdatedAt,
+                  noticeUpdatedBy: prevNoticeUpdatedBy,
                   ...withoutOptional
                 } = candidate;
                 const resolvedAvatar =
@@ -5985,6 +6130,24 @@ ${unseenTopicHistory}
                     : undefined;
                 const resolvedAutoFollowUp =
                   input.autoFollowUp === undefined ? prevAutoFollowUp : input.autoFollowUp;
+                const resolvedNotice =
+                  nextNoticeRaw === undefined
+                    ? prevNotice
+                    : nextNoticeRaw === ""
+                      ? undefined
+                      : nextNoticeRaw;
+                const resolvedNoticeUpdatedAt =
+                  nextNoticeRaw === undefined
+                    ? prevNoticeUpdatedAt
+                    : nextNoticeRaw === ""
+                      ? undefined
+                      : noticeUpdatedAt;
+                const resolvedNoticeUpdatedBy =
+                  nextNoticeRaw === undefined
+                    ? prevNoticeUpdatedBy
+                    : nextNoticeRaw === ""
+                      ? undefined
+                      : "user";
                 return {
                   ...withoutOptional,
                   ...(nextName !== undefined ? { name: nextName } : {}),
@@ -5994,6 +6157,13 @@ ${unseenTopicHistory}
                     ? { autoReplyAssistantId: resolvedAutoReplyAssistantId }
                     : {}),
                   ...(resolvedAutoFollowUp === false ? { autoFollowUp: false } : {}),
+                  ...(resolvedNotice !== undefined ? { notice: resolvedNotice } : {}),
+                  ...(resolvedNoticeUpdatedAt !== undefined
+                    ? { noticeUpdatedAt: resolvedNoticeUpdatedAt }
+                    : {}),
+                  ...(resolvedNoticeUpdatedBy !== undefined
+                    ? { noticeUpdatedBy: resolvedNoticeUpdatedBy }
+                    : {}),
                 };
               }),
             },
@@ -7516,6 +7686,7 @@ ${unseenTopicHistory}
     createChannelFromThread,
     channelsText,
     postToChannel,
+    updateChannelNoticeFromThread,
     routinesText,
     saveRoutineFromThread,
     deleteRoutineFromThread,

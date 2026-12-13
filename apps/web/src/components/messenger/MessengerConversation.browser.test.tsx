@@ -4,7 +4,6 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { MessengerConversation } from "./MessengerConversation";
 import type { MxActions, MxRoom, MxSpace, MxTask } from "./messengerModel";
-import { togglePinMessage } from "./messengerUiStore";
 import type { BotSpaceConnection } from "./useBotSpace";
 import "./messenger.css";
 
@@ -641,59 +640,70 @@ it("shows pinned messages inside the focus card popover and jumps to the origina
     ],
   };
 
-  togglePinMessage(ROOM.id, 1);
-  try {
-    await using screen = await render(
-      <div className="mx-root" style={{ width: 900, height: 600 }}>
-        <MessengerConversation
-          space={space}
-          room={ROOM}
-          sessions={[]}
-          now={space.now}
-          userName="你"
-          actions={makeActions()}
-          replyTo={null}
-          tasksOpen={false}
-          settingsOpen={false}
-          mediaOpen={false}
-          rightPanelOpen={false}
-          showRightPanelToggle
-          rightPanelShortcutLabel={null}
-          botSpace={BOT_SPACE}
-          providers={[]}
-          onToggleSettings={vi.fn()}
-          onToggleMedia={vi.fn()}
-          onToggleRightPanel={vi.fn()}
-          demo={false}
-        />
-      </div>,
-      { router: false },
-    );
+  const channelRoom: MxRoom = {
+    ...ROOM,
+    id: "ch-dev",
+    kind: "channel",
+    title: "研发群",
+    notice: "## 项目目录\n- `/Volumes/work/t3-mira-bot`",
+  };
+  const channelSpace: MxSpace = {
+    ...space,
+    rooms: [channelRoom],
+  };
+  const onToggleNotice = vi.fn();
 
-    // No standalone header pin button anymore.
-    expect(screen.container.querySelector('header button[aria-label="置顶消息"]')).toBeNull();
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 900, height: 600 }}>
+      <MessengerConversation
+        space={channelSpace}
+        room={channelRoom}
+        sessions={[]}
+        now={channelSpace.now}
+        userName="你"
+        actions={makeActions()}
+        replyTo={null}
+        tasksOpen={false}
+        settingsOpen={false}
+        mediaOpen={false}
+        noticeOpen={false}
+        rightPanelOpen={false}
+        showRightPanelToggle
+        rightPanelShortcutLabel={null}
+        botSpace={BOT_SPACE}
+        providers={[]}
+        onToggleSettings={vi.fn()}
+        onToggleMedia={vi.fn()}
+        onToggleNotice={onToggleNotice}
+        onToggleRightPanel={vi.fn()}
+        demo={false}
+      />
+    </div>,
+    { router: false },
+  );
 
-    // Open focus card popover, expand pinned messages, and jump to message 1.
-    const toggle = screen.container.querySelector<HTMLButtonElement>("[data-focus-card-toggle]")!;
-    await userEvent.click(toggle);
+  // Header shows channel notice button with active dot instead of pinned messages button.
+  expect(screen.container.querySelector('header button[aria-label="置顶消息"]')).toBeNull();
+  const headerNoticeBtn = screen.container.querySelector<HTMLButtonElement>(
+    'header button[aria-label="群公告"]',
+  )!;
+  expect(headerNoticeBtn).not.toBeNull();
+  expect(headerNoticeBtn.querySelector(".mx-pin-active-dot")).not.toBeNull();
 
-    const focusCard = page.getByRole("complementary", { name: "对话事项" });
-    const pinToggle = focusCard.getByRole("button", { name: "置顶消息 1" });
-    await expect.element(pinToggle).toBeVisible();
+  await userEvent.click(headerNoticeBtn);
+  expect(onToggleNotice).toHaveBeenCalledTimes(1);
 
-    await userEvent.click(pinToggle);
-    const pinItem = focusCard.getByRole("button", { name: /下周二统一升级数据库索引/ });
-    await expect.element(pinItem).toBeVisible();
+  // Focus card popover also exposes the channel notice entry.
+  const toggle = screen.container.querySelector<HTMLButtonElement>("[data-focus-card-toggle]")!;
+  await userEvent.click(toggle);
 
-    await userEvent.click(pinItem);
+  const focusCard = page.getByRole("complementary", { name: "对话事项" });
+  const noticeRow = focusCard.getByRole("button", { name: "群公告 已设置" });
+  await expect.element(noticeRow).toBeVisible();
 
-    // Popover closes and original message highlights.
-    await expect.poll(() => focusCard.query()).toBeNull();
-    const msg1 = screen.container.querySelector<HTMLElement>('[data-chat-msg="1"]');
-    expect(msg1?.dataset.jumpFlash).toBe("true");
-  } finally {
-    togglePinMessage(ROOM.id, 1);
-  }
+  await userEvent.click(noticeRow);
+  expect(onToggleNotice).toHaveBeenCalledTimes(2);
+  await expect.poll(() => focusCard.query()).toBeNull();
 });
 
 it("unmounts the previous room scroll container when switching rooms with inline focus card open", async () => {

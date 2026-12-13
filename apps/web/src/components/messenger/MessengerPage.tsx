@@ -27,6 +27,7 @@ import { MobileTabDock } from "../mobile/MobileTabDock";
 import { MobileTasksTab } from "../mobile/MobileTasksTab";
 import { AssistantsDrawer } from "./AssistantsDrawer";
 import { ChannelMediaDrawer } from "./ChannelMediaDrawer";
+import { ChannelNoticeDrawer } from "./ChannelNoticeDrawer";
 import { ChannelSearchDrawer } from "./ChannelSearchDrawer";
 import { ChannelSettingsDrawer } from "./ChannelSettingsDrawer";
 import { ChannelTimelineDrawer } from "./ChannelTimelineDrawer";
@@ -78,6 +79,7 @@ export interface MessengerSearch {
   readonly settings?: "1";
   readonly media?: "1";
   readonly timeline?: "1";
+  readonly notice?: "1";
   readonly search?: "1";
   /** Opens the blank assistant form inside the settings drawer. */
   readonly create?: "assistant";
@@ -95,6 +97,7 @@ export function parseMessengerSearch(raw: Record<string, unknown>): MessengerSea
     ...(raw.settings === "1" || raw.settings === 1 ? { settings: "1" } : {}),
     ...(raw.media === "1" || raw.media === 1 ? { media: "1" } : {}),
     ...(raw.timeline === "1" || raw.timeline === 1 ? { timeline: "1" } : {}),
+    ...(raw.notice === "1" || raw.notice === 1 ? { notice: "1" } : {}),
     ...(raw.search === "1" || raw.search === 1 ? { search: "1" } : {}),
     ...(raw.create === "assistant" ? { create: "assistant" } : {}),
     // The router reads a bare number as a number, so `mock=1` arrives as `1`.
@@ -295,6 +298,7 @@ export function MessengerPage(props: {
     search.settings !== "1" &&
     search.media !== "1" &&
     search.timeline !== "1" &&
+    search.notice !== "1" &&
     search.search !== "1" &&
     sessionTarget === null;
 
@@ -307,6 +311,7 @@ export function MessengerPage(props: {
     search.settings !== "1" &&
     search.media !== "1" &&
     search.timeline !== "1" &&
+    search.notice !== "1" &&
     search.search !== "1" &&
     sessionTarget === null;
 
@@ -373,9 +378,11 @@ export function MessengerPage(props: {
               ? "media"
               : search.timeline === "1"
                 ? "timeline"
-                : search.search === "1"
-                  ? "search"
-                  : "none";
+                : search.notice === "1"
+                  ? "notice"
+                  : search.search === "1"
+                    ? "search"
+                    : "none";
   const sessionEntry =
     sessionTarget?.kind === "task" && space !== null
       ? spaceTasks(space).find(({ task }) => task.id === sessionTarget.taskId)
@@ -977,20 +984,28 @@ export function MessengerPage(props: {
     },
     updateChannel(roomId, patch) {
       const successText =
-        patch.autoFollowUp !== undefined &&
+        patch.notice !== undefined &&
         patch.name === undefined &&
         patch.avatar === undefined &&
-        patch.autoReplyAssistantId === undefined
-          ? patch.autoFollowUp
-            ? "已开启任务自动推进"
-            : "已关闭任务自动推进"
-          : patch.autoReplyAssistantId !== undefined &&
+        patch.autoReplyAssistantId === undefined &&
+        patch.autoFollowUp === undefined
+          ? patch.notice === null || patch.notice.trim() === ""
+            ? "已清空群公告"
+            : "已保存群公告"
+          : patch.autoFollowUp !== undefined &&
               patch.name === undefined &&
-              patch.avatar === undefined
-            ? patch.autoReplyAssistantId === null
-              ? "已关闭主动应答"
-              : "已更新主动应答助手"
-            : "已更新频道设置";
+              patch.avatar === undefined &&
+              patch.autoReplyAssistantId === undefined
+            ? patch.autoFollowUp
+              ? "已开启任务自动推进"
+              : "已关闭任务自动推进"
+            : patch.autoReplyAssistantId !== undefined &&
+                patch.name === undefined &&
+                patch.avatar === undefined
+              ? patch.autoReplyAssistantId === null
+                ? "已关闭主动应答"
+                : "已更新主动应答助手"
+              : "已更新频道设置";
       if (isMock) {
         updateMockSpace((current) => ({
           ...current,
@@ -1000,6 +1015,9 @@ export function MessengerPage(props: {
               avatar: prevAvatar,
               autoReplyAssistantId: prevAutoReply,
               autoFollowUp: prevAutoFollowUp,
+              notice: prevNotice,
+              noticeUpdatedAt: prevNoticeUpdatedAt,
+              noticeUpdatedBy: prevNoticeUpdatedBy,
               ...withoutOptional
             } = candidate;
             const resolvedAvatar =
@@ -1016,6 +1034,30 @@ export function MessengerPage(props: {
                   : patch.autoReplyAssistantId;
             const resolvedAutoFollowUp =
               patch.autoFollowUp === undefined ? prevAutoFollowUp : patch.autoFollowUp;
+            const nextNoticeTrimmed =
+              patch.notice === undefined
+                ? undefined
+                : patch.notice === null
+                  ? ""
+                  : patch.notice.trim();
+            const resolvedNotice =
+              nextNoticeTrimmed === undefined
+                ? prevNotice
+                : nextNoticeTrimmed === ""
+                  ? undefined
+                  : nextNoticeTrimmed;
+            const resolvedNoticeUpdatedAt =
+              nextNoticeTrimmed === undefined
+                ? prevNoticeUpdatedAt
+                : nextNoticeTrimmed === ""
+                  ? undefined
+                  : Date.now();
+            const resolvedNoticeUpdatedBy =
+              nextNoticeTrimmed === undefined
+                ? prevNoticeUpdatedBy
+                : nextNoticeTrimmed === ""
+                  ? undefined
+                  : "user";
             return {
               ...withoutOptional,
               ...(patch.name !== undefined ? { title: patch.name } : {}),
@@ -1024,6 +1066,13 @@ export function MessengerPage(props: {
                 ? { autoReplyAssistantId: resolvedAutoReply }
                 : {}),
               ...(resolvedAutoFollowUp === false ? { autoFollowUp: false } : {}),
+              ...(resolvedNotice !== undefined ? { notice: resolvedNotice } : {}),
+              ...(resolvedNoticeUpdatedAt !== undefined
+                ? { noticeUpdatedAt: resolvedNoticeUpdatedAt }
+                : {}),
+              ...(resolvedNoticeUpdatedBy !== undefined
+                ? { noticeUpdatedBy: resolvedNoticeUpdatedBy }
+                : {}),
             };
           }),
         }));
@@ -1040,6 +1089,7 @@ export function MessengerPage(props: {
             ? { autoReplyAssistantId: patch.autoReplyAssistantId }
             : {}),
           ...(patch.autoFollowUp !== undefined ? { autoFollowUp: patch.autoFollowUp } : {}),
+          ...(patch.notice !== undefined ? { notice: patch.notice } : {}),
         })
         .then((err) => {
           if (err !== null) flash(err);
@@ -1210,6 +1260,7 @@ export function MessengerPage(props: {
                 settingsOpen={panel === "settings"}
                 mediaOpen={panel === "media"}
                 timelineOpen={panel === "timeline"}
+                noticeOpen={panel === "notice"}
                 searchOpen={panel === "search"}
                 activeThreadSeq={panel === "thread" ? root?.seq : undefined}
                 hasDrawer={hasDrawer}
@@ -1236,6 +1287,9 @@ export function MessengerPage(props: {
                   panel === "timeline"
                     ? actions.closePanel()
                     : go({ channel: room.id, timeline: "1" })
+                }
+                onToggleNotice={() =>
+                  panel === "notice" ? actions.closePanel() : go({ channel: room.id, notice: "1" })
                 }
                 onToggleSearch={() =>
                   panel === "search" ? actions.closePanel() : go({ channel: room.id, search: "1" })
@@ -1368,6 +1422,16 @@ export function MessengerPage(props: {
                       focusMessageRef.current(seq);
                     }
                   }}
+                  onClose={actions.closePanel}
+                />
+              )}
+              {!showingSession && panel === "notice" && room.kind === "channel" && (
+                <ChannelNoticeDrawer
+                  key={`notice-${room.id}`}
+                  space={space}
+                  room={room}
+                  now={now}
+                  onSave={(roomId, notice) => actions.updateChannel?.(roomId, { notice })}
                   onClose={actions.closePanel}
                 />
               )}

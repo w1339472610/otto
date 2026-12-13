@@ -6,6 +6,10 @@ import type {
   RuntimeMode,
   ServerProvider,
 } from "@t3tools/contracts";
+import {
+  isReasoningControl,
+  selectableProviderOptionChoices,
+} from "@t3tools/client-runtime/model-traits";
 import { useGT } from "gt-react";
 import {
   ArrowLeftRightIcon,
@@ -131,6 +135,23 @@ function AssistantEditor(props: {
     selection === null
       ? undefined
       : usable.find((candidate) => candidate.instanceId === selection.instanceId);
+  const selectedModel =
+    selection === null
+      ? undefined
+      : provider?.models.find((model) => model.slug === selection.model);
+  const reasoningDescriptor = selectedModel?.capabilities?.optionDescriptors?.find(
+    (descriptor): descriptor is Extract<typeof descriptor, { type: "select" }> =>
+      descriptor.type === "select" && isReasoningControl(descriptor),
+  );
+  const reasoningChoices = reasoningDescriptor
+    ? selectableProviderOptionChoices(reasoningDescriptor)
+    : [];
+  const reasoningValue =
+    selection !== null && Array.isArray(selection.options)
+      ? selection.options.find(
+          (option) => option.id === reasoningDescriptor?.id && typeof option.value === "string",
+        )?.value
+      : undefined;
   const modes = provider?.supportedRuntimeModes ?? RUNTIME_MODES;
   const name = draft.name.trim();
   const idOkay = /^[a-zA-Z0-9_-]{1,64}$/.test(draft.id);
@@ -158,6 +179,19 @@ function AssistantEditor(props: {
       }
       return { ...current, [key]: value };
     });
+
+  const setReasoning = (value: string) => {
+    if (selection === null || reasoningDescriptor === undefined) return;
+    const currentOptions = Array.isArray(selection.options) ? selection.options : [];
+    const options = currentOptions.filter((option) => option.id !== reasoningDescriptor.id);
+    if (value !== FOLLOW_DEFAULT) options.push({ id: reasoningDescriptor.id, value });
+    if (options.length > 0) {
+      set("modelSelection", { ...selection, options });
+      return;
+    }
+    const { options: _removedOptions, ...selectionWithoutOptions } = selection;
+    set("modelSelection", selectionWithoutOptions);
+  };
 
   const save = async () => {
     setSaving(true);
@@ -444,6 +478,26 @@ function AssistantEditor(props: {
                   </div>
                 )}
 
+                {provider !== undefined && selection !== null && reasoningDescriptor && (
+                  <div className="mx-botset-row mx-botset-row-static">
+                    <BrainIcon className="mx-botset-ic" />
+                    <span className="mx-botset-lbl">思考程度</span>
+                    <select
+                      className="mx-botset-sel"
+                      aria-label="思考程度"
+                      value={reasoningValue ?? FOLLOW_DEFAULT}
+                      onChange={(event) => setReasoning(event.target.value)}
+                    >
+                      <option value={FOLLOW_DEFAULT}>跟随默认</option>
+                      {reasoningChoices.map((choice) => (
+                        <option key={choice.id} value={choice.id}>
+                          {choice.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 <div className="mx-botset-row mx-botset-row-static">
                   <ShieldIcon className="mx-botset-ic" />
                   <span className="mx-botset-lbl">运行权限</span>
@@ -591,7 +645,6 @@ function AssistantEditor(props: {
           <RulesSubpage draft={draft} set={set} />
         ) : subpage === "memory" ? (
           <MemorySubpage
-            assistantName={name || base?.name || "助手"}
             memoryEnabled={draft.memoryEnabled !== false}
             savingMemorySetting={savingMemorySetting}
             tidyingNotes={tidyingNotes}

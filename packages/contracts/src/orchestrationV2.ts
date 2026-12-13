@@ -2343,6 +2343,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.runtime-mode-updated",
       "thread.interaction-mode-updated",
       "thread.model-selection-updated",
+      "thread.bot-origin-updated",
       "thread.provider-switched",
       "thread.guest-share-updated",
     ]),
@@ -3319,6 +3320,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.runtime-mode-updated",
       "thread.interaction-mode-updated",
       "thread.model-selection-updated",
+      "thread.bot-origin-updated",
       "thread.provider-switched",
       "thread.guest-share-updated",
     ]),
@@ -3754,6 +3756,12 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     modelSelection: ModelSelection,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.bot-origin.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    personaText: Schema.String,
   }),
   Schema.Struct({
     type: Schema.Literal("provider-session.detach"),

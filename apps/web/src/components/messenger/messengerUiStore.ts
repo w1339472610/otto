@@ -364,23 +364,6 @@ export function toggleFocusRailOpen(): boolean {
   return next;
 }
 
-export function togglePinMessage(roomId: string, seq: number): boolean {
-  const list = currentState.pinnedMessageSeqs[roomId] ?? [];
-  const exists = list.includes(seq);
-  updatePersisted((prev) => {
-    const current = prev.pinnedMessageSeqs[roomId] ?? [];
-    const nextList = exists ? current.filter((item) => item !== seq) : [seq, ...current];
-    return {
-      ...prev,
-      pinnedMessageSeqs: {
-        ...prev.pinnedMessageSeqs,
-        [roomId]: nextList,
-      },
-    };
-  });
-  return !exists;
-}
-
 export function computeSnoozePresets(now: number): ReadonlyArray<{
   readonly id: string;
   readonly label: string;

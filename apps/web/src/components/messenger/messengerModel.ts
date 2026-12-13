@@ -61,6 +61,10 @@ export interface MxRoom {
   /** Whether completed tasks automatically wake the supervisor and `@mentions` hand off (defaults to true). */
   autoFollowUp?: boolean | undefined;
   avatar?: BotChannelAvatar | undefined;
+  /** Shared Markdown notice / guidelines for this channel (not DMs). */
+  notice?: string | undefined;
+  noticeUpdatedAt?: number | undefined;
+  noticeUpdatedBy?: string | undefined;
   lastAt: number;
   unread: number;
   /** Unread messages in this room that explicitly `@` the user (`mentions.includes("user")`). */
@@ -323,6 +327,7 @@ export interface MxActions {
       readonly avatar?: BotChannelAvatar | null;
       readonly autoReplyAssistantId?: string | null;
       readonly autoFollowUp?: boolean;
+      readonly notice?: string | null;
     },
   ) => void;
   deleteChannel?: (roomId: string) => void;
@@ -586,9 +591,15 @@ export function stepDid(step: {
 }
 
 export function stepDoing(step: { k: string; target?: string }): string {
-  const target = step.target === undefined ? "" : ` ${step.target}`;
+  const rawTarget = step.target?.trim() ?? "";
+  const target = rawTarget === "" ? "" : ` ${rawTarget}`;
+  if (step.k === "tool") {
+    if (rawTarget === "chat_start_task") return "正在派发任务";
+    if (rawTarget === "chat_create_channel") return "正在创建频道";
+    return rawTarget === "" ? "正在处理" : `正在调用 ${rawTarget}`;
+  }
   const words: Record<string, string> = {
-    think: "在想",
+    think: "正在思考…",
     read: `在读${target}`,
     find: `在找${target}`,
     edit: `在改${target}`,
@@ -600,9 +611,8 @@ export function stepDoing(step: { k: string; target?: string }): string {
     commit: "在提交代码",
     git: "在看代码记录",
     write: "在写回答",
-    tool: "在动手",
   };
-  return words[step.k] ?? "在动手";
+  return words[step.k] ?? "正在处理";
 }
 
 /** Counts beside the status line: `步骤 12 改文件 2 命令 5`. */

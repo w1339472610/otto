@@ -723,6 +723,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.runtime-mode.set":
     case "thread.interaction-mode.set":
     case "thread.model-selection.set":
+    case "thread.bot-origin.set":
     case "provider-session.detach":
     case "message.dispatch":
     case "notification.delivery.accept":
@@ -4682,6 +4683,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.runtime-mode.set"
           | "thread.interaction-mode.set"
           | "thread.model-selection.set"
+          | "thread.bot-origin.set"
           | "provider.switch";
       }
     >,
@@ -5923,8 +5925,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             modelSelection: command.modelSelection,
             updatedAt: now,
           };
+        case "thread.bot-origin.set":
+          return thread.botOrigin === undefined
+            ? thread
+            : {
+                ...thread,
+                botOrigin: { ...thread.botOrigin, personaText: command.personaText },
+                updatedAt: now,
+              };
       }
     })();
+    if (command.type === "thread.bot-origin.set" && updatedThread === thread) return;
     if (command.type === "thread.pull-request-watch.checks-reopen") {
       if (updatedThread === thread) return;
       yield* emit(
@@ -6016,6 +6027,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : ("thread.provider-switched" as const);
         case "provider.switch":
           return "thread.provider-switched" as const;
+        case "thread.bot-origin.set":
+          return "thread.bot-origin-updated" as const;
       }
     })();
     yield* emit(
@@ -17120,6 +17133,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.runtime-mode.set":
       case "thread.interaction-mode.set":
       case "thread.model-selection.set":
+      case "thread.bot-origin.set":
       case "provider.switch":
         yield* dispatchThreadMutation(command, events, effects);
         break;

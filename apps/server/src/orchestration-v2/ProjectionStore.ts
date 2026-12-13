@@ -1113,6 +1113,7 @@ export function applyToProjection(
     case "thread.runtime-mode-updated":
     case "thread.interaction-mode-updated":
     case "thread.model-selection-updated":
+    case "thread.bot-origin-updated":
     case "thread.provider-switched":
     case "thread.guest-share-updated":
       return {
@@ -2635,6 +2636,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.runtime-mode-updated":
             case "thread.interaction-mode-updated":
             case "thread.model-selection-updated":
+            case "thread.bot-origin-updated":
             case "thread.provider-switched":
             case "thread.guest-share-updated": {
               const payloadJson = yield* encodeThreadPayload(event.payload);
@@ -3532,6 +3534,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.runtime-mode-updated" &&
             event.type !== "thread.interaction-mode-updated" &&
             event.type !== "thread.model-selection-updated" &&
+            event.type !== "thread.bot-origin-updated" &&
             event.type !== "thread.provider-switched" &&
             event.type !== "thread.guest-share-updated"
           ) {

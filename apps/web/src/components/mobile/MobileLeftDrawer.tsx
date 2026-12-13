@@ -9,6 +9,7 @@ import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { AssistantFace } from "../messenger/Faces";
 import type { MxAssistant } from "../messenger/messengerModel";
 import { setMobileSettingsView } from "./mobileNavStore";
+import { useSheetDragToDismiss } from "./useSheetDragToDismiss";
 
 export function MobileLeftDrawer(props: {
   readonly open: boolean;
@@ -29,6 +30,7 @@ export function MobileLeftDrawer(props: {
   const enabledEnvironments = environments.filter((environment) => environment.entry.enabled);
 
   const close = () => props.onOpenChange(false);
+  const drag = useSheetDragToDismiss(close, "left");
 
   const openSettings = () => {
     close();
@@ -55,6 +57,8 @@ export function MobileLeftDrawer(props: {
         <Dialog.Backdrop className="fixed inset-0 z-[69] bg-black/25 backdrop-blur-xs transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 dark:bg-black/50" />
         <Dialog.Viewport className="fixed inset-0 z-[70] flex justify-start">
           <Dialog.Popup
+            {...drag.props}
+            style={drag.style}
             data-mobile-left-drawer=""
             className="mobile-left-drawer relative flex h-dvh w-[84%] max-w-[336px] flex-col text-foreground outline-none transition-transform duration-280 ease-out will-change-transform data-ending-style:-translate-x-full data-starting-style:-translate-x-full"
           >

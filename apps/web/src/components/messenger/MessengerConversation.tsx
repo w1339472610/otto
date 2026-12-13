@@ -6,6 +6,7 @@ import {
   EllipsisIcon,
   GitBranchIcon,
   ImageIcon,
+  MegaphoneIcon,
   MessageSquareIcon,
   PanelRightIcon,
   PinIcon,
@@ -41,7 +42,7 @@ import {
   type MxSession,
   type MxSpace,
 } from "./messengerModel";
-import { toggleFocusRailOpen, togglePinMessage, useMessengerUiState } from "./messengerUiStore";
+import { toggleFocusRailOpen, useMessengerUiState } from "./messengerUiStore";
 import { THREAD_DETAILS_CARD_GAP } from "../chat/threadDetailsCardLayout";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Toggle } from "../ui/toggle";
@@ -95,6 +96,7 @@ export function MessengerConversation(props: {
   readonly settingsOpen: boolean;
   readonly mediaOpen: boolean;
   readonly timelineOpen?: boolean | undefined;
+  readonly noticeOpen?: boolean | undefined;
   readonly searchOpen?: boolean | undefined;
   readonly activeThreadSeq?: number | undefined;
   readonly hasDrawer?: boolean | undefined;
@@ -106,6 +108,7 @@ export function MessengerConversation(props: {
   readonly onToggleSettings: () => void;
   readonly onToggleMedia: () => void;
   readonly onToggleTimeline?: (() => void) | undefined;
+  readonly onToggleNotice?: (() => void) | undefined;
   readonly onToggleSearch?: (() => void) | undefined;
   readonly onToggleRightPanel: () => void;
   readonly onBackToList?: (() => void) | undefined;
@@ -267,10 +270,8 @@ export function MessengerConversation(props: {
   const focusPopoverVisible = focusMode === "popover" && focusPopoverOpen;
   const focusTogglePressed = focusMode === "inline" ? ui.focusRailOpen : focusPopoverOpen;
   const urgentCount = waitingTopics.length + unansweredChoices.length;
-  const pinnedSeqs = ui.pinnedMessageSeqs[room.id] ?? [];
-  const pinnedMessages = pinnedSeqs
-    .map((seq) => space.messages.find((m) => m.roomId === room.id && m.seq === seq))
-    .filter((m): m is MxMessage => m !== undefined);
+  const hasNotice = room.kind === "channel" && (room.notice?.trim() ?? "") !== "";
+  const noticeToggleHandler = room.kind === "channel" ? props.onToggleNotice : undefined;
   const collectFocusFaces = (ids: ReadonlyArray<string | undefined>) => {
     const seen = new Set<string>();
     const faces: NonNullable<ReturnType<typeof assistantOf>>[] = [];
@@ -288,7 +289,6 @@ export function MessengerConversation(props: {
   if (urgentCount > 0) focusSummaryParts.push(`待处理 ${urgentCount}`);
   if (runningTopics.length > 0) focusSummaryParts.push(`进行中 ${runningTopics.length}`);
   if (queuedTopics.length > 0) focusSummaryParts.push(`排队中 ${queuedTopics.length}`);
-  if (pinnedMessages.length > 0) focusSummaryParts.push(`置顶 ${pinnedMessages.length}`);
   const focusSummaryTip =
     focusSummaryParts.length > 0
       ? `展开对话事项（${focusSummaryParts.join(" · ")}）`
@@ -565,6 +565,23 @@ export function MessengerConversation(props: {
           </button>
 
           <div className="mx-head-actions">
+            {noticeToggleHandler !== undefined && (
+              <button
+                type="button"
+                className="mx-icon-btn relative"
+                aria-label="群公告"
+                data-tip={
+                  props.noticeOpen ? "收起群公告" : hasNotice ? "查看 / 编辑群公告" : "设置群公告"
+                }
+                data-tip-pos="below"
+                data-on={props.noticeOpen || undefined}
+                data-notice-header-toggle=""
+                onClick={noticeToggleHandler}
+              >
+                <MegaphoneIcon className="size-4" />
+                {hasNotice && !props.noticeOpen && <span className="mx-pin-active-dot" />}
+              </button>
+            )}
             <div className="mx-v2-popover-anchor">
               {(() => {
                 const focusTrigger =
@@ -620,9 +637,6 @@ export function MessengerConversation(props: {
                       data-tip-pos="below"
                     >
                       <SquareMenuIcon className="size-4" />
-                      {pinnedMessages.length > 0 && !focusTogglePressed && (
-                        <span className="mx-pin-active-dot" />
-                      )}
                     </Toggle>
                   );
                 return focusMode === "popover" ? (
@@ -699,16 +713,16 @@ export function MessengerConversation(props: {
             queuedTopics={queuedTopics}
             completedTopics={completedTopics}
             settledTopics={settledTopics}
-            pinnedMessages={pinnedMessages}
-            userName={props.userName}
             mode="inline"
             actions={actions}
             onFocusMessage={focusMessage}
-            onUnpinMessage={(seq) => togglePinMessage(room.id, seq)}
             timelineOpen={props.timelineOpen}
             mediaOpen={props.mediaOpen}
+            noticeOpen={props.noticeOpen}
+            hasNotice={hasNotice}
             onToggleTimeline={props.onToggleTimeline}
             onToggleMedia={props.onToggleMedia}
+            onToggleNotice={noticeToggleHandler}
           />
         )}
         <Popover
@@ -738,17 +752,17 @@ export function MessengerConversation(props: {
                   queuedTopics={queuedTopics}
                   completedTopics={completedTopics}
                   settledTopics={settledTopics}
-                  pinnedMessages={pinnedMessages}
-                  userName={props.userName}
                   mode="popover"
                   actions={actions}
                   onFocusMessage={focusMessage}
-                  onUnpinMessage={(seq) => togglePinMessage(room.id, seq)}
                   onDismissPopover={() => setFocusPopoverOpen(false)}
                   timelineOpen={props.timelineOpen}
                   mediaOpen={props.mediaOpen}
+                  noticeOpen={props.noticeOpen}
+                  hasNotice={hasNotice}
                   onToggleTimeline={props.onToggleTimeline}
                   onToggleMedia={props.onToggleMedia}
+                  onToggleNotice={noticeToggleHandler}
                 />
               </div>
             ) : null}
@@ -824,6 +838,16 @@ export function MessengerConversation(props: {
                 }}
               />
             ) : null}
+            {noticeToggleHandler ? (
+              <MobileBottomSheetItem
+                icon={<MegaphoneIcon className="size-5" />}
+                label="群公告"
+                onClick={() => {
+                  setRoomSheetOpen(false);
+                  noticeToggleHandler();
+                }}
+              />
+            ) : null}
             {props.onToggleTimeline ? (
               <MobileBottomSheetItem
                 icon={<GitBranchIcon className="size-5" />}
@@ -868,17 +892,17 @@ export function MessengerConversation(props: {
                 queuedTopics={queuedTopics}
                 completedTopics={completedTopics}
                 settledTopics={settledTopics}
-                pinnedMessages={pinnedMessages}
-                userName={props.userName}
                 mode="popover"
                 actions={actions}
                 onFocusMessage={focusMessage}
-                onUnpinMessage={(seq) => togglePinMessage(room.id, seq)}
                 onDismissPopover={() => setFocusSheetOpen(false)}
                 timelineOpen={props.timelineOpen}
                 mediaOpen={props.mediaOpen}
+                noticeOpen={props.noticeOpen}
+                hasNotice={hasNotice}
                 onToggleTimeline={props.onToggleTimeline}
                 onToggleMedia={props.onToggleMedia}
+                onToggleNotice={noticeToggleHandler}
               />
             </div>
           </MobileBottomSheet>
