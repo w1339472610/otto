@@ -333,7 +333,9 @@ it("expands the Working shelf by default and keeps it expanded when returning to
 
   await userEvent.click(main.getByRole("button", { name: "All 2" }).first());
   await expect
-    .element(main.getByRole("region", { name: "Working" }).getByRole("button", { name: "Working 1" }))
+    .element(
+      main.getByRole("region", { name: "Working" }).getByRole("button", { name: "Working 1" }),
+    )
     .toHaveAttribute("aria-expanded", "true");
   await expect.element(main.getByText("Working chat")).toBeVisible();
 });
