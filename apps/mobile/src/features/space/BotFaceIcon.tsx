@@ -6,11 +6,12 @@ import Svg, { Circle, Defs, Ellipse, G, LinearGradient, Path, Rect, Stop } from 
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { useControlTheme } from "../../components/ui/useControlTheme";
+import { MobileStyledBotAvatarSvg, mobileStyleGroupOf } from "./BotAvatarStyles";
 import { channelTone, resolveBotLook } from "./botLook";
 import type { SpaceGroupFace, SpaceRoomAvatar } from "./spaceModel";
 
-/** Where the eyes sit in the 40×40 view box, per silhouette. */
-const EYE_CY: Readonly<Record<BotAvatarShape, number>> = {
+/** Where the eyes sit in the 40×40 view box, per classic silhouette. */
+const EYE_CY: Readonly<Partial<Record<BotAvatarShape, number>>> = {
   blob: 19.5,
   squircle: 18.5,
   capsule: 20.5,
@@ -148,6 +149,26 @@ function BloubEyes(props: {
       <G fill="none" stroke={ink} strokeWidth={2.2} strokeLinecap="round">
         <Path d={`M13.8 ${cy + 0.5} L18.4 ${cy + 0.5}`} />
         <Path d={`M21.6 ${cy + 0.5} L26.2 ${cy + 0.5}`} />
+      </G>
+    );
+  }
+  if (eyes === "googly") {
+    return (
+      <G>
+        <Circle cx={15.5} cy={cy} r={3.6} fill="#ffffff" />
+        <Circle cx={24.5} cy={cy} r={3.6} fill="#ffffff" />
+        <Circle cx={16.4} cy={cy} r={1.7} fill={ink} />
+        <Circle cx={25.4} cy={cy} r={1.7} fill={ink} />
+      </G>
+    );
+  }
+  if (eyes === "bigsmall") {
+    return (
+      <G>
+        <Circle cx={15.3} cy={cy} r={4} fill="#ffffff" />
+        <Circle cx={16.1} cy={cy} r={1.8} fill={ink} />
+        <Circle cx={24.7} cy={cy + 0.3} r={2.9} fill="#ffffff" />
+        <Circle cx={25.2} cy={cy + 0.3} r={1.4} fill={ink} />
       </G>
     );
   }
@@ -311,12 +332,22 @@ function SpaceFace(props: { readonly face: SpaceGroupFace; readonly size: number
   if (face.avatarEmoji?.trim()) {
     return <EmojiTile emoji={face.avatarEmoji} ink={look.ink} size={size} />;
   }
+  if (mobileStyleGroupOf(look.variant) !== "classic") {
+    return (
+      <MobileStyledBotAvatarSvg
+        variant={look.variant}
+        eyes={face.avatarEyes ?? "dots"}
+        ink={look.ink}
+        size={size}
+      />
+    );
+  }
   return (
     <Svg width={size} height={size} viewBox="0 0 40 40" fill="none">
       <BloubBody variant={look.variant} fill={look.ink} />
       <BloubEyes
         eyes={face.avatarEyes ?? "dots"}
-        cy={EYE_CY[look.variant]}
+        cy={EYE_CY[look.variant] ?? 19.5}
         ink={colors["--color-screen"]}
       />
     </Svg>

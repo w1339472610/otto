@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ServerConfig } from "../config.ts";
 import { ProcessRunner } from "../processRunner.ts";
@@ -17,11 +18,9 @@ function runWithTestPluginService<A, E>(
     (tempDir) => {
       const testLayer = PluginService.layer.pipe(
         Layer.provide(
-          Layer.mergeAll(
-            Layer.mock(ServerConfig)({ stateDir: tempDir }),
-            Layer.mock(ProcessRunner)({}),
-          ),
+          Layer.mergeAll(ServerConfig.layerTest(tempDir, tempDir), Layer.mock(ProcessRunner)({})),
         ),
+        Layer.provide(NodeServices.layer),
       );
       return Effect.gen(function* () {
         const service = yield* PluginService.PluginService;

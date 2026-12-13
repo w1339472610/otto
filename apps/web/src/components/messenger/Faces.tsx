@@ -2,6 +2,7 @@ import type { BotAvatarEyes, BotAvatarShape, BotChannelAvatar } from "@t3tools/c
 import { HashIcon } from "lucide-react";
 import { memo } from "react";
 
+import { ALL_BOT_AVATAR_SHAPES, StyledBotAvatarSvg, styleGroupOf } from "./BotAvatarStyles";
 import type { BotState, ShapeName } from "./botface/engine";
 import type { MxAssistant, MxRoom } from "./messengerModel";
 
@@ -22,7 +23,7 @@ export const BLOUB_PALETTE = [
 
 export type BloubVariant = BotAvatarShape;
 
-export const BLOUB_VARIANTS: ReadonlyArray<BloubVariant> = [
+const CLASSIC_SEED_VARIANTS: ReadonlyArray<BloubVariant> = [
   "blob",
   "squircle",
   "capsule",
@@ -37,6 +38,8 @@ export const BLOUB_VARIANTS: ReadonlyArray<BloubVariant> = [
 
 export const BLOUB_EYES: ReadonlyArray<BotAvatarEyes> = [
   "dots",
+  "googly",
+  "bigsmall",
   "happy",
   "starry",
   "cool",
@@ -67,19 +70,10 @@ function hashSeed(seed: string): number {
   return hash;
 }
 
+const VALID_VARIANT_SET: ReadonlySet<string> = new Set(ALL_BOT_AVATAR_SHAPES);
+
 function isBloubVariant(value: string | undefined): value is BloubVariant {
-  return (
-    value === "blob" ||
-    value === "squircle" ||
-    value === "capsule" ||
-    value === "orb" ||
-    value === "pillow" ||
-    value === "cat" ||
-    value === "ghost" ||
-    value === "bot" ||
-    value === "star" ||
-    value === "clover"
-  );
+  return value !== undefined && VALID_VARIANT_SET.has(value);
 }
 
 /** A stable colour and silhouette for an assistant. */
@@ -94,7 +88,9 @@ export function botLook(
   const resolvedInk = customInk ?? preset?.ink ?? BLOUB_PALETTE[hash % BLOUB_PALETTE.length]!;
   const variant = isBloubVariant(shape)
     ? shape
-    : (preset?.variant ?? BLOUB_VARIANTS[(hash >>> 3) % BLOUB_VARIANTS.length] ?? "pillow");
+    : (preset?.variant ??
+      CLASSIC_SEED_VARIANTS[(hash >>> 3) % CLASSIC_SEED_VARIANTS.length] ??
+      "pillow");
   const fallbackShape: ShapeName =
     shape === "orb" ||
     shape === "squircle" ||
@@ -175,6 +171,26 @@ function BloubEyesSvg(props: { readonly eyes: BotAvatarEyes; readonly cy: number
       </g>
     );
   }
+  if (eyes === "googly") {
+    return (
+      <g className="mx-bloub-eyes">
+        <circle cx="15.5" cy={cy} r="3.6" fill="var(--color-zinc-25)" />
+        <circle cx="24.5" cy={cy} r="3.6" fill="var(--color-zinc-25)" />
+        <circle className="mx-bloub-eye" cx="16.4" cy={cy} r="1.7" />
+        <circle className="mx-bloub-eye" cx="25.4" cy={cy} r="1.7" />
+      </g>
+    );
+  }
+  if (eyes === "bigsmall") {
+    return (
+      <g className="mx-bloub-eyes">
+        <circle cx="15.3" cy={cy} r="4" fill="var(--color-zinc-25)" />
+        <circle className="mx-bloub-eye" cx="16.1" cy={cy} r="1.8" />
+        <circle cx="24.7" cy={cy + 0.3} r="2.9" fill="var(--color-zinc-25)" />
+        <circle className="mx-bloub-eye" cx="25.2" cy={cy + 0.3} r="1.4" />
+      </g>
+    );
+  }
   return (
     <g className="mx-bloub-eyes">
       <ellipse className="mx-bloub-eye" cx="16.5" cy={cy} rx="1.65" ry="2.45" />
@@ -186,9 +202,13 @@ function BloubEyesSvg(props: { readonly eyes: BotAvatarEyes; readonly cy: number
 export function BloubSvg(props: {
   readonly variant: BloubVariant;
   readonly eyes?: BotAvatarEyes | undefined;
+  readonly ink?: string | undefined;
   readonly size: number;
 }) {
-  const { variant, eyes = "dots", size } = props;
+  const { variant, eyes = "dots", ink = "#9a74f7", size } = props;
+  if (styleGroupOf(variant) !== "classic") {
+    return <StyledBotAvatarSvg variant={variant} eyes={eyes} ink={ink} size={size} />;
+  }
   if (variant === "blob") {
     return (
       <svg className="mx-bloub-svg" viewBox="0 0 40 40" width={size} height={size} aria-hidden>
@@ -353,7 +373,7 @@ export const BotFace = memo(function BotFace(props: {
       data-state={state}
       style={{ width: size, height: size, color: look.ink }}
     >
-      <BloubSvg variant={look.variant} eyes={eyes} size={size} />
+      <BloubSvg variant={look.variant} eyes={eyes} ink={look.ink} size={size} />
     </span>
   );
 });

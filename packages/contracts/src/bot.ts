@@ -21,6 +21,7 @@ export const BotModelSelection = Schema.Struct({
 export type BotModelSelection = typeof BotModelSelection.Type;
 
 export const BotAvatarShape = Schema.Literals([
+  // Classic Bloub silhouettes
   "blob",
   "squircle",
   "capsule",
@@ -31,10 +32,54 @@ export const BotAvatarShape = Schema.Literals([
   "bot",
   "star",
   "clover",
+  // Tilted Pop-Blocks (方案 F 歪头软积木)
+  "pop-sq",
+  "pop-tri",
+  "pop-hex",
+  "pop-pill",
+  "pop-drop",
+  "pop-circ",
+  // Squishy Keycap / Silicone (硅胶软积木)
+  "keycap-dome",
+  "keycap-pebble",
+  "keycap-bun",
+  "keycap-pill",
+  "keycap-arch",
+  "keycap-cloud",
+  // Kawaii Bento Snacks (萌系小食便当)
+  "snack-onigiri",
+  "snack-pudding",
+  "snack-boba",
+  "snack-toast",
+  "snack-peach",
+  "snack-donut",
+  // Comic Die-Cut Stickers (涂鸦贴纸风)
+  "sticker-cat",
+  "sticker-toast",
+  "sticker-mochi",
+  "sticker-star",
+  "sticker-bear",
+  "sticker-ghost",
+  // Pocket Pixel Pets (像素电子宠)
+  "pixel-cat",
+  "pixel-bot",
+  "pixel-frog",
+  "pixel-chick",
+  "pixel-bunny",
+  "pixel-octo",
 ]);
 export type BotAvatarShape = typeof BotAvatarShape.Type;
 
-export const BotAvatarEyes = Schema.Literals(["dots", "happy", "starry", "cool", "wink", "sleepy"]);
+export const BotAvatarEyes = Schema.Literals([
+  "dots",
+  "happy",
+  "starry",
+  "cool",
+  "wink",
+  "sleepy",
+  "googly",
+  "bigsmall",
+]);
 export type BotAvatarEyes = typeof BotAvatarEyes.Type;
 
 export const BotAssistant = Schema.Struct({

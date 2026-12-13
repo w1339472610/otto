@@ -2879,9 +2879,13 @@ export const layer = Layer.effect(
     });
     yield* scheduler.register("webhook-coalescing", dispatchPending());
 
+    const registerResultDeliverer = Effect.fn("ScheduledTaskService.registerResultDeliverer")(
+      (deliverer: ScheduledTaskResultDeliverer) => Ref.set(resultDelivererRef, deliverer),
+    );
+
     return ScheduledTaskService.of({
       list,
-      registerResultDeliverer: (deliverer) => Ref.set(resultDelivererRef, deliverer),
+      registerResultDeliverer,
       subscribeList,
       upsert,
       setEnabled,

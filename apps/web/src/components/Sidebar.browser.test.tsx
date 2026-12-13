@@ -912,7 +912,7 @@ describe("sidebar view options menu", () => {
       description.element().clientWidth + 1,
     );
     const radioItems = page.getByRole("menuitemradio").elements();
-    expect(radioItems).toHaveLength(2);
+    expect(radioItems).toHaveLength(4);
     for (const item of radioItems) {
       const column = item.firstElementChild?.firstElementChild?.lastElementChild;
       expect(column).toBeInstanceOf(HTMLElement);

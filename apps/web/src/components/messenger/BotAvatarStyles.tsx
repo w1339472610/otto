@@ -1,0 +1,1025 @@
+/* oxlint-disable shadcn/no-raw-colors -- SVG bot avatar artwork uses explicit illustration palettes rather than UI chrome tokens. */
+import type { BotAvatarEyes, BotAvatarShape } from "@t3tools/contracts";
+import { useId } from "react";
+
+export type BotAvatarStyleGroup = "pop" | "keycap" | "snack" | "sticker" | "pixel" | "classic";
+
+export interface BotAvatarStyleGroupDef {
+  readonly id: BotAvatarStyleGroup;
+  readonly label: string;
+  readonly variants: ReadonlyArray<BotAvatarShape>;
+}
+
+export const BOT_AVATAR_STYLE_GROUPS: ReadonlyArray<BotAvatarStyleGroupDef> = [
+  {
+    id: "pop",
+    label: "歪头积木",
+    variants: ["pop-sq", "pop-tri", "pop-hex", "pop-pill", "pop-drop", "pop-circ"],
+  },
+  {
+    id: "keycap",
+    label: "硅胶积木",
+    variants: [
+      "keycap-dome",
+      "keycap-pebble",
+      "keycap-bun",
+      "keycap-pill",
+      "keycap-arch",
+      "keycap-cloud",
+    ],
+  },
+  {
+    id: "snack",
+    label: "萌系小食",
+    variants: [
+      "snack-onigiri",
+      "snack-pudding",
+      "snack-boba",
+      "snack-toast",
+      "snack-peach",
+      "snack-donut",
+    ],
+  },
+  {
+    id: "sticker",
+    label: "涂鸦贴纸",
+    variants: [
+      "sticker-cat",
+      "sticker-toast",
+      "sticker-mochi",
+      "sticker-star",
+      "sticker-bear",
+      "sticker-ghost",
+    ],
+  },
+  {
+    id: "pixel",
+    label: "像素宠",
+    variants: ["pixel-cat", "pixel-bot", "pixel-frog", "pixel-chick", "pixel-bunny", "pixel-octo"],
+  },
+  {
+    id: "classic",
+    label: "经典",
+    variants: [
+      "blob",
+      "squircle",
+      "capsule",
+      "orb",
+      "pillow",
+      "cat",
+      "ghost",
+      "bot",
+      "star",
+      "clover",
+    ],
+  },
+];
+
+export const ALL_BOT_AVATAR_SHAPES: ReadonlyArray<BotAvatarShape> = BOT_AVATAR_STYLE_GROUPS.flatMap(
+  (group) => group.variants,
+);
+
+export function styleGroupOf(shape: BotAvatarShape): BotAvatarStyleGroup {
+  if (shape.startsWith("pop-")) return "pop";
+  if (shape.startsWith("keycap-")) return "keycap";
+  if (shape.startsWith("snack-")) return "snack";
+  if (shape.startsWith("sticker-")) return "sticker";
+  if (shape.startsWith("pixel-")) return "pixel";
+  return "classic";
+}
+
+function parseHex(hex: string): readonly [number, number, number] | null {
+  const trimmed = hex.trim();
+  if (!/^#[0-9a-fA-F]{6}$/.test(trimmed)) return null;
+  const v = Number.parseInt(trimmed.slice(1), 16);
+  return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+}
+
+function toHex(r: number, g: number, b: number): string {
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  return `#${clamp(r).toString(16).padStart(2, "0")}${clamp(g).toString(16).padStart(2, "0")}${clamp(b).toString(16).padStart(2, "0")}`;
+}
+
+/** Mix a `#rrggbb` hex colour toward white (`amount > 0`) or black (`amount < 0`). */
+function shadeHex(hex: string, amount: number): string {
+  const rgb = parseHex(hex);
+  if (!rgb) return hex;
+  const target = amount >= 0 ? 255 : 0;
+  const t = Math.min(1, Math.abs(amount));
+  return toHex(
+    rgb[0] + (target - rgb[0]) * t,
+    rgb[1] + (target - rgb[1]) * t,
+    rgb[2] + (target - rgb[2]) * t,
+  );
+}
+
+function isDarkHex(hex: string): boolean {
+  const rgb = parseHex(hex);
+  if (!rgb) return false;
+  return (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000 < 95;
+}
+
+/** Expressive eyes on a 64×64 canvas, used by pop-blocks, keycaps, snacks, and stickers. */
+function StyledEyes64(props: {
+  readonly eyes: BotAvatarEyes;
+  readonly cy: number;
+  readonly ink?: string;
+  readonly dx?: number;
+  readonly dy?: number;
+  readonly scale?: number;
+}) {
+  const { eyes, cy, ink = "#18181b", dx = 0, dy = 0, scale = 1 } = props;
+  const cx1 = 32 - 7.5 * scale;
+  const cx2 = 32 + 7.5 * scale;
+
+  if (eyes === "googly") {
+    return (
+      <g>
+        <circle cx={cx1} cy={cy} r={6.2 * scale} fill="#ffffff" />
+        <circle cx={cx2} cy={cy} r={6.2 * scale} fill="#ffffff" />
+        <circle cx={cx1 + dx} cy={cy + dy} r={2.8 * scale} fill="#18181b" />
+        <circle cx={cx2 + dx} cy={cy + dy} r={2.8 * scale} fill="#18181b" />
+        <path
+          d={`M${32 - 3.6 * scale} ${cy + 8.2 * scale} Q32 ${cy + 11.4 * scale} ${32 + 3.6 * scale} ${cy + 8.2 * scale}`}
+          stroke={ink}
+          strokeWidth={2.2 * scale}
+          strokeLinecap="round"
+        />
+      </g>
+    );
+  }
+  if (eyes === "bigsmall") {
+    return (
+      <g>
+        <circle cx={cx1} cy={cy} r={6.6 * scale} fill="#ffffff" />
+        <circle cx={cx1 + dx} cy={cy + dy} r={2.9 * scale} fill="#18181b" />
+        <circle cx={cx2} cy={cy + 0.5 * scale} r={4.8 * scale} fill="#ffffff" />
+        <circle cx={cx2 + dx * 0.8} cy={cy + 0.5 * scale + dy} r={2.2 * scale} fill="#18181b" />
+      </g>
+    );
+  }
+  if (eyes === "happy") {
+    return (
+      <g fill="none" stroke={ink} strokeWidth={2.8 * scale} strokeLinecap="round">
+        <path
+          d={`M${cx1 - 4.4 * scale} ${cy + 1.2 * scale} Q${cx1} ${cy - 4.2 * scale} ${cx1 + 4.4 * scale} ${cy + 1.2 * scale}`}
+        />
+        <path
+          d={`M${cx2 - 4.4 * scale} ${cy + 1.2 * scale} Q${cx2} ${cy - 4.2 * scale} ${cx2 + 4.4 * scale} ${cy + 1.2 * scale}`}
+        />
+        <path
+          d={`M${32 - 3 * scale} ${cy + 7.2 * scale} Q32 ${cy + 10 * scale} ${32 + 3 * scale} ${cy + 7.2 * scale}`}
+          strokeWidth={2.2 * scale}
+        />
+      </g>
+    );
+  }
+  if (eyes === "starry") {
+    const r = 4.6 * scale;
+    const m = 1.4 * scale;
+    return (
+      <g fill={ink}>
+        <path
+          d={`M${cx1} ${cy - r} L${cx1 + m} ${cy - m} L${cx1 + r} ${cy} L${cx1 + m} ${cy + m} L${cx1} ${cy + r} L${cx1 - m} ${cy + m} L${cx1 - r} ${cy} L${cx1 - m} ${cy - m} Z`}
+        />
+        <path
+          d={`M${cx2} ${cy - r} L${cx2 + m} ${cy - m} L${cx2 + r} ${cy} L${cx2 + m} ${cy + m} L${cx2} ${cy + r} L${cx2 - m} ${cy + m} L${cx2 - r} ${cy} L${cx2 - m} ${cy - m} Z`}
+        />
+      </g>
+    );
+  }
+  if (eyes === "cool") {
+    return (
+      <g>
+        <rect
+          x={cx1 - 7.5 * scale}
+          y={cy - 4.8 * scale}
+          width={14.5 * scale}
+          height={9.8 * scale}
+          rx={4.5 * scale}
+          fill="#18181b"
+        />
+        <rect
+          x={cx2 - 7 * scale}
+          y={cy - 4.8 * scale}
+          width={14.5 * scale}
+          height={9.8 * scale}
+          rx={4.5 * scale}
+          fill="#18181b"
+        />
+        <line
+          x1={32 - 2 * scale}
+          y1={cy - 0.5 * scale}
+          x2={32 + 2 * scale}
+          y2={cy - 0.5 * scale}
+          stroke="#18181b"
+          strokeWidth={2.6 * scale}
+        />
+        <line
+          x1={cx1 - 4.2 * scale}
+          y1={cy - 1.8 * scale}
+          x2={cx1 - 0.8 * scale}
+          y2={cy - 1.8 * scale}
+          stroke="#67e8f9"
+          strokeWidth={1.8 * scale}
+          strokeLinecap="round"
+        />
+        <line
+          x1={cx2 - 3.7 * scale}
+          y1={cy - 1.8 * scale}
+          x2={cx2 - 0.3 * scale}
+          y2={cy - 1.8 * scale}
+          stroke="#67e8f9"
+          strokeWidth={1.8 * scale}
+          strokeLinecap="round"
+        />
+      </g>
+    );
+  }
+  if (eyes === "wink") {
+    return (
+      <g>
+        <circle cx={cx1} cy={cy} r={5.6 * scale} fill="#ffffff" />
+        <circle cx={cx1 + dx} cy={cy + dy} r={2.6 * scale} fill="#18181b" />
+        <path
+          d={`M${cx2 - 4.4 * scale} ${cy + 1 * scale} Q${cx2} ${cy - 4 * scale} ${cx2 + 4.4 * scale} ${cy + 1 * scale}`}
+          fill="none"
+          stroke={ink}
+          strokeWidth={2.8 * scale}
+          strokeLinecap="round"
+        />
+        <path
+          d={`M${32 - 3.2 * scale} ${cy + 7.6 * scale} Q32 ${cy + 10.4 * scale} ${32 + 3.2 * scale} ${cy + 7.6 * scale}`}
+          fill="none"
+          stroke={ink}
+          strokeWidth={2.2 * scale}
+          strokeLinecap="round"
+        />
+      </g>
+    );
+  }
+  if (eyes === "sleepy") {
+    return (
+      <g>
+        <path
+          d={`M${cx1 - 5 * scale} ${cy - 0.4 * scale} H${cx1 + 5 * scale} C${cx1 + 5 * scale} ${cy + 5.2 * scale} ${cx1 - 5 * scale} ${cy + 5.2 * scale} ${cx1 - 5 * scale} ${cy - 0.4 * scale} Z`}
+          fill="#ffffff"
+        />
+        <path
+          d={`M${cx2 - 5 * scale} ${cy - 0.4 * scale} H${cx2 + 5 * scale} C${cx2 + 5 * scale} ${cy + 5.2 * scale} ${cx2 - 5 * scale} ${cy + 5.2 * scale} ${cx2 - 5 * scale} ${cy - 0.4 * scale} Z`}
+          fill="#ffffff"
+        />
+        <circle cx={cx1 + dx * 0.6} cy={cy + 1.4 * scale} r={1.9 * scale} fill="#18181b" />
+        <circle cx={cx2 + dx * 0.6} cy={cy + 1.4 * scale} r={1.9 * scale} fill="#18181b" />
+      </g>
+    );
+  }
+  // dots
+  return (
+    <g>
+      <circle cx={cx1} cy={cy} r={3.3 * scale} fill={ink} />
+      <circle cx={cx2} cy={cy} r={3.3 * scale} fill={ink} />
+      <circle cx={cx1 + 1 * scale} cy={cy - 1.1 * scale} r={1.1 * scale} fill="#ffffff" />
+      <circle cx={cx2 + 1 * scale} cy={cy - 1.1 * scale} r={1.1 * scale} fill="#ffffff" />
+      <path
+        d={`M${32 - 3.2 * scale} ${cy + 6.4 * scale} Q32 ${cy + 9.2 * scale} ${32 + 3.2 * scale} ${cy + 6.4 * scale}`}
+        fill="none"
+        stroke={ink}
+        strokeWidth={2.2 * scale}
+        strokeLinecap="round"
+      />
+    </g>
+  );
+}
+
+/** 1. Tilted Pop-Blocks (方案 F 歪头软积木) */
+function PopBlockSvg(props: {
+  readonly variant: BotAvatarShape;
+  readonly eyes: BotAvatarEyes;
+  readonly ink: string;
+  readonly size: number;
+  readonly uid: string;
+}) {
+  const { variant, eyes, ink, size, uid } = props;
+  const light = shadeHex(ink, 0.36);
+  const dark = shadeHex(ink, -0.34);
+  const faceInk = isDarkHex(ink) ? "#f8fafc" : "#18181b";
+
+  const config: Record<
+    string,
+    { d: string; tilt: number; dx: number; dy: number; cy: number; prop?: "handle" | "sprout" }
+  > = {
+    "pop-sq": {
+      d: "M18 13 H46 C50 13 53 16 53 20 V46 C53 50 50 53 46 53 H18 C14 53 11 50 11 46 V20 C11 16 14 13 18 13 Z",
+      tilt: -6,
+      dx: 1.8,
+      dy: 0,
+      cy: 33,
+    },
+    "pop-tri": {
+      d: "M32 10 C36 10 53 42 53 47 C53 52 48 54 32 54 C16 54 11 52 11 47 C11 42 28 10 32 10 Z",
+      tilt: -8,
+      dx: 1.8,
+      dy: -0.5,
+      cy: 39,
+    },
+    "pop-hex": {
+      d: "M32 9 L50 19 C52 20 53 22 53 24 V42 C53 44 52 46 50 47 L32 57 L14 47 C12 46 11 44 11 42 V24 C11 22 12 20 14 19 Z",
+      tilt: 6,
+      dx: 0,
+      dy: -1.4,
+      cy: 33,
+      prop: "sprout",
+    },
+    "pop-pill": {
+      d: "M20 15 H44 C50 15 54 20 54 26 V40 C54 46 50 51 44 51 H20 C14 51 10 46 10 40 V26 C10 20 14 15 20 15 Z",
+      tilt: 7,
+      dx: -1.8,
+      dy: 0,
+      cy: 33,
+      prop: "handle",
+    },
+    "pop-drop": {
+      d: "M32 10 C38 10 52 27 52 38 C52 48 44 55 32 55 C20 55 12 48 12 38 C12 27 26 10 32 10 Z",
+      tilt: 8,
+      dx: 1.8,
+      dy: 0,
+      cy: 36,
+    },
+    "pop-circ": {
+      d: "M32 11 C44 11 53 20 53 33 C53 46 44 55 32 55 C20 55 11 46 11 33 C11 20 20 11 32 11 Z",
+      tilt: -5,
+      dx: -1.6,
+      dy: 0,
+      cy: 33,
+    },
+  };
+
+  const c = config[variant] ?? config["pop-sq"]!;
+  // Default "dots" on pop-blocks uses expressive googly eyes so the style feels alive out of the box
+  const resolvedEyes: BotAvatarEyes = eyes === "dots" ? "googly" : eyes;
+
+  return (
+    <svg className="mx-bloub-svg" viewBox="0 0 64 64" width={size} height={size} aria-hidden>
+      <defs>
+        <linearGradient
+          id={`${uid}g`}
+          x1="14"
+          y1="10"
+          x2="50"
+          y2="56"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0%" stopColor={light} />
+          <stop offset="52%" stopColor={ink} />
+          <stop offset="100%" stopColor={dark} />
+        </linearGradient>
+      </defs>
+      <g transform={`rotate(${c.tilt} 32 33)`}>
+        {c.prop === "handle" && (
+          <path
+            d="M24 15 V11 C24 9 26 8 28 8 H36 C38 8 40 9 40 11 V15"
+            fill="none"
+            stroke={dark}
+            strokeWidth={3.6}
+            strokeLinecap="round"
+          />
+        )}
+        <path d={c.d} fill={dark} transform="translate(0, 2.5)" />
+        <path d={c.d} fill={`url(#${uid}g)`} />
+        <StyledEyes64 eyes={resolvedEyes} cy={c.cy} ink={faceInk} dx={c.dx} dy={c.dy} />
+        {c.prop === "sprout" && (
+          <path d="M32 11 C33 5 40 3 43 7 C40 11 35 12 32 11 Z" fill="#4ade80" />
+        )}
+      </g>
+    </svg>
+  );
+}
+
+/** 2. Squishy Keycap / Silicone Blocks (硅胶软积木) */
+function KeycapSvg(props: {
+  readonly variant: BotAvatarShape;
+  readonly eyes: BotAvatarEyes;
+  readonly ink: string;
+  readonly size: number;
+  readonly uid: string;
+}) {
+  const { variant, eyes, ink, size, uid } = props;
+  const light = shadeHex(ink, 0.32);
+  const dark = shadeHex(ink, -0.32);
+  const faceInk = isDarkHex(ink) ? "#f8fafc" : "#18181b";
+
+  const paths: Record<string, string> = {
+    "keycap-dome":
+      "M32 13 C45 13 52 24 52 38 C52 49 45 54 32 54 C19 54 12 49 12 38 C12 24 19 13 32 13 Z",
+    "keycap-pebble":
+      "M31 14 C44 13.5 53 21 53 34 C53 47 45 54 32 54 C18.5 54 11 47.5 11 35 C11 22 18.5 14.5 31 14 Z",
+    "keycap-bun":
+      "M32 16 C45 16 54 24 54 36 C54 48 46 54 32 54 C18 54 10 48 10 36 C10 24 19 16 32 16 Z",
+    "keycap-pill":
+      "M22 14 H42 C49 14 53 18 53 25 V43 C53 50 49 54 42 54 H22 C15 54 11 50 11 43 V25 C11 18 15 14 22 14 Z",
+    "keycap-arch":
+      "M32 13 C44 13 51 21 51 33 V46 C51 51 47 54 42 54 H22 C17 54 13 51 13 46 V33 C13 21 20 13 32 13 Z",
+    "keycap-cloud":
+      "M21 20 C24 14 39 14 43 20 C50 20 54 26 54 34 C54 45 48 53 32 53 C16 53 10 45 10 34 C10 26 14 20 21 20 Z",
+  };
+  const d = paths[variant] ?? paths["keycap-dome"]!;
+
+  return (
+    <svg className="mx-bloub-svg" viewBox="0 0 64 64" width={size} height={size} aria-hidden>
+      <defs>
+        <linearGradient
+          id={`${uid}k`}
+          x1="16"
+          y1="12"
+          x2="48"
+          y2="56"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0%" stopColor={light} />
+          <stop offset="48%" stopColor={ink} />
+          <stop offset="100%" stopColor={dark} />
+        </linearGradient>
+      </defs>
+      <path d={d} fill={dark} transform="translate(0, 2.4)" />
+      <path d={d} fill={`url(#${uid}k)`} />
+      <path d={d} fill="none" stroke="#ffffff" strokeOpacity="0.25" strokeWidth="1.4" />
+      <StyledEyes64 eyes={eyes} cy={35} ink={faceInk} dx={1} dy={0} />
+    </svg>
+  );
+}
+
+/** 3. Kawaii Bento Snacks (萌系小食便当) */
+function SnackSvg(props: {
+  readonly variant: BotAvatarShape;
+  readonly eyes: BotAvatarEyes;
+  readonly ink: string;
+  readonly size: number;
+}) {
+  const { variant, eyes, ink, size } = props;
+
+  if (variant === "snack-onigiri") {
+    return (
+      <svg className="mx-bloub-svg" viewBox="0 0 64 64" width={size} height={size} aria-hidden>
+        <path
+          d="M32 9 C38 9 54 32 55 44 C56 52 49 55 32 55 C15 55 8 52 9 44 C10 32 26 9 32 9Z"
+          fill="#fffdf7"
+        />
+        <rect x="21" y="40" width="22" height="15" rx="3" fill="#23302a" />
+        <circle cx="32" cy="18" r="4" fill={ink} />
+        <ellipse cx="18" cy="35" rx="3" ry="1.8" fill="#ff8fa3" />
+        <ellipse cx="46" cy="35" rx="3" ry="1.8" fill="#ff8fa3" />
+        <StyledEyes64 eyes={eyes} cy={30.5} ink="#1f2937" scale={0.85} />
+      </svg>
+    );
+  }
+  if (variant === "snack-pudding") {
+    return (
+      <svg className="mx-bloub-svg" viewBox="0 0 64 64" width={size} height={size} aria-hidden>
+        <path
+          d="M32 14 Q36 7 41 9"
+          fill="none"
+          stroke="#22c55e"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+        />
+        <circle cx="32" cy="15" r="5" fill="#ff4757" />
+        <circle cx="30.5" cy="13.5" r="1.5" fill="#ffb8c0" />
+        <path
+          d="M16 25 C17 19 23 17 32 17 C41 17 47 19 48 25 L54 49 C55 53 51 56 32 56 C13 56 9 53 10 49 Z"
+          fill="#ffe066"
+        />
+        <path
+          d="M16 25 C17 19 23 17 32 17 C41 17 47 19 48 25 C46 28 43 29 41 26 C39 23 36 28 33 27 C30 26 28 29 25 26 C22 23 19 28 16 25Z"
+          fill="#92400e"
+        />
+        <ellipse cx="18" cy="43" rx="3" ry="1.8" fill="#fb923c" />
+        <ellipse cx="46" cy="43" rx="3" ry="1.8" fill="#fb923c" />
+        <StyledEyes64 eyes={eyes} cy={38.5} ink="#451a03" scale={0.85} />
+      </svg>
+    );
+  }
+  if (variant === "snack-boba") {
+    return (
+      <svg className="mx-bloub-svg" viewBox="0 0 64 64" width={size} height={size} aria-hidden>
+        <rect
+          x="34"
+          y="6"
+          width="6"
+          height="16"
+          rx="2.5"
+          transform="rotate(14 37 14)"
+          fill="#ff7eb6"
+        />
+        <path
+          d="M15 21 H49 L45 53 C44.5 55.5 42.5 57 40 57 H24 C21.5 57 19.5 55.5 19 53 Z"
+          fill={shadeHex(ink, 0.25)}
+        />
+        <rect x="12" y="17" width="40" height="6" rx="3" fill="#fffbeb" />
+        <circle cx="24" cy="51" r="2.8" fill="#1c1917" />
+        <circle cx="32" cy="52" r="2.8" fill="#1c1917" />
+        <circle cx="40" cy="51" r="2.8" fill="#1c1917" />
+        <ellipse cx="20" cy="39" rx="2.8" ry="1.7" fill="#fb7185" />
+        <ellipse cx="44" cy="39" rx="2.8" ry="1.7" fill="#fb7185" />
+        <StyledEyes64 eyes={eyes} cy={34} ink="#064e3b" scale={0.82} />
+      </svg>
+    );
+  }
+  if (variant === "snack-toast") {
+    return (
+      <svg className="mx-bloub-svg" viewBox="0 0 64 64" width={size} height={size} aria-hidden>
+        <path
+          d="M14 14 C14 9 20 8 32 8 C44 8 50 9 50 14 C54 17 54 24 51 27 V50 C51 54 48 56 44 56 H20 C16 56 13 54 13 50 V27 C10 24 10 17 14 14Z"
+          fill="#d97706"
+        />
+        <path
+          d="M17 16 C17 12.5 22 12 32 12 C42 12 47 12.5 47 16 C49.5 18 49.5 23 47.5 25 V49 C47.5 51 46 52 44 52 H20 C18 52 16.5 51 16.5 49 V25 C14.5 23 14.5 18 17 16Z"
+          fill="#fef3c7"
+        />
+        <path
+          d="M22 25 C25 21 39 21 43 26 C47 31 46 43 39 45 C32 47 20 46 19 38 C18 32 19 28 22 25Z"
+          fill="#ffffff"
+        />
+        <circle cx="32" cy="34" r="10.5" fill="#fbbf24" />
+        <StyledEyes64 eyes={eyes} cy={33.5} ink="#451a03" scale={0.65} />
+      </svg>
+    );
+  }
+  if (variant === "snack-peach") {
+    return (
+      <svg className="mx-bloub-svg" viewBox="0 0 64 64" width={size} height={size} aria-hidden>
+        <path d="M32 16 C35 9 43 7 47 11 C44 16 37 18 32 16Z" fill="#4ade80" />
+        <path d="M32 16 C28 11 21 10 18 14 C22 18 28 18 32 16Z" fill="#22c55e" />
+        <path
+          d="M32 15 C45 15 55 24 55 37 C55 49 45 56 32 56 C19 56 9 49 9 37 C9 24 19 15 32 15Z"
+          fill="#ff9ebb"
+        />
+        <path
+          d="M32 15 C43 15 52 22 54 33 C47 26 39 22 32 22 C25 22 17 26 10 33 C12 22 21 15 32 15Z"
+          fill="#ff6b9d"
+          opacity="0.45"
+        />
+        <ellipse cx="18" cy="42" rx="3" ry="1.8" fill="#ff477e" opacity="0.6" />
+        <ellipse cx="46" cy="42" rx="3" ry="1.8" fill="#ff477e" opacity="0.6" />
+        <StyledEyes64 eyes={eyes} cy={36.5} ink="#4a102a" scale={0.85} />
+      </svg>
+    );
+  }
+  // snack-donut
+  return (
+    <svg className="mx-bloub-svg" viewBox="0 0 64 64" width={size} height={size} aria-hidden>
+      <circle cx="32" cy="33" r="23" fill="#fdba74" />
+      <path
+        d="M32 10 C44.7 10 55 20.3 55 33 C55 36 51 39 48 36 C45 33 43 40 39 39 C35 38 35 42 32 42 C29 42 29 38 25 39 C21 40 19 33 16 36 C13 39 9 36 9 33 C9 20.3 19.3 10 32 10Z"
+        fill={ink}
+      />
+      <rect
+        x="20"
+        y="16"
+        width="5"
+        height="2.2"
+        rx="1.1"
+        transform="rotate(-25 20 16)"
+        fill="#fde047"
+      />
+      <rect
+        x="39"
+        y="15"
+        width="5"
+        height="2.2"
+        rx="1.1"
+        transform="rotate(20 39 15)"
+        fill="#ff7eb6"
+      />
+      <rect
+        x="45"
+        y="25"
+        width="5"
+        height="2.2"
+        rx="1.1"
+        transform="rotate(-40 45 25)"
+        fill="#7cf29c"
+      />
+      <StyledEyes64 eyes={eyes} cy={29.5} ink="#0f172a" scale={0.82} />
+    </svg>
+  );
+}
+
+/** 4. Comic Die-Cut Stickers (涂鸦贴纸风) */
+function StickerSvg(props: {
+  readonly variant: BotAvatarShape;
+  readonly eyes: BotAvatarEyes;
+  readonly ink: string;
+  readonly size: number;
+}) {
+  const { variant, eyes, ink, size } = props;
+  const fill = shadeHex(ink, 0.22);
+
+  if (variant === "sticker-cat") {
+    const d =
+      "M14 25 L16 11 L26 18 C29 17 35 17 38 18 L48 11 L50 25 C55 29 56 36 55 43 C53 53 45 57 32 57 C19 57 11 53 9 43 C8 36 9 29 14 25Z";
+    return (
+      <svg className="mx-bloub-svg" viewBox="0 0 64 64" width={size} height={size} aria-hidden>
+        <path d={d} fill="#ffffff" stroke="#ffffff" strokeWidth="5.5" strokeLinejoin="round" />
+        <path d={d} fill={fill} stroke="#18181b" strokeWidth="3" strokeLinejoin="round" />
+        <path
+          d="M44 16 L46 20 L50 21 L47 24 L48 28 L44 26 L40 28 L41 24 L38 21 L42 20 Z"
+          fill="#fde047"
+          stroke="#18181b"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+        <ellipse cx="16.5" cy="41.5" rx="3.2" ry="1.8" fill="#fb7185" />
+        <ellipse cx="47.5" cy="41.5" rx="3.2" ry="1.8" fill="#fb7185" />
+        <StyledEyes64 eyes={eyes} cy={36} ink="#18181b" scale={0.88} />
+      </svg>
+    );
+  }
+  if (variant === "sticker-toast") {
+    return (
+      <svg className="mx-bloub-svg" viewBox="0 0 64 64" width={size} height={size} aria-hidden>
+        <rect
+          x="9"
+          y="12"
+          width="46"
+          height="44"
+          rx="14"
+          fill="#ffffff"
+          stroke="#ffffff"
+          strokeWidth="5.5"
+        />
+        <rect
+          x="9"
+          y="12"
+          width="46"
+          height="44"
+          rx="14"
+          fill={fill}
+          stroke="#18181b"
+          strokeWidth="3"
+        />
+        <path
+          d="M35 6 L27 17 H33 L30 25 L40 14 H34 Z"
+          fill="#fde047"
+          stroke="#18181b"
+          strokeWidth="2"
+          strokeLinejoin="round"
+        />
+        <StyledEyes64 eyes={eyes} cy={34} ink="#18181b" scale={0.92} />
+      </svg>
+    );
+  }
+  if (variant === "sticker-mochi") {
+    return (
+      <svg className="mx-bloub-svg" viewBox="0 0 64 64" width={size} height={size} aria-hidden>
+        <circle cx="32" cy="36" r="21" fill="#ffffff" stroke="#ffffff" strokeWidth="5.5" />
+        <path
+          d="M32 15 C32 8 39 5 44 8 C42 14 36 16 32 15Z"
+          fill="#ffffff"
+          stroke="#ffffff"
+          strokeWidth="5"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M32 15 C32 8 39 5 44 8 C42 14 36 16 32 15Z"
+          fill="#4ade80"
+          stroke="#18181b"
+          strokeWidth="2.6"
+          strokeLinejoin="round"
+        />
+        <circle cx="32" cy="36" r="21" fill={fill} stroke="#18181b" strokeWidth="3" />
+        <StyledEyes64 eyes={eyes} cy={34.5} ink="#18181b" scale={0.9} />
+      </svg>
+    );
+  }
+  if (variant === "sticker-star") {
+    const d = "M32 7 L39 21 L54 23 L43 34 L46 50 L32 42 L18 50 L21 34 L10 23 L25 21 Z";
+    return (
+      <svg className="mx-bloub-svg" viewBox="0 0 64 64" width={size} height={size} aria-hidden>
+        <path d={d} fill="#ffffff" stroke="#ffffff" strokeWidth="6" strokeLinejoin="round" />
+        <path d={d} fill={fill} stroke="#18181b" strokeWidth="3" strokeLinejoin="round" />
+        <circle cx="22" cy="35" r="2.4" fill="#fb7185" />
+        <circle cx="42" cy="35" r="2.4" fill="#fb7185" />
+        <StyledEyes64 eyes={eyes} cy={31} ink="#18181b" scale={0.76} />
+      </svg>
+    );
+  }
+  if (variant === "sticker-bear") {
+    return (
+      <svg className="mx-bloub-svg" viewBox="0 0 64 64" width={size} height={size} aria-hidden>
+        <circle cx="17" cy="18" r="7.5" fill="#ffffff" stroke="#ffffff" strokeWidth="5" />
+        <circle cx="47" cy="18" r="7.5" fill="#ffffff" stroke="#ffffff" strokeWidth="5" />
+        <rect
+          x="10"
+          y="16"
+          width="44"
+          height="40"
+          rx="20"
+          fill="#ffffff"
+          stroke="#ffffff"
+          strokeWidth="5.5"
+        />
+        <circle cx="17" cy="18" r="7.5" fill={fill} stroke="#18181b" strokeWidth="3" />
+        <circle cx="47" cy="18" r="7.5" fill={fill} stroke="#18181b" strokeWidth="3" />
+        <rect
+          x="10"
+          y="16"
+          width="44"
+          height="40"
+          rx="20"
+          fill={fill}
+          stroke="#18181b"
+          strokeWidth="3"
+        />
+        <ellipse
+          cx="32"
+          cy="43.5"
+          rx="6.5"
+          ry="4.4"
+          fill="#fff1f2"
+          stroke="#18181b"
+          strokeWidth="1.8"
+        />
+        <StyledEyes64 eyes={eyes} cy={34} ink="#18181b" scale={0.86} />
+      </svg>
+    );
+  }
+  // sticker-ghost
+  const gd =
+    "M12 31 C12 17 21 9 32 9 C43 9 52 17 52 31 V51 L45 46 L38 52 L32 46 L26 52 L19 46 L12 51 Z";
+  return (
+    <svg className="mx-bloub-svg" viewBox="0 0 64 64" width={size} height={size} aria-hidden>
+      <path d={gd} fill="#ffffff" stroke="#ffffff" strokeWidth="5.5" strokeLinejoin="round" />
+      <path d={gd} fill={fill} stroke="#18181b" strokeWidth="3" strokeLinejoin="round" />
+      <circle cx="18" cy="35" r="2.5" fill="#fde047" />
+      <circle cx="46" cy="35" r="2.5" fill="#fde047" />
+      <StyledEyes64 eyes={eyes} cy={29.5} ink="#18181b" scale={0.86} />
+    </svg>
+  );
+}
+
+/** Pixel eyes on a 16×16 grid. */
+function PixelEyes16(props: {
+  readonly eyes: BotAvatarEyes;
+  readonly y: number;
+  readonly ink?: string;
+}) {
+  const { eyes, y, ink = "#18181b" } = props;
+  if (eyes === "happy") {
+    return (
+      <g fill={ink}>
+        <rect x="4" y={y + 1} width="1" height="1" />
+        <rect x="5" y={y} width="1" height="1" />
+        <rect x="6" y={y + 1} width="1" height="1" />
+        <rect x="9" y={y + 1} width="1" height="1" />
+        <rect x="10" y={y} width="1" height="1" />
+        <rect x="11" y={y + 1} width="1" height="1" />
+      </g>
+    );
+  }
+  if (eyes === "starry") {
+    return (
+      <g fill="#fde047">
+        <rect x="5" y={y - 1} width="1" height="3" />
+        <rect x="4" y={y} width="3" height="1" />
+        <rect x="10" y={y - 1} width="1" height="3" />
+        <rect x="9" y={y} width="3" height="1" />
+      </g>
+    );
+  }
+  if (eyes === "cool") {
+    return (
+      <g>
+        <rect x="3" y={y} width="4" height="2" fill="#18181b" />
+        <rect x="9" y={y} width="4" height="2" fill="#18181b" />
+        <rect x="7" y={y} width="2" height="1" fill="#18181b" />
+        <rect x="4" y={y} width="1" height="1" fill="#38bdf8" />
+        <rect x="10" y={y} width="1" height="1" fill="#38bdf8" />
+      </g>
+    );
+  }
+  if (eyes === "wink") {
+    return (
+      <g>
+        <rect x="4" y={y} width="2" height="2" fill={ink} />
+        <rect x="4" y={y} width="1" height="1" fill="#ffffff" />
+        <rect x="9" y={y + 1} width="3" height="1" fill={ink} />
+      </g>
+    );
+  }
+  if (eyes === "sleepy") {
+    return (
+      <g fill={ink}>
+        <rect x="4" y={y + 1} width="3" height="1" />
+        <rect x="9" y={y + 1} width="3" height="1" />
+      </g>
+    );
+  }
+  if (eyes === "googly" || eyes === "bigsmall") {
+    return (
+      <g>
+        <rect x="4" y={y} width="3" height="3" fill="#ffffff" />
+        <rect x="5" y={y + 1} width="2" height="2" fill={ink} />
+        <rect
+          x="9"
+          y={y}
+          width={eyes === "bigsmall" ? 2 : 3}
+          height={eyes === "bigsmall" ? 2 : 3}
+          fill="#ffffff"
+        />
+        <rect x="10" y={y + 1} width="1" height={eyes === "bigsmall" ? 1 : 2} fill={ink} />
+      </g>
+    );
+  }
+  return (
+    <g>
+      <rect x="4" y={y} width="2" height="3" fill={ink} />
+      <rect x="10" y={y} width="2" height="3" fill={ink} />
+      <rect x="4" y={y} width="1" height="1" fill="#ffffff" />
+      <rect x="10" y={y} width="1" height="1" fill="#ffffff" />
+    </g>
+  );
+}
+
+/** 5. Pocket Pixel Pets (像素电子宠) */
+function PixelPetSvg(props: {
+  readonly variant: BotAvatarShape;
+  readonly eyes: BotAvatarEyes;
+  readonly ink: string;
+  readonly size: number;
+}) {
+  const { variant, eyes, ink, size } = props;
+  const light = shadeHex(ink, 0.35);
+  const dark = shadeHex(ink, -0.28);
+
+  if (variant === "pixel-cat") {
+    return (
+      <svg
+        className="mx-bloub-svg"
+        viewBox="0 0 16 16"
+        width={size}
+        height={size}
+        shapeRendering="crispEdges"
+        aria-hidden
+      >
+        <rect x="2" y="1" width="3" height="3" fill={ink} />
+        <rect x="11" y="1" width="3" height="3" fill={ink} />
+        <rect x="3" y="2" width="1" height="2" fill="#ffe082" />
+        <rect x="12" y="2" width="1" height="2" fill="#ffe082" />
+        <rect x="2" y="4" width="12" height="9" fill={ink} />
+        <rect x="1" y="5" width="14" height="7" fill={ink} />
+        <rect x="3" y="13" width="10" height="1" fill={dark} />
+        <rect x="3" y="5" width="3" height="1" fill={light} />
+        <rect x="2" y="9" width="2" height="1" fill="#ff80ab" />
+        <rect x="12" y="9" width="2" height="1" fill="#ff80ab" />
+        <rect x="7" y="10" width="2" height="1" fill="#1e1038" />
+        <rect x="7" y="2" width="2" height="2" fill="#7cf29c" />
+        <PixelEyes16 eyes={eyes} y={7} ink="#1e1038" />
+      </svg>
+    );
+  }
+  if (variant === "pixel-bot") {
+    return (
+      <svg
+        className="mx-bloub-svg"
+        viewBox="0 0 16 16"
+        width={size}
+        height={size}
+        shapeRendering="crispEdges"
+        aria-hidden
+      >
+        <rect x="7" y="1" width="2" height="1" fill="#38bdf8" />
+        <rect x="7" y="2" width="2" height="2" fill={light} />
+        <rect x="3" y="4" width="10" height="10" fill={ink} />
+        <rect x="2" y="5" width="12" height="8" fill={ink} />
+        <rect x="1" y="7" width="1" height="4" fill={dark} />
+        <rect x="14" y="7" width="1" height="4" fill={dark} />
+        <rect x="3" y="13" width="10" height="1" fill={dark} />
+        <rect x="3" y="6" width="10" height="4" fill="#1e1b4b" />
+        <rect x="4" y="11" width="1" height="1" fill="#ffe082" />
+        <rect x="11" y="11" width="1" height="1" fill="#ffe082" />
+        <rect x="6" y="11" width="4" height="1" fill="#1e1b4b" />
+        <PixelEyes16 eyes={eyes} y={7} ink="#38bdf8" />
+      </svg>
+    );
+  }
+  if (variant === "pixel-frog") {
+    return (
+      <svg
+        className="mx-bloub-svg"
+        viewBox="0 0 16 16"
+        width={size}
+        height={size}
+        shapeRendering="crispEdges"
+        aria-hidden
+      >
+        <rect x="3" y="2" width="3" height="3" fill={light} />
+        <rect x="10" y="2" width="3" height="3" fill={light} />
+        <rect x="4" y="3" width="1" height="1" fill="#064e3b" />
+        <rect x="11" y="3" width="1" height="1" fill="#064e3b" />
+        <rect x="2" y="5" width="12" height="8" fill={ink} />
+        <rect x="1" y="6" width="14" height="6" fill={ink} />
+        <rect x="3" y="13" width="10" height="1" fill={dark} />
+        <rect x="5" y="10" width="6" height="3" fill="#d1fae5" />
+        <rect x="2" y="8" width="2" height="1" fill="#fb7185" />
+        <rect x="12" y="8" width="2" height="1" fill="#fb7185" />
+        <rect x="7" y="3" width="2" height="2" fill="#fde047" />
+        <PixelEyes16 eyes={eyes} y={6} ink="#064e3b" />
+      </svg>
+    );
+  }
+  if (variant === "pixel-chick") {
+    return (
+      <svg
+        className="mx-bloub-svg"
+        viewBox="0 0 16 16"
+        width={size}
+        height={size}
+        shapeRendering="crispEdges"
+        aria-hidden
+      >
+        <rect x="7" y="1" width="2" height="2" fill="#ff6b6b" />
+        <rect x="4" y="3" width="8" height="10" fill={ink} />
+        <rect x="2" y="5" width="12" height="7" fill={ink} />
+        <rect x="3" y="4" width="10" height="9" fill={ink} />
+        <rect x="4" y="13" width="8" height="1" fill={dark} />
+        <rect x="4" y="4" width="3" height="1" fill={light} />
+        <rect x="7" y="10" width="2" height="2" fill="#f97316" />
+        <rect x="6" y="10" width="4" height="1" fill="#fb923c" />
+        <rect x="3" y="10" width="1" height="1" fill="#fb7185" />
+        <rect x="12" y="10" width="1" height="1" fill="#fb7185" />
+        <PixelEyes16 eyes={eyes} y={7} ink="#291a06" />
+      </svg>
+    );
+  }
+  if (variant === "pixel-bunny") {
+    return (
+      <svg
+        className="mx-bloub-svg"
+        viewBox="0 0 16 16"
+        width={size}
+        height={size}
+        shapeRendering="crispEdges"
+        aria-hidden
+      >
+        <rect x="4" y="1" width="2" height="4" fill={ink} />
+        <rect x="10" y="1" width="2" height="4" fill={ink} />
+        <rect x="3" y="5" width="10" height="8" fill={ink} />
+        <rect x="2" y="6" width="12" height="6" fill={ink} />
+        <rect x="3" y="13" width="2" height="1" fill={dark} />
+        <rect x="7" y="13" width="2" height="1" fill={dark} />
+        <rect x="11" y="13" width="2" height="1" fill={dark} />
+        <rect x="4" y="6" width="2" height="1" fill={light} />
+        <rect x="7" y="11" width="2" height="1" fill="#fff1f2" />
+        <PixelEyes16 eyes={eyes} y={8} ink="#3b0726" />
+      </svg>
+    );
+  }
+  // pixel-octo
+  return (
+    <svg
+      className="mx-bloub-svg"
+      viewBox="0 0 16 16"
+      width={size}
+      height={size}
+      shapeRendering="crispEdges"
+      aria-hidden
+    >
+      <rect x="4" y="2" width="8" height="2" fill={ink} />
+      <rect x="3" y="4" width="10" height="7" fill={ink} />
+      <rect x="2" y="5" width="12" height="5" fill={ink} />
+      <rect x="2" y="11" width="2" height="3" fill={dark} />
+      <rect x="5" y="11" width="2" height="3" fill={dark} />
+      <rect x="9" y="11" width="2" height="3" fill={dark} />
+      <rect x="12" y="11" width="2" height="3" fill={dark} />
+      <rect x="3" y="9" width="1" height="1" fill="#fde047" />
+      <rect x="12" y="9" width="1" height="1" fill="#fde047" />
+      <PixelEyes16 eyes={eyes} y={6} ink="#0f172a" />
+    </svg>
+  );
+}
+
+export function StyledBotAvatarSvg(props: {
+  readonly variant: BotAvatarShape;
+  readonly eyes: BotAvatarEyes;
+  readonly ink: string;
+  readonly size: number;
+}) {
+  const { variant, eyes, ink, size } = props;
+  const uid = `bav${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
+  const group = styleGroupOf(variant);
+
+  if (group === "pop") {
+    return <PopBlockSvg variant={variant} eyes={eyes} ink={ink} size={size} uid={uid} />;
+  }
+  if (group === "keycap") {
+    return <KeycapSvg variant={variant} eyes={eyes} ink={ink} size={size} uid={uid} />;
+  }
+  if (group === "snack") {
+    return <SnackSvg variant={variant} eyes={eyes} ink={ink} size={size} />;
+  }
+  if (group === "sticker") {
+    return <StickerSvg variant={variant} eyes={eyes} ink={ink} size={size} />;
+  }
+  return <PixelPetSvg variant={variant} eyes={eyes} ink={ink} size={size} />;
+}

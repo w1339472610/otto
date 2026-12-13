@@ -22,15 +22,8 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import {
-  BLOUB_EYES,
-  BLOUB_PALETTE,
-  BLOUB_VARIANTS,
-  BloubSvg,
-  BotFace,
-  botLook,
-  resizeAvatarFile,
-} from "./Faces";
+import { BOT_AVATAR_STYLE_GROUPS, type BotAvatarStyleGroup, styleGroupOf } from "./BotAvatarStyles";
+import { BLOUB_EYES, BLOUB_PALETTE, BloubSvg, BotFace, botLook, resizeAvatarFile } from "./Faces";
 import type { MxSpace } from "./messengerModel";
 import { assistantOf } from "./messengerModel";
 
@@ -54,6 +47,10 @@ const PRESET_EMOJIS = [
 ] as const;
 
 type AvatarMode = "bloub" | "emoji" | "image";
+
+function pickRandom<T>(items: ReadonlyArray<T>, fallback: T): T {
+  return items[Math.floor(Math.random() * items.length)] ?? fallback;
+}
 
 export type AssistantSubpage =
   | "profile"
@@ -80,6 +77,11 @@ export function ProfileSubpage(props: {
   const [mode, setMode] = useState<AvatarMode>(() =>
     hasImage ? "image" : hasEmoji ? "emoji" : "bloub",
   );
+  const [styleGroup, setStyleGroup] = useState<BotAvatarStyleGroup>(() =>
+    styleGroupOf(look.variant),
+  );
+  const activeStyleDef =
+    BOT_AVATAR_STYLE_GROUPS.find((group) => group.id === styleGroup) ?? BOT_AVATAR_STYLE_GROUPS[0]!;
   const currentEyes: BotAvatarEyes = draft.avatarEyes ?? "dots";
 
   const switchMode = (next: AvatarMode) => {
@@ -97,6 +99,7 @@ export function ProfileSubpage(props: {
 
   const pickShape = (shape: BotAvatarShape) => {
     setMode("bloub");
+    setStyleGroup(styleGroupOf(shape));
     set("avatarImage", undefined);
     set("avatarEmoji", undefined);
     set("avatarShape", shape);
@@ -122,16 +125,16 @@ export function ProfileSubpage(props: {
   };
 
   const randomize = () => {
-    const ink = BLOUB_PALETTE[Math.floor(Math.random() * BLOUB_PALETTE.length)] ?? "#9a74f7";
+    const ink = pickRandom(BLOUB_PALETTE, "#9a74f7");
     if (mode === "emoji") {
-      const emoji = PRESET_EMOJIS[Math.floor(Math.random() * PRESET_EMOJIS.length)] ?? "🤖";
+      const emoji = pickRandom(PRESET_EMOJIS, "🤖");
       set("avatarImage", undefined);
       set("avatarInk", ink);
       set("avatarEmoji", emoji);
       return;
     }
-    const shape = BLOUB_VARIANTS[Math.floor(Math.random() * BLOUB_VARIANTS.length)] ?? "blob";
-    const eyes = BLOUB_EYES[Math.floor(Math.random() * BLOUB_EYES.length)] ?? "dots";
+    const shape = pickRandom(activeStyleDef.variants, "pop-sq");
+    const eyes = pickRandom(BLOUB_EYES, "dots");
     setMode("bloub");
     set("avatarImage", undefined);
     set("avatarEmoji", undefined);
@@ -195,8 +198,27 @@ export function ProfileSubpage(props: {
 
         {mode === "bloub" && (
           <>
-            <div className="mx-botset-shapes">
-              {BLOUB_VARIANTS.map((variant) => (
+            <div className="mx-botset-style-tabs" role="tablist" aria-label="头像风格">
+              {BOT_AVATAR_STYLE_GROUPS.map((group) => (
+                <button
+                  key={group.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={styleGroup === group.id}
+                  className="mx-botset-style-tab"
+                  data-on={styleGroup === group.id}
+                  onClick={() => setStyleGroup(group.id)}
+                >
+                  {group.label}
+                </button>
+              ))}
+            </div>
+
+            <div
+              className="mx-botset-shapes"
+              data-cols={activeStyleDef.variants.length === 6 ? "6" : "5"}
+            >
+              {activeStyleDef.variants.map((variant) => (
                 <button
                   key={variant}
                   type="button"
@@ -206,7 +228,7 @@ export function ProfileSubpage(props: {
                   aria-label={`头像造型 ${variant}`}
                 >
                   <span style={{ color: look.ink, display: "grid", placeItems: "center" }}>
-                    <BloubSvg variant={variant} eyes={currentEyes} size={24} />
+                    <BloubSvg variant={variant} eyes={currentEyes} ink={look.ink} size={26} />
                   </span>
                 </button>
               ))}
@@ -223,7 +245,7 @@ export function ProfileSubpage(props: {
                   aria-label={`头像表情 ${eyes}`}
                 >
                   <span style={{ color: look.ink, display: "grid", placeItems: "center" }}>
-                    <BloubSvg variant={look.variant} eyes={eyes} size={22} />
+                    <BloubSvg variant={look.variant} eyes={eyes} ink={look.ink} size={22} />
                   </span>
                 </button>
               ))}

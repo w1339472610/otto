@@ -1,5 +1,48 @@
 import type { BotAvatarShape } from "@t3tools/contracts";
 
+export const ALL_MOBILE_BOT_SHAPES: ReadonlyArray<BotAvatarShape> = [
+  "blob",
+  "squircle",
+  "capsule",
+  "orb",
+  "pillow",
+  "cat",
+  "ghost",
+  "bot",
+  "star",
+  "clover",
+  "pop-sq",
+  "pop-tri",
+  "pop-hex",
+  "pop-pill",
+  "pop-drop",
+  "pop-circ",
+  "keycap-dome",
+  "keycap-pebble",
+  "keycap-bun",
+  "keycap-pill",
+  "keycap-arch",
+  "keycap-cloud",
+  "snack-onigiri",
+  "snack-pudding",
+  "snack-boba",
+  "snack-toast",
+  "snack-peach",
+  "snack-donut",
+  "sticker-cat",
+  "sticker-toast",
+  "sticker-mochi",
+  "sticker-star",
+  "sticker-bear",
+  "sticker-ghost",
+  "pixel-cat",
+  "pixel-bot",
+  "pixel-frog",
+  "pixel-chick",
+  "pixel-bunny",
+  "pixel-octo",
+];
+
 const BLOUB_PALETTE = [
   "#9a74f7",
   "#36c78c",
@@ -59,8 +102,10 @@ function hashSeed(seed: string): number {
   return hash;
 }
 
+const VALID_SHAPE_SET: ReadonlySet<string> = new Set(ALL_MOBILE_BOT_SHAPES);
+
 function isBloubVariant(value: string | null | undefined): value is BotAvatarShape {
-  return BLOUB_VARIANTS.some((variant) => variant === value);
+  return value !== null && value !== undefined && VALID_SHAPE_SET.has(value);
 }
 
 /** A stable ink and silhouette for an assistant, resolved exactly as the desktop resolves it. */

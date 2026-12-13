@@ -8002,11 +8002,41 @@
   line-height: 1.35;
 }
 
+.mx-botset-style-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.mx-botset-style-tab {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--mx-edge-subtle);
+  background: transparent;
+  color: var(--mx-fg-3);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mx-botset-style-tab[data-on="true"] {
+  border-color: var(--mx-accent, var(--primary));
+  background: color-mix(in srgb, var(--mx-accent, var(--primary)) 16%, transparent);
+  color: var(--mx-fg);
+}
+
 .mx-botset-shapes {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 6px;
   width: 100%;
+}
+
+.mx-botset-shapes[data-cols="6"] {
+  grid-template-columns: repeat(6, 1fr);
 }
 
 .mx-botset-shape {
@@ -8027,7 +8057,7 @@
 
 .mx-botset-eyes {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 5px;
   width: 100%;
 }

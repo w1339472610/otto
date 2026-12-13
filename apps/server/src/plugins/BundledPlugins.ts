@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Plugin action callbacks are async functions outside an Effect runtime.
+import * as NodeCrypto from "node:crypto";
 import type {
   PluginManifest,
   PluginUiNode,
@@ -477,7 +479,7 @@ export const BUNDLED_PLUGINS: ReadonlyArray<BundledPluginDefinition> = [
         if (text.length > 0) {
           nextNotes = [
             {
-              id: `note-${crypto.randomUUID()}`,
+              id: `note-${NodeCrypto.randomUUID()}`,
               text,
               done: false,
               createdAt: ctx.nowIso(),
@@ -504,7 +506,7 @@ export const BUNDLED_PLUGINS: ReadonlyArray<BundledPluginDefinition> = [
         if (title.length > 0) {
           nextNotes = [
             {
-              id: `note-${crypto.randomUUID()}`,
+              id: `note-${NodeCrypto.randomUUID()}`,
               text: title,
               done: false,
               createdAt: ctx.nowIso(),
@@ -534,7 +536,7 @@ export const BUNDLED_PLUGINS: ReadonlyArray<BundledPluginDefinition> = [
         const text = typeof args.text === "string" ? args.text.trim() : "";
         if (!text) return { ok: false, error: "text is required" };
         const created: QuickNoteItem = {
-          id: `note-${crypto.randomUUID()}`,
+          id: `note-${NodeCrypto.randomUUID()}`,
           text,
           done: false,
           createdAt: ctx.nowIso(),
@@ -558,7 +560,7 @@ export const BUNDLED_PLUGINS: ReadonlyArray<BundledPluginDefinition> = [
       }
       const notes = readNotes(await ctx.storage.get("notes"));
       const created: QuickNoteItem = {
-        id: `note-${crypto.randomUUID()}`,
+        id: `note-${NodeCrypto.randomUUID()}`,
         text,
         done: false,
         createdAt: ctx.nowIso(),

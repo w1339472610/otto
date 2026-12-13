@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Isolated plugin worker subprocess uses node:child_process and node:readline.
+// @effect-diagnostics globalTimers:off -- Worker lifecycle timers live outside the Effect runtime.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
