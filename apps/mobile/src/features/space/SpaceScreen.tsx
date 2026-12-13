@@ -226,7 +226,7 @@ export function SpaceScreen() {
     allRooms.filter((room) => prefs.isPinned(room.id)).map((room) => room.id),
   );
   const pinnedRooms =
-    query.trim().length > 0 ? [] : visibleRooms.filter((room) => prefs.isPinned(room.id));
+    query.trim().length > 0 ? [] : allRooms.filter((room) => prefs.isPinned(room.id));
 
   const hasRooms = visibleRooms.length > 0;
 

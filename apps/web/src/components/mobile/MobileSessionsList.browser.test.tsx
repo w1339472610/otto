@@ -299,3 +299,41 @@ it("renders the floating undo pill and runs undo when tapped", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Undo" }));
   expect(undo).toHaveBeenCalledTimes(1);
 });
+
+it("expands the Working shelf by default and keeps it expanded when returning to All", async () => {
+  await using _viewport = await withViewport(390, 844);
+  const completedThread = {
+    ...threadWithHistory("completed-one", 1),
+    title: "Completed chat",
+  };
+  const workingThread = {
+    ...threadWithHistory("working-one", 1),
+    title: "Working chat",
+    running: true as const,
+  };
+  using _environment = installFakeEnvironment([completedThread, workingThread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/?mode=sessions"] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  const main = page.getByRole("main");
+  const workingShelf = main.getByRole("region", { name: "Working" });
+  await expect
+    .element(workingShelf.getByRole("button", { name: "Working 1" }))
+    .toHaveAttribute("aria-expanded", "true");
+  await expect.element(main.getByText("Working chat")).toBeVisible();
+
+  await userEvent.click(main.getByRole("button", { name: "Completed 1" }).first());
+  await expect.element(main.getByText("Working chat")).not.toBeInTheDocument();
+
+  await userEvent.click(main.getByRole("button", { name: "All 2" }).first());
+  await expect
+    .element(main.getByRole("region", { name: "Working" }).getByRole("button", { name: "Working 1" }))
+    .toHaveAttribute("aria-expanded", "true");
+  await expect.element(main.getByText("Working chat")).toBeVisible();
+});

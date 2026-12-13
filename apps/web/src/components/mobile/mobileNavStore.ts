@@ -120,14 +120,11 @@ export function useMobilePinnedRoomIds(): ReadonlyArray<string> {
 
 export function dismissMobileRoom(roomId: string, latestAt: number): void {
   const nextDismissed = { ...state.dismissedRooms, [roomId]: latestAt };
-  const nextPinned = state.pinnedRoomIds.filter((id) => id !== roomId);
   state = {
     ...state,
     dismissedRooms: nextDismissed,
-    pinnedRoomIds: nextPinned,
   };
   writeStoredDismissedRooms(nextDismissed);
-  writeStoredPinnedRoomIds(nextPinned);
   emit();
 }
 

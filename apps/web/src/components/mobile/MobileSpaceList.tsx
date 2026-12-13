@@ -300,11 +300,14 @@ export function MobileSpaceList(props: {
   });
 
   const explicitPinnedRooms = pinnedRoomIds
-    .map((id) => visibleRooms.find((room) => room.id === id))
+    .map((id) => sortedRooms.find((room) => room.id === id))
     .filter((room): room is MxRoom => room !== undefined);
   const pinnedStripRooms =
-    explicitPinnedRooms.length > 0 ? explicitPinnedRooms.slice(0, 4) : visibleRooms.slice(0, 4);
-  const showPinnedStrip = needle === "" && filter === "all" && pinnedStripRooms.length >= 2;
+    explicitPinnedRooms.length > 0 ? explicitPinnedRooms.slice(0, 4) : sortedRooms.slice(0, 4);
+  const showPinnedStrip =
+    needle === "" &&
+    filter === "all" &&
+    (explicitPinnedRooms.length > 0 || pinnedStripRooms.length >= 2);
 
   const activeRooms: Array<{ room: MxRoom; status: "working" | "waiting" }> = [];
   const otherRooms: MxRoom[] = [];

@@ -5,7 +5,7 @@ import "~/index.css";
 
 import { render } from "../../../test/render";
 import { ME, type MxActions, type MxAssistant, type MxSpace } from "../messenger/messengerModel";
-import { restoreAllMobileRooms } from "./mobileNavStore";
+import { restoreAllMobileRooms, toggleMobilePinnedRoom } from "./mobileNavStore";
 import { MobileSpaceList } from "./MobileSpaceList";
 import { MobileTabDock } from "./MobileTabDock";
 import { MobileTasksTab } from "./MobileTasksTab";
@@ -264,10 +264,77 @@ it("supports swiping left to collapse a room from the Messages list with Undo re
   await userEvent.click(collapseButton);
 
   await expect.element(screen.getByText("All caught up")).not.toBeInTheDocument();
+  const pinnedSection = screen.getByRole("region", { name: "Pinned" });
+  await expect.element(pinnedSection.getByRole("button", { name: "Otto Lead" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Undo" })).toBeVisible();
 
   await userEvent.click(screen.getByRole("button", { name: "Undo" }));
   await expect.element(screen.getByText("All caught up")).toBeVisible();
+});
+
+it("keeps an explicitly pinned room in the Pinned strip when collapsed from Recent", async () => {
+  await using _viewport = await withViewport(390, 844);
+  restoreAllMobileRooms();
+  toggleMobilePinnedRoom("dm-lead");
+  onTestFinished(() => {
+    restoreAllMobileRooms();
+    toggleMobilePinnedRoom("dm-lead");
+  });
+
+  await using screen = await render(
+    <MobileSpaceList
+      space={makeSpace()}
+      now={10_000}
+      demo={false}
+      onOpenRoom={vi.fn()}
+      onCreateChannel={vi.fn()}
+      onCreateAssistant={vi.fn()}
+      onOpenAssistantsSettings={vi.fn()}
+    />,
+  );
+
+  const pinnedSection = screen.getByRole("region", { name: "Pinned" });
+  await expect.element(pinnedSection.getByRole("button", { name: "Otto Lead" })).toBeVisible();
+
+  const rowEl = screen.getByText("All caught up").element() as HTMLElement;
+  const rect = rowEl.getBoundingClientRect();
+  const startX = rect.left + Math.min(rect.width - 10, 280);
+  const y = rect.top + rect.height / 2;
+  rowEl.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      bubbles: true,
+      pointerId: 1,
+      pointerType: "touch",
+      button: 0,
+      clientX: startX,
+      clientY: y,
+    }),
+  );
+  for (let step = 1; step <= 6; step++) {
+    rowEl.dispatchEvent(
+      new PointerEvent("pointermove", {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: "touch",
+        clientX: startX - (110 * step) / 6,
+        clientY: y,
+      }),
+    );
+  }
+  rowEl.dispatchEvent(
+    new PointerEvent("pointerup", {
+      bubbles: true,
+      pointerId: 1,
+      pointerType: "touch",
+      clientX: startX - 110,
+      clientY: y,
+    }),
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Collapse Otto Lead" }));
+
+  await expect.element(screen.getByText("All caught up")).not.toBeInTheDocument();
+  await expect.element(pinnedSection.getByRole("button", { name: "Otto Lead" })).toBeVisible();
 });
 
 it("keeps settled tasks collapsed by default in MobileTasksTab and allows restoring", async () => {

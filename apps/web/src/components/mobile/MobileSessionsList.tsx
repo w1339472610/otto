@@ -179,7 +179,7 @@ export function MobileSessionsList() {
     Schema.String,
   );
   const [completedShelfExpanded, setCompletedShelfExpanded] = useState(true);
-  const [workingShelfExpanded, setWorkingShelfExpanded] = useState(false);
+  const [workingShelfExpanded, setWorkingShelfExpanded] = useState(true);
   const [settledShelfExpanded, setSettledShelfExpanded] = useState(false);
   const botWorkspacesFilter = parseSidebarBotWorkspacesFilter(storedBotWorkspacesFilter);
 
@@ -447,7 +447,7 @@ export function MobileSessionsList() {
   const selectSessionFilter = (filter: MobileSessionsFilter) => {
     setSessionFilter(filter);
     setCompletedShelfExpanded(filter === "all" || filter === "completed");
-    setWorkingShelfExpanded(filter === "working");
+    setWorkingShelfExpanded(filter === "all" || filter === "working");
     setSettledShelfExpanded(filter === "settled");
   };
 
