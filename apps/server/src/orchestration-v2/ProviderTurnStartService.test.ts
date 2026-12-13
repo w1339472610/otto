@@ -1828,7 +1828,7 @@ effectIt.effect(
           failure: {
             class: "unknown",
             message:
-              "Otto could not start this turn. Send the message again; if it keeps failing, check the server logs.",
+              "Trima could not start this turn. Send the message again; if it keeps failing, check the server logs.",
           },
         },
       ]);

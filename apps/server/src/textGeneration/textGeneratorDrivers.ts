@@ -107,7 +107,7 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
     Effect.mapError(
       (cause) =>
         new TextGeneratorRequestError({
-          detail: `${label} returned a reply Otto couldn't read.`,
+          detail: `${label} returned a reply Trima couldn't read.`,
           cause,
         }),
     ),

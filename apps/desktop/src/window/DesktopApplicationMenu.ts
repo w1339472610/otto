@@ -87,7 +87,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       type: "info",
       title: m(msg("You're up to date!")),
       message: m(
-        msg`Otto ${{ version: updateState.currentVersion }} is currently the newest version available.`,
+        msg`Trima ${{ version: updateState.currentVersion }} is currently the newest version available.`,
       ),
       buttons: [m(msg("OK"))],
     });
@@ -97,9 +97,9 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       title: m(msg("Update available")),
       message:
         updateState.availableVersion === null
-          ? m(msg("A new version of Otto is available."))
-          : m(msg`Otto ${{ version: updateState.availableVersion }} is available.`),
-      detail: m(msg`You're running Otto ${{ version: updateState.currentVersion }}.`),
+          ? m(msg("A new version of Trima is available."))
+          : m(msg`Trima ${{ version: updateState.availableVersion }} is available.`),
+      detail: m(msg`You're running Trima ${{ version: updateState.currentVersion }}.`),
       buttons: [m(msg({ context: "button, downloads an app update" })`Download`), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,
@@ -111,8 +111,8 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       title: m(msg("Update downloading")),
       message:
         updateState.availableVersion === null
-          ? m(msg("A new version of Otto is already downloading."))
-          : m(msg`Otto ${{ version: updateState.availableVersion }} is already downloading.`),
+          ? m(msg("A new version of Trima is already downloading."))
+          : m(msg`Trima ${{ version: updateState.availableVersion }} is already downloading.`),
       buttons: [m(msg("OK"))],
     });
   } else if (updateState.status === "downloaded") {
@@ -122,9 +122,9 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       title: m(msg("Update ready")),
       message:
         version === null
-          ? m(msg("A new version of Otto is ready to install."))
-          : m(msg`Otto ${{ version }} is ready to install.`),
-      detail: m(msg("Otto will restart to install it. Any running tasks will be interrupted.")),
+          ? m(msg("A new version of Trima is ready to install."))
+          : m(msg`Trima ${{ version }} is ready to install.`),
+      detail: m(msg("Trima will restart to install it. Any running tasks will be interrupted.")),
       buttons: [m(msg({ context: "button, restarts the app" })`Restart`), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,

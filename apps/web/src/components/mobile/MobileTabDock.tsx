@@ -121,7 +121,7 @@ export function MobileTabDock(props: {
   }> = [
     {
       id: "space",
-      label: gt({ context: "mobile bottom navigation tab for Otto Space" })`Messages`,
+      label: gt({ context: "mobile bottom navigation tab for Trima Space" })`Messages`,
       icon: MessagesSquareIcon,
       ...(spaceBadge > 0 ? { badge: spaceBadge, dotTone: "primary" as const } : {}),
     },

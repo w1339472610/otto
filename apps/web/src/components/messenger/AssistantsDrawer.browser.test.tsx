@@ -157,7 +157,7 @@ it("toggles assistant memory, triggers manual tidy, and toggles proactive auto-t
 
   await userEvent.click(screen.getByRole("button", { name: /它记住了什么/ }));
 
-  const memorySwitch = screen.getByRole("switch", { name: "开启 Otto 跨会话记忆" });
+  const memorySwitch = screen.getByRole("switch", { name: "开启 Trima 跨会话记忆" });
   await expect.element(memorySwitch).toHaveAttribute("aria-checked", "true");
 
   // Quick-add a lesson card
@@ -255,4 +255,35 @@ it("saves an assistant's reasoning effort", async () => {
       },
     },
   });
+});
+
+it("renders as a full-screen mobile drawer with back navigation and assistant creation", async () => {
+  await page.viewport(390, 844);
+  const onClose = vi.fn();
+  const botSpace: BotSpaceConnection = {
+    snapshot: makeSnapshot({ instanceId: "codex", model: "glm-flash" }),
+    error: null,
+    command: async () => null,
+  };
+
+  await using screen = await render(
+    <AssistantsDrawer
+      space={SPACE}
+      botSpace={botSpace}
+      providers={[CODEX_PROVIDER]}
+      activeAssistantId="lead"
+      onLeaveCreate={vi.fn()}
+      onClose={onClose}
+    />,
+  );
+
+  await expect.element(screen.getByRole("complementary", { name: "助手设置" })).toBeVisible();
+  await expect.element(screen.getByText("模型与权限")).toBeVisible();
+  await expect.element(screen.getByText("能力与配置")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "全部助手" }));
+  await expect.element(screen.getByRole("button", { name: "新建" })).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "返回" }));
+  expect(onClose).toHaveBeenCalledTimes(1);
 });

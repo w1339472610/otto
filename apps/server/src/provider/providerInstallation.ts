@@ -109,7 +109,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       return yield* new ProviderSetupError({
         instanceId,
         operation,
-        detail: "Choose managed setup to install Codex in Otto.",
+        detail: "Choose managed setup to install Codex in Trima.",
       });
     }
     if (managedOnly && config.binaryPath && (!isCodex || config.binaryPath !== "codex")) {
@@ -117,7 +117,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         instanceId,
         operation,
         detail:
-          "This instance uses a custom executable. Clear its binary path to manage installation in Otto.",
+          "This instance uses a custom executable. Clear its binary path to manage installation in Trima.",
       });
     }
     return { installation, driver: instance.driverKind };

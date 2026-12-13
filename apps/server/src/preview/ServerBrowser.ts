@@ -3194,7 +3194,7 @@ const make = Effect.gen(function* () {
           throw new ServerBrowserPage.ServerBrowserOperationError({
             tag: "PreviewAutomationExecutionError",
             message:
-              "The desktop did not draw the page at the new size. Show or restore the Otto window and try again.",
+              "The desktop did not draw the page at the new size. Show or restore the Trima window and try again.",
           });
         }
         // Only a read after the draw, with no page resize or load during it, measures this resize.

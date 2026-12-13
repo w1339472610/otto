@@ -221,7 +221,7 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
   it.effect("refuses to update when updates are off", () =>
     Effect.gen(function* () {
       const error = yield* runWithPolicy({ mode: "off" });
-      assert.equal(error.message, "Example Corp manages Otto updates.");
+      assert.equal(error.message, "Example Corp manages Trima updates.");
     }),
   );
 
@@ -238,7 +238,7 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
       for (const error of [byChannel, byVersion]) {
         assert.equal(
           error.message,
-          "Example Corp manages Otto updates. Only stable releases can be installed.",
+          "Example Corp manages Trima updates. Only stable releases can be installed.",
         );
       }
     }),
@@ -722,7 +722,7 @@ it.layer(NodeServices.layer)("t3 update with a service whose home it cannot read
       yield* fs.writeFileString(runtime.entryPath, "");
       yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
       const unitPath = path.join(baseDir, "t3code.service");
-      // A unit that names no home Otto can read, such as a quoted Environment= line.
+      // A unit that names no home Trima can read, such as a quoted Environment= line.
       const service = Layer.mock(BootService.BootService, {
         status: Effect.succeed<BootService.BootServiceStatus>({
           supported: true,

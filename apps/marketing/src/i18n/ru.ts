@@ -2,14 +2,14 @@ import type { Messages } from "./en";
 
 export const ru: Messages = {
   layout: {
-    defaultTitle: "Otto",
-    defaultDescription: "Otto. Открытый пульт управления ИИ-агентами для программирования.",
+    defaultTitle: "Trima",
+    defaultDescription: "Trima. Открытый пульт управления ИИ-агентами для программирования.",
     socialImageAlt:
-      "Otto: открытый пульт управления ИИ-агентами для программирования. Claude Code, Codex, OpenCode, Grok Build, Muse Code и Antigravity.",
-    homeLabel: "Главная страница Otto",
+      "Trima: открытый пульт управления ИИ-агентами для программирования. Claude Code, Codex, OpenCode, Grok Build, Muse Code и Antigravity.",
+    homeLabel: "Главная страница Trima",
     docs: "Документация",
     download: "Скачать",
-    starsLabel: "Поставить звезду Otto на GitHub, звёзд: {stars}",
+    starsLabel: "Поставить звезду Trima на GitHub, звёзд: {stars}",
     githubStars: "{stars} звёзд на GitHub",
     language: "Язык",
     mitLicensed: "Лицензия MIT",
@@ -20,8 +20,8 @@ export const ru: Messages = {
     security: "Безопасность",
   },
   home: {
-    title: "Otto | Открытый пульт управления ИИ-агентами для программирования",
-    description: "Otto. Открытый пульт управления ИИ-агентами для программирования.",
+    title: "Trima | Открытый пульт управления ИИ-агентами для программирования",
+    description: "Trima. Открытый пульт управления ИИ-агентами для программирования.",
     heroTitle: ["Открытый пульт", "управления", "ИИ-агентами для кода."],
     heroSub:
       "Управляйте Claude Code, Codex, Antigravity, OpenCode, Grok Build и Muse Code из одного окна. Пользуйтесь своей подпиской. Форкайте всё целиком.",
@@ -32,14 +32,14 @@ export const ru: Messages = {
     downloadForAndroid: "Скачать для Android",
     sourceLink: "Украдите наш код (легально)",
     alsoOnPhone: "Есть и для телефона:",
-    screenshotAlt: "Otto запускает субагентов Claude, Codex, Muse и Gemini в одном треде",
+    screenshotAlt: "Trima запускает субагентов Claude, Codex, Muse и Gemini в одном треде",
     endorsementsTitle: "Более {users} разработчиков не против",
     endorsementsSub: "Некоторые даже написали об этом в X.",
     endorsementsLabel: "Отзывы разработчиков",
     readPost: "Читать пост {handle} в X",
     harnessTitle: "Со своей подпиской",
     harnessBody:
-      "Otto не перепродаёт токены. Подключайте Claude Code, Codex, Antigravity, OpenCode, Grok Build или Muse Code с учётными данными, которые у вас уже есть. Мы управляем агентами, тариф остаётся вашим.",
+      "Trima не перепродаёт токены. Подключайте Claude Code, Codex, Antigravity, OpenCode, Grok Build или Muse Code с учётными данными, которые у вас уже есть. Мы управляем агентами, тариф остаётся вашим.",
     googleSignIn: "Вход через Google",
     harnessPoints: [
       "Никакой перепродажи ключей. Никаких лимитов.",
@@ -47,7 +47,7 @@ export const ru: Messages = {
       "Новые агенты каждую неделю.",
     ],
     gitVisualLabel:
-      "Схема работы с Git в Otto: просмотр диффа, коммит и пуш изменений, создание пул-реквеста.",
+      "Схема работы с Git в Trima: просмотр диффа, коммит и пуш изменений, создание пул-реквеста.",
     prReady: "Готово",
     prCommits: "3 коммита",
     viewDiff: "Открыть дифф",
@@ -73,15 +73,15 @@ export const ru: Messages = {
     browseSource: "Исходный код",
     ctaTitle: "Ваши агенты заслуживают лучшего, чем терминал.",
     ctaSub:
-      "Otto бесплатный, открытый и быстрый. Установите его, подключите провайдера, которому уже платите, и агенты сразу возьмутся за дело.",
+      "Trima бесплатный, открытый и быстрый. Установите его, подключите провайдера, которому уже платите, и агенты сразу возьмутся за дело.",
     otherPlatforms: "Другие платформы",
   },
   download: {
-    title: "Скачать Otto для macOS, Windows и Linux | Otto",
+    title: "Скачать Trima для macOS, Windows и Linux | Trima",
     description:
-      "Скачайте официальное десктопное приложение Otto для macOS, Windows или Linux либо приложения для iOS и Android. Единственный официальный сайт для загрузки: t3.codes.",
+      "Скачайте официальное десктопное приложение Trima для macOS, Windows или Linux либо приложения для iOS и Android. Единственный официальный сайт для загрузки: t3.codes.",
     breadcrumb: "Скачать",
-    heading: "Скачать Otto",
+    heading: "Скачать Trima",
     channelLabel: "Канал релизов",
     stable: "Стабильный",
     nightly: "Nightly",

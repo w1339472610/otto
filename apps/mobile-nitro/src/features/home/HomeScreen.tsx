@@ -902,7 +902,7 @@ function ChatsContent() {
       <NavigationBar
         title={{
           // oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark
-          text: "Otto",
+          text: "Trima",
           brand: true,
           ...(connectionStatus === null
             ? {}

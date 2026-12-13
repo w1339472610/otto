@@ -137,9 +137,9 @@ export class HandoffGit extends Context.Service<
 >()("t3/peer/handoff/HandoffGit") {}
 
 const IDENTITY = {
-  GIT_AUTHOR_NAME: "Otto",
+  GIT_AUTHOR_NAME: "Trima",
   GIT_AUTHOR_EMAIL: "t3code@users.noreply.github.com",
-  GIT_COMMITTER_NAME: "Otto",
+  GIT_COMMITTER_NAME: "Trima",
   GIT_COMMITTER_EMAIL: "t3code@users.noreply.github.com",
 };
 
@@ -270,7 +270,7 @@ const make = Effect.gen(function* () {
       yield* requirePortableTree(input.cwd, tree);
       return (yield* git(
         input.cwd,
-        ["commit-tree", tree, "-p", tip, "-m", `Otto handoff ${input.handoffId}`],
+        ["commit-tree", tree, "-p", tip, "-m", `Trima handoff ${input.handoffId}`],
         { env },
       )).stdout.trim();
     }).pipe(

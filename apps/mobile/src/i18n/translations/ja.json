@@ -262,12 +262,12 @@
   "82bcca755b3375da": "そちらではプレビュートンネルがオフのため、ローカルサーバーはストリーミングブラウザでのみ開けます。",
   "02149a5e94cf92b9": "このデバイスでは localhost のページを開けません",
   "01e9eeba94f16e47": [["reason"], " このタブではストリーミングブラウザを引き続き使えます。"],
-  "f0a2ef889e4ef041": ["Update Otto on ", ["environment"]],
+  "99f5b22002615dab": ["Update Trima on ", ["environment"]],
   "75468727bc97f171": [["environment"], " に接続されていません"],
   "ef0966762e0bc8a2": [["host"], " に到達できません"],
-  "34cdd0ccdd5dbd46": [
+  "6464be5295ba016d": [
     ["environment"],
-    " runs a version of Otto that can't open its localhost pages on this device. Update it there, then try again."
+    " runs a version of Trima that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     ["environment"],
@@ -311,13 +311,13 @@
   "79be67c8885af022": "再接続",
   "d3525873a1d4f72a": "新しいタブ",
   "25ac3bfd75b701a9": [["environment"], " に新しいデバイスがサインインしました"],
-  "f4e60512101cc557": [
+  "9b101639316c259b": [
     ["device"],
     " connected through ",
     ["product"],
-    ". If this was not you, remove it in Settings → Access in Otto on that computer."
+    ". If this was not you, remove it in Settings → Access in Trima on that computer."
   ],
-  "1c2b10ae5b62420b": [
+  "22742d850ea38ad7": [
     [
       "count",
       "plural",
@@ -328,7 +328,7 @@
     ],
     " connected through ",
     ["product"],
-    ". If this was not you, remove them in Settings → Access in Otto on that computer."
+    ". If this was not you, remove them in Settings → Access in Trima on that computer."
   ],
   "1b724aa461039271": "拒否",
   "24cb27df6ff1c9fc": "承認",
@@ -571,9 +571,9 @@
   "20de429f218cecde": [["name"], " が過負荷です"],
   "cc68f10e6c5a1150": "システムがメモリを解放する間、エージェントが待たされ続けるため、応答しなくなる可能性があります。最も大きいエージェントを停止すると、他のエージェントが楽になります。",
   "86bfd4007360f1b2": "ディスクがいっぱいになるとエージェントは失敗します。不要になったワークツリーを削除してください。",
-  "db76ec84b5802d9c": [
+  "bff35e99ee166f5a": [
     ["free"],
-    " left where Otto keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
+    " left where Trima keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "ほとんどの時間、処理が空き CPU を待っているため、エージェントとビルドの動作が遅くなっています。",
   "a6932d527b6e3772": "ほとんどの時間、処理がディスクの読み書きを待っているため、エージェントの動作が遅くなっています。",
@@ -805,7 +805,7 @@
   "06f372b474ad4cc7": "環境はオフラインです",
   "d499607681259951": "Issue を読み込むには再接続してください。",
   "9d4dd7d1d3c2c1bf": "Issue を利用できません",
-  "90ac9d1538cf9252": "Update the environment's Otto server to browse issues.",
+  "a8f4f7c916b927c8": "Update the environment's Trima server to browse issues.",
   "a20baba0c6f9c47f": "環境を接続",
   "6302509a41c43566": "Issue を参照するには、設定で環境を追加してください。",
   "ee07a37a7d4fa36f": "次のページを読み込めませんでした。",
@@ -2222,7 +2222,7 @@
   "67b629d0f2dcabdb": "依頼したとき",
   "0c642bfe7530bfda": "依頼すると短いレポートが表示され、承認した場合に送信します。",
   "7649181bd2173f19": "自動",
-  "a898b7ff5309c5a3": "Agents also report Otto problems they hit on their own.",
+  "0746e82522c61e9a": "Agents also report Trima problems they hit on their own.",
   "7f4410b72f4ab572": ["ベータ: ", ["feature"]],
   "1c1929d5704758d3": "リンクされた環境",
   "c7bf5f50c9f01bd4": "マシン上のエージェントがあなたの他のマシンで作業し、他のマシンのエージェントがそのマシンで作業できるようにします。各マシンでオンにしてください。オフの間はリンク経由で新しい処理は開始されませんが、実行中のタスクは完了します。",
@@ -3391,7 +3391,7 @@
   "6d49600afc9dede2": "このキューで待機中のメッセージはありません。",
   "509a461bc24d0107": "添付ファイル",
   "7ac271fd763812bc": "キュー内のメッセージ",
-  "fe26a9b25ec21d38": "Sent by Otto",
+  "f63a64807141fc56": "Sent by Trima",
   "79dc8f0e03d92a29": "編集中",
   "a4a5a4c55a65e00d": ["キュー内のメッセージ ", ["number"], " の操作"],
   "30acc752519ca54c": "今すぐ送信",
@@ -4213,10 +4213,10 @@
   "ece7c59acc26a52f": "差分を解決しています",
   "72ff7998c0bc5796": "ファイルをチェックアウトしています",
   "f999afca00c8768e": "停滞中",
-  "b24e32ac36393d78": [["organization"], " manages Otto updates."],
-  "eaf61a1ecb513d6f": [
+  "2a17e5006ab9b607": [["organization"], " manages Trima updates."],
+  "80e686096847ba96": [
     ["organization"],
-    " manages Otto updates. Only stable releases can be installed."
+    " manages Trima updates. Only stable releases can be installed."
   ],
   "78f24f0bffc911e5": [["organization"], " により、スレッドは「要承認」に制限されています。"],
   "3d01047596ba4f86": [
@@ -4254,7 +4254,7 @@
   "173fdc5b4643db9d": "このマシンにはインストールされていません。",
   "844111bf06abda7b": "Cookie を読み取るにはキーチェーンへのアクセスが必要です。",
   "5200d1e06ba2b6af": "キーチェーンに暗号化キーがありません。そのブラウザーに一度サインインしてから、再試行してください。",
-  "7d476af5e8d19075": "Give Otto Full Disk Access in System Settings → Privacy & Security, then retry.",
+  "02a1ddd423031161": "Give Trima Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "Cookie データベースを読み取れるように、先にブラウザーを終了してください。",
   "a9c9b92f663fa340": "このプラットフォームでは、このブラウザーからインポートできません。",
   "d8429a8868b599d8": "システムのキーリングにアクセスできませんでした。デスクトップのキーリングが実行中でロック解除されていることを確認してから、再試行してください。",
@@ -6551,23 +6551,23 @@
     ["host"],
     " に接続するには、アプリを更新するか、互換性のあるリリースを使用してください。"
   ],
-  "7b50f0ca18a9f8a2": [
-    "This client requires a newer server. Update Otto on ",
+  "84bc286b093b4863": [
+    "This client requires a newer server. Update Trima on ",
     ["host"],
     " to connect."
   ],
   "061db4286660c980": "このデバイスはオフラインです",
   "7ada273df5553bca": "このデバイスは T3 Connect のサインイン情報を読み込み中です",
   "bc1e9f13486ec3a5": [["host"], " はこのデバイスの承認を待っています"],
-  "b7512ee322642244": [["host"], " runs an older Otto"],
+  "8d36f6a2d2c2304b": [["host"], " runs an older Trima"],
   "1264a8595d7f54c0": "このデバイスの時計がずれています",
   "7f1fbbeca06af652": [["host"], " はあなたの T3 Connect アカウントにリンクされていません"],
   "a74cb03733de05dd": "T3 Connect がエラーを返しました",
   "9cb566bb725d2984": [["host"], " のトンネルはまだ設定中です"],
   "57dea97fc7fb406f": [["host"], " で T3 Connect が有効になっていません"],
   "ec84381209552a7a": [["host"], " のトンネルはオフラインです"],
-  "3dd12c36c8565ece": ["Tunnel works, but Otto on ", ["host"], " did not answer"],
-  "3cc4b4b66faee429": ["Otto on ", ["host"], " sent an unexpected answer"],
+  "91e682af4cf18989": ["Tunnel works, but Trima on ", ["host"], " did not answer"],
+  "5a436329d1c0e2a9": ["Trima on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": [["host"], " のトンネルアドレスを解決できませんでした"],
   "e10f24b8aaffb6cc": [["host"], " のトンネルへの安全な接続に失敗しました"],
   "89afd6fd3f7e1da0": [["host"], " のトンネルが接続を拒否しました"],
@@ -6577,15 +6577,15 @@
   "c987a6d0235cc6c4": "このデバイスから T3 Connect に接続できません",
   "8f820ec6dbabefd2": ["このデバイスから ", ["host"], " のトンネルに接続できません"],
   "5ec39810fe974f5c": ["T3 Connect が ", ["host"], " のトンネルに接続できませんでした"],
-  "ecb1b18006742645": ["Otto on ", ["host"], " did not accept this device"],
-  "9c90afa126b6d877": ["Otto on ", ["host"], " did not answer"],
+  "6cba15070e378340": ["Trima on ", ["host"], " did not accept this device"],
+  "e5e918bc90aaab09": ["Trima on ", ["host"], " did not answer"],
   "bb54c41bcdcd711b": [
     ["host"],
     " で [設定] > [共有とアクセス] を確認するか、`t3 connect status` を実行してください。"
   ],
-  "d5494d48b76f5668": "Connect this device to the internet. Otto reconnects on its own.",
-  "c7935c13178e514c": "Wait a moment. Otto retries on its own.",
-  "3f452eaca12db205": "If it keeps waiting, reload or restart Otto on this device.",
+  "28a4f173e189b71f": "Connect this device to the internet. Trima reconnects on its own.",
+  "db25edec14ac09d9": "Wait a moment. Trima retries on its own.",
+  "e2771e6c658af45b": "If it keeps waiting, reload or restart Trima on this device.",
   "d8acbd125d2486c5": [
     ["host"],
     " に接続済みのデバイスで [設定] > [共有とアクセス] を開き、",
@@ -6603,7 +6603,7 @@
     ["code"],
     "` を実行してください。"
   ],
-  "47d160366247972e": ["Update Otto on ", ["host"], "."],
+  "ff91d9743d9efd7c": ["Update Trima on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "このデバイスと ",
     ["host"],
@@ -6614,17 +6614,17 @@
     ["host"],
     " で [設定] > [共有とアクセス] を開き、T3 Connect をオンにしてください。"
   ],
-  "b81805e79eefe76f": "Wait a minute. Otto retries on its own.",
-  "6543b4527cbd58d8": "Wait a few minutes. Otto retries on its own.",
+  "357f7940d5faebae": "Wait a minute. Trima retries on its own.",
+  "a6399f8f7433ed2e": "Wait a few minutes. Trima retries on its own.",
   "e3f82d69d5f4af68": "失敗が続く場合は、診断情報をコピーして報告してください。",
-  "2e75916dc63e992c": ["Make sure ", ["host"], " is awake and Otto is running on it."],
+  "d21dcbad3695c276": ["Make sure ", ["host"], " is awake and Trima is running on it."],
   "39eb7a38b5f05efa": [
     ["host"],
     " の VPN や Tailscale の出口ノードがトンネル (ポート 7844) をブロックしている可能性があります。オフにするか、トンネルを許可してください。"
   ],
-  "e518e77eb1422bc9": ["Open or restart Otto on ", ["host"], "."],
+  "601dffec6f3bab62": ["Open or restart Trima on ", ["host"], "."],
   "9bf7e48e6694d2cf": [["host"], " がスリープしておらず、オンラインであることを確認してください。"],
-  "d22ede4e4327e239": "Restart Otto on this device.",
+  "e17fca815803ce72": "Restart Trima on this device.",
   "a06bdd94d9a766d7": [
     "失敗が続く場合は、このデバイスから ",
     ["host"],
@@ -6642,10 +6642,10 @@
     ["host"],
     " の新しいペアリングリンクでもう一度ペアリングしてください。"
   ],
-  "9b19257969ac7274": ["Make sure Otto is running on ", ["host"], "."],
+  "f87f82b5e36fc612": ["Make sure Trima is running on ", ["host"], "."],
   "908211dc25baaa25": "再試行してください。失敗が続く場合は、診断情報をコピーしてください。",
   "febd60fc49e52e52": [["host"], " のトンネル"],
-  "7949dbac05f5f838": ["Otto on ", ["host"]],
+  "71580029620783a7": ["Trima on ", ["host"]],
   "19525502f7f9d83d": "原因",
   "142615b813f083e3": "HTTP ステータス",
   "5097e97ca9105f0b": "試行回数",
@@ -6659,8 +6659,8 @@
   "1a0b465bc6ae14a6": [["host"], " は保存されたどのルートでも応答しませんでした。"],
   "f5ab5f07f6647836": ["接続プロファイル ", ["connectionId"], " は利用できません。"],
   "1b71a62f4551088c": ["接続の資格情報 ", ["connectionId"], " は利用できません。"],
-  "8e41ab91a8fffe58": [
-    "This address now runs a different Otto install (",
+  "9ff890202c8fe9ea": [
+    "This address now runs a different Trima install (",
     ["actual"],
     ", not ",
     ["expected"],
@@ -6674,7 +6674,7 @@
   "c168c9fffdde7ad8": "環境が接続を認可できませんでした。",
   "306dc7a7b3d1ea18": [["host"], " が ", ["seconds"], " 秒間フリーズしました"],
   "3fefb8cc98706b0e": ["CPU が過負荷です (", ["cpuCount"], " コアで負荷 ", ["load"], ")。"],
-  "53daabdefb54f336": ["Otto on ", ["host"], " was too busy to answer."],
+  "94160c5ab248307c": ["Trima on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "ペアリングの詳細が無効です。",
   "f0d1a3ad1f6a872f": [
     "そのアドレスは別のマシンである ",
@@ -6685,8 +6685,8 @@
   "78b74c9039fcde9a": "編集できるのは保存済みのベアラー環境のみです。",
   "3aebd53b885b54da": "保存済みのベアラー資格情報は利用できません。",
   "91944040850cf263": "環境のラベルは空にできません。",
-  "25faaf708f19e4c8": ["Update Otto on ", ["host"], " manually; it cannot update itself."],
-  "11ff8cfb532da3f2": [["host"], " did not come back on a compatible Otto version."],
+  "4a17c3be691eb722": ["Update Trima on ", ["host"], " manually; it cannot update itself."],
+  "2b1535829c5e2ff8": [["host"], " did not come back on a compatible Trima version."],
   "967e098b5f1cd486": "利用可能",
   "7ca97056e5a14fad": "オフライン",
   "e5178e2feb17b236": "接続しています...",
@@ -6833,7 +6833,7 @@
   "95690dfe04bff138": ["リレーで内部エラーが発生しました (", ["reason"], ")。"],
   "451052f59781a678": "リレーがリクエストを完了する前にタイムアウトしました (HTTP 504)。数分後にもう一度お試しください。失敗が続く場合は、報告時にトレース ID をコピーしてください。",
   "cd1b7f7fe4209f60": ["リレーが予期しない HTTP ", ["status"], " を返しました。"],
-  "fffca8d0c6b7fee4": "Offline for a while, so its T3 Connect tunnel was removed. Start Otto on that computer and update it to the latest version to reconnect.",
+  "b4735affcc27950e": "Offline for a while, so its T3 Connect tunnel was removed. Start Trima on that computer and update it to the latest version to reconnect.",
   "2047a3b7ca77f365": "リレーの DPoP 証明キーを読み込めませんでした。",
   "9516251633488486": "リレーの DPoP アクセストークンの交換がタイムアウトしました。",
   "1860144bdea16f13": "リレーの環境一覧の取得がタイムアウトしました。",
@@ -7232,12 +7232,12 @@
   "94e485621988ab44": ["パス: ", ["path"]],
   "ff56417bdb195448": ["環境: ", ["environment"]],
   "d4c2ae84e841347e": ["グループ化された ", ["count"], " 件のプロジェクトエントリを削除します。"],
-  "1286e58612fe1438": "Those threads and any archived threads are deleted from Otto. Provider sessions are kept.",
-  "0c7344a59446ebb0": "Any archived threads are deleted from Otto. Provider sessions are kept.",
+  "17384276682036f3": "Those threads and any archived threads are deleted from Trima. Provider sessions are kept.",
+  "ca7d9d1d6600f978": "Any archived threads are deleted from Trima. Provider sessions are kept.",
   "bebcd316dae945d9": "削除されるのはプロジェクトのエントリだけで、ディスク上のファイルは削除されません。",
   "35dbd4fa0d95b57e": "このグループ化されたプロジェクト内の他のエントリには影響しません。",
   "0e54bead1984a4c7": "この操作は元に戻せません。",
-  "c050a67e063b3887": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Otto.",
+  "f5a8c8c1709c07e9": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Trima.",
   "f35ed412353e4761": "環境が PR のリクエストに応答しませんでした。",
   "fbd8f6c6e68baa18": "環境が削除されました。",
   "d08ccb18ce9f350f": "環境の HTTP 接続の準備ができていません。",
@@ -7464,7 +7464,7 @@
   "86fd5e56fce46f08": "設定されたフック",
   "983f531acc51c3c2": "なぜこれを尋ねられているのですか？",
   "2f74dfe54d8347e3": "フルアクセスでは承認がスキップされますが、エージェント自身の設定にある確認ルールがこの操作に一致するため、確認が求められます。このプロンプトを止めるには、そのルールを削除するか対象を絞ってください。",
-  "e33167abaaff1ef3": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Otto can't turn these off, so check the request and approve it if it's what you expect.",
+  "d771a694b9b75181": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Trima can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -9427,15 +9427,15 @@
   "b6696b946a92478c": [["name"], " (セットアップ、対応済み時)"],
   "28876a1af0f91aaf": [["name"], " (セットアップ)"],
   "88cabe9d3d76aa3c": [["name"], " (対応済み時)"],
-  "4923b6ff6073f8f2": [
+  "3307aa3583a8a3e4": [
     "This prompt is longer than ",
     ["maxLength"],
-    " characters, so Otto did not open it."
+    " characters, so Trima did not open it."
   ],
-  "56d5ff41330a49a1": "This prompt had only hidden characters, so it may be malicious. Otto did not open it.",
-  "af89b0a84856edbf": "This link names a pull request Otto cannot read.",
+  "e2e4a28667791537": "This prompt had only hidden characters, so it may be malicious. Trima did not open it.",
+  "c6416b8ce3cf2029": "This link names a pull request Trima cannot read.",
   "7e2a2a42f64ae9aa": "このリンクにはプロンプトがありません。",
-  "daa373e03489e2c7": "This link names a repository Otto cannot read.",
+  "0bb3538906ab5e98": "This link names a repository Trima cannot read.",
   "f6dd82054d2c8b75": [
     "停止すると、",
     ["environment"],
@@ -9679,7 +9679,7 @@
   "5d4dcc8a1fbee6bf": "プレビュー",
   "11d80d67a8861a8c": "ベータ",
   "72204cfcf2944f48": "稼働中のコーディング環境を操作するモバイルコントロール",
-  "05d9ffad0ba73dba": "Otto, Threads",
+  "fbac7288b4a0178d": "Trima, Threads",
   "fef8fba3d31d6e90": [["name"], " のアップロードを再試行"],
   "c487d01b5d9e8bf4": [["name"], " をアップロード中、", ["percent"], "%"],
   "b7fc3c8b11777d62": [["name"], " を開く"],
@@ -10271,7 +10271,7 @@
       "t": "s"
     }
   },
-  "c164cebe16992320": "Helps the Otto team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Otto > Diagnostics.",
+  "5314b5b70e13bdd6": "Helps the Trima team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Trima > Diagnostics.",
   "303f9e0e53a6ce33": [["environment"], " の操作"],
   "380ac33a4ff9f22e": "環境を読み込んでいます",
   "5db99c0d6e154509": "このデバイスの接続は設定で管理します。",
@@ -10426,14 +10426,14 @@
   "7464b878a45eda77": "起動時のクラッシュの記録は、ストア版と TestFlight 版のビルドでのみ保存されます。",
   "b769ecfb64585798": "クラッシュレポート",
   "dc7bb245682702c3": "クラッシュレポートを送信",
-  "22bb3ada7451c54d": [
+  "7d072688ba1a0fe2": [
     "When the app connects to a computer through ",
     ["product"],
-    ", it sends the Otto team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
+    ", it sends the Trima team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
   ],
   "93eb8ae0bf209025": "クラッシュログを読み込んでいます…",
   "4429ccae147b2b2f": "レポートを GitHub の Issue に貼り付けてください。アプリのバージョン、JavaScript のエラーメッセージ、コンポーネントスタックが含まれます。エラーメッセージにはアプリ内の値が含まれる場合があるため、共有する前に内容を確認してください。",
-  "c87e902e68015c6a": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Otto team. Each launch also sends startup timings. Reports carry a random ID for this install.",
+  "68c0d186d60db63b": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Trima team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "1dd993097b000338": "差分を表示できませんでした",
   "9f5803fbf9c4c9f2": "差分ビューをもう一度読み込んでください。",
   "6303d25312581389": "差分を再試行",
@@ -11440,8 +11440,8 @@
   "349238065faa8a28": ["'", ["name"], "' のサイズを特定できませんでした。"],
   "bcf3678c7b69f65d": "共有された項目の 1 つは対応している画像ではありませんでした。",
   "605b0c558dad1c54": ["'", ["name"], "' は対応している画像形式ではありません。"],
-  "67b3dcb01b26d8bd": "No Otto server connected",
-  "debc3c706bfc86d7": "Connect to an Otto desktop server to manage Space assistants and proactive rules.",
+  "32dd08917e287e11": "No Trima server connected",
+  "9976dcc407ba2849": "Connect to an Trima desktop server to manage Space assistants and proactive rules.",
   "75054217917f5cfd": "Assistants",
   "39a595744e0ec38d": "Cross-session memory",
   "20bc0fa324123d00": "Proactive",
@@ -11472,13 +11472,15 @@
   "c4af68e2d311f61c": "Message or @mention…",
   "b3b87fb870e58948": "Unpin",
   "107ff5d9c23c6c12": "Pin",
-  "8a84c9b38088b7bf": "Pair with your Mac or desktop Otto server over LAN or Tailscale to view Space.",
+  "9fe82cc5ff72fe82": "折りたたむ",
+  "badefdc7be104002": "Pair with your Mac or desktop Trima server over LAN or Tailscale to view Space.",
   "a827c1a68bb60949": "No matching conversations",
   "9df875af0ae53e3d": "No channels yet",
   "125dde57674ffdba": "Try another keyword.",
-  "6a686613e1a9a6ac": "Assistants and channels from your Otto Space will appear here.",
+  "b5e456bc4595ee11": "Assistants and channels from your Trima Space will appear here.",
   "5d951bbad16901a1": "Pinned",
   "ac29b0467dc525e8": "Recent",
+  "e3f3b876145ce5fa": [["room"], " を折りたたみました"],
   "aecfa12498cf6ec4": "Open conversation",
   "214f3273d10de9f8": "Restore task",
   "de327f2d43741d3e": "Settle task",
@@ -11494,12 +11496,12 @@
   "4b4347a583a51a97": "Needs you",
   "923f23c203c37117": "Tasks",
   "5ab64f8f5ef464a3": "Search tasks",
-  "cb4e926b2fdc8225": "Pair with your Mac or desktop Otto server to view assistant tasks.",
+  "d4c62ed4742f3bbb": "Pair with your Mac or desktop Trima server to view assistant tasks.",
   "cc61c0e08d01bcfe": "All",
   "c3f91eea887f99e8": "No matching tasks",
   "274d58df44f692d0": "All caught up",
   "ba7037d630a2f24d": "Assistant tasks and approvals will show up here.",
-  "a7908507acfec1fe": "Not connected to an Otto server.",
+  "e71b73f6f99b6044": "Not connected to an Trima server.",
   "4e3b325439d22e4b": "Action failed. Try again.",
   "06714781700eb884": "ターミナルの出力を表示しています。",
   "a2921f05005996dc": "ネイティブのターミナルを利用できません。テキスト表示で代替しています。",
@@ -12342,7 +12344,7 @@
   ],
   "1f8486f9b5a75976": "使用状況へのアクセスを保存できませんでした",
   "411d9136c9e0dae3": "エージェントの使用状況を表示しますか？",
-  "375975159ce24ae3": "Otto reads these from each agent, system-wide. Pick which agents to allow.",
+  "23de61595b5394af": "Trima reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "エージェントごとに、Web 版またはデスクトップ版の「設定」→「プロバイダー」で変更できます。",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "許可",
@@ -12504,7 +12506,7 @@
   "c43ff42b3f7fabea": "音声入力のコントロールを非表示にします",
   "6cd19936ba9f9f89": "音声入力を再試行",
   "136e886dfbe5951a": "ボイスレコーダーの準備ができていません。もう一度お試しください。",
-  "0ac30ad20e34e30b": "Update Otto to transcribe on an environment.",
+  "54f299ea708ff704": "Update Trima to transcribe on an environment.",
   "60fbd9ca94b40a70": [["title"], " の理由"],
   "5609160185fd6322": [
     {
@@ -12595,7 +12597,7 @@
   "a7d580b66c9dff55": [["product"], "、", ["title"]],
   "07155d80280f5716": "Search space",
   "9b1f113f413e15a3": "Tasks",
-  "8d4588ccd806c5ea": "Space",
+  "26535b3484b19f16": "Space",
   "d818bb7d6e141dec": "スレッド",
   "266afba0a5935799": "PR",
   "d25bb6870d32fe56": [
@@ -12734,8 +12736,5 @@
   "1ab119761e56e578": "ライトとダークの両方の外観を設定します",
   "24acaf6376f08666": [["theme"], " テーマ"],
   "fc81bc22e1922b68": [["mode"], " の外観"],
-  "8d545d54c0a9e950": "エージェントが実行するコマンド、編集、検索を非表示にします。「成功したものを非表示」では失敗は表示されます。Zen では最終的な回答だけを表示します。承認、質問、エラーは常に表示されます。",
-  "9fe82cc5ff72fe82": "折りたたむ",
-  "276d0a75e9721fe8": ["折りたたんだ ", ["count"], " 件を復元"],
-  "e3f3b876145ce5fa": [["room"], " を折りたたみました"]
+  "8d545d54c0a9e950": "エージェントが実行するコマンド、編集、検索を非表示にします。「成功したものを非表示」では失敗は表示されます。Zen では最終的な回答だけを表示します。承認、質問、エラーは常に表示されます。"
 }

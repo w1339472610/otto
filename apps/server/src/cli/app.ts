@@ -60,7 +60,7 @@ export class DesktopAppUnreachableError extends Schema.TaggedError<DesktopAppUnr
   },
 ) {
   override get message(): string {
-    return "Could not reach the Otto desktop app. Start or update the desktop app on this machine, then run `t3 app` again. A running Otto server is not enough.";
+    return "Could not reach the Trima desktop app. Start or update the desktop app on this machine, then run `t3 app` again. A running Trima server is not enough.";
   }
 }
 
@@ -74,7 +74,7 @@ export class DesktopAppRequestFailedError extends Schema.TaggedError<DesktopAppR
   },
 ) {
   override get message(): string {
-    return `Otto could not open ${this.workspaceRoot} (${this.code}).`;
+    return `Trima could not open ${this.workspaceRoot} (${this.code}).`;
   }
 }
 
@@ -266,7 +266,7 @@ const runAppCommand = Effect.fn("cli.app")(function* (flags: {
     });
   }
 
-  yield* Console.log(`Opened ${workspaceRoot} in Otto.`);
+  yield* Console.log(`Opened ${workspaceRoot} in Trima.`);
 });
 
 export const appCommand = Command.make("app", {
@@ -276,6 +276,6 @@ export const appCommand = Command.make("app", {
     Argument.optional,
   ),
 }).pipe(
-  Command.withDescription("Open a project in the running Otto desktop app."),
+  Command.withDescription("Open a project in the running Trima desktop app."),
   Command.withHandler(runAppCommand),
 );

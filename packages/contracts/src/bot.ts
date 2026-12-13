@@ -61,7 +61,7 @@ export const BotAssistant = Schema.Struct({
   disabledMcpServers: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   /** Optional max concurrent running tasks before queuing new ones. Omitted or 0 means unlimited parallel. */
   maxConcurrency: Schema.optionalKey(Schema.Number),
-  /** Whether Otto cross-session assistant memory (`notes_*`) is enabled. Omitted means true. */
+  /** Whether Trima cross-session assistant memory (`notes_*`) is enabled. Omitted means true. */
   memoryEnabled: Schema.optionalKey(Schema.Boolean),
   canDispatch: Schema.Boolean,
   /** Empty means a folder of its own under the T3 home. */

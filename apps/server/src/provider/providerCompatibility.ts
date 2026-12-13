@@ -91,11 +91,11 @@ export function resolveProviderCompatibility(
       : "unknown";
   const message =
     status === "broken"
-      ? "This provider version is known to be incompatible with this Otto release."
+      ? "This provider version is known to be incompatible with this Trima release."
       : status === "unsupported"
-        ? "This provider version is outside the supported range for this Otto release."
+        ? "This provider version is outside the supported range for this Trima release."
         : status === "graceful"
-          ? "This provider version has limited compatibility with this Otto release."
+          ? "This provider version has limited compatibility with this Trima release."
           : null;
   const recommendedVersion = policy.recommendedVersion ?? null;
   const recommendedRange = policy.recommendedRange ?? null;

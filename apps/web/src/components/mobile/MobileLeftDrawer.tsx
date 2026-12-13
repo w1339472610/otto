@@ -2,10 +2,12 @@ import { Dialog } from "@base-ui/react/dialog";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { BotIcon, MoonIcon, SettingsIcon, SquarePenIcon, SunIcon } from "lucide-react";
+import { BotIcon, Clock3Icon, MoonIcon, SettingsIcon, SquarePenIcon, SunIcon } from "lucide-react";
 
 import { useTheme } from "~/hooks/useTheme";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import { openScheduledTasksCenter } from "~/state/scheduledTasksCenter";
+import { useActiveScheduledTasksCount } from "../scheduledTasks/SidebarScheduledTasksButton";
 import { AssistantFace } from "../messenger/Faces";
 import type { MxAssistant } from "../messenger/messengerModel";
 import { setMobileSettingsView } from "./mobileNavStore";
@@ -27,6 +29,7 @@ export function MobileLeftDrawer(props: {
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { resolvedTheme, setAppearanceMode } = useTheme();
+  const activeScheduledCount = useActiveScheduledTasksCount();
   const enabledEnvironments = environments.filter((environment) => environment.entry.enabled);
 
   const close = () => props.onOpenChange(false);
@@ -45,6 +48,11 @@ export function MobileLeftDrawer(props: {
       return;
     }
     void navigate({ to: "/space", search: { settings: "1" } });
+  };
+
+  const openScheduledTasks = () => {
+    close();
+    openScheduledTasksCenter();
   };
 
   const toggleAppearance = () => {
@@ -127,6 +135,22 @@ export function MobileLeftDrawer(props: {
                   {props.assistants && props.assistants.length > 0 ? (
                     <span className="text-xs text-muted-foreground tabular-nums">
                       {props.assistants.length}
+                    </span>
+                  ) : null}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={openScheduledTasks}
+                  className="flex min-h-[50px] w-full items-center gap-3.5 rounded-2xl px-2 text-left text-base font-medium text-foreground transition-colors active:bg-foreground/[0.05]"
+                >
+                  <Clock3Icon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.8} />
+                  <span className="flex-1 truncate">
+                    <T>Scheduled tasks</T>
+                  </span>
+                  {activeScheduledCount > 0 ? (
+                    <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary/15 px-1.5 text-xs font-semibold text-primary tabular-nums">
+                      {activeScheduledCount}
                     </span>
                   ) : null}
                 </button>

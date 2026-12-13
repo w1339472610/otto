@@ -955,7 +955,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
     applyPlacement()
   }
 
-  /// Otto's primary accent (#1b4ed8 light / #346bf1 dark), matching apps/mobile's tab bar tint.
+  /// Trima's primary accent (#1b4ed8 light / #346bf1 dark), matching apps/mobile's tab bar tint.
   private static let primaryTintColor = UIColor { traits in
     traits.userInterfaceStyle == .dark
       ? UIColor(red: 0x34 / 255.0, green: 0x6b / 255.0, blue: 0xf1 / 255.0, alpha: 1)

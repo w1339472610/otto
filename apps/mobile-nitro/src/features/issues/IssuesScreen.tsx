@@ -222,7 +222,7 @@ function issueListModel(input: {
           ? {
               icon: "git.issue",
               title: m(msg("Issues unavailable")),
-              detail: m(msg("Update the environment's Otto server to browse issues.")),
+              detail: m(msg("Update the environment's Trima server to browse issues.")),
             }
           : {
               icon: "git.issue",

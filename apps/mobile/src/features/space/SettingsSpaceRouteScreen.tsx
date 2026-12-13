@@ -81,8 +81,8 @@ export function SettingsSpaceRouteScreen() {
         {space.environmentId === null ? (
           <View className="px-6 py-12">
             <EmptyState
-              title={gt`No Otto server connected`}
-              detail={gt`Connect to an Otto desktop server to manage Space assistants and proactive rules.`}
+              title={gt`No Trima server connected`}
+              detail={gt`Connect to an Trima desktop server to manage Space assistants and proactive rules.`}
               variant="plain"
             />
           </View>

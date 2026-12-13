@@ -954,7 +954,7 @@ describe("MessagesTimeline work rows", () => {
     expect(output!.closest('[role="button"]')).toBeNull();
     expect(document.getElementById(toggle.getAttribute("aria-controls") ?? "")).toContain(output);
   });
-  it("opens a web search result in the thread's Browser when links open in Otto", async () => {
+  it("opens a web search result in the thread's Browser when links open in Trima", async () => {
     setup();
     previewAccess.granted = true;
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, browserLinkTarget: "app" });
@@ -2676,7 +2676,7 @@ describe("MessagesTimeline agent messages", () => {
     expect(screen.buttons("Open thread")).toHaveLength(0);
   });
 
-  it("leaves messages sent by Otto as full bubbles", async () => {
+  it("leaves messages sent by Trima as full bubbles", async () => {
     setup();
     await using screen = await renderTimeline([
       message(AGENT_MESSAGE, { createdBy: "agent", creationSource: "server" }),
@@ -3906,7 +3906,7 @@ it("shows a character a screen would not draw at the very end of an approval", a
   }
 });
 
-it("shows Otto's push hooks approval as its own question and another server's as before", async () => {
+it("shows Trima's push hooks approval as its own question and another server's as before", async () => {
   setup();
   const fixture = makeStreamingTimelineFixture();
   const sentence =

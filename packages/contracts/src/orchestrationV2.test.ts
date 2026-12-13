@@ -716,14 +716,14 @@ describe("withMessageSenderNote", () => {
     senderThreadId: ThreadId.make("t"),
   } as const;
   it.each([
-    [thread, "Hi", '[Otto: the agent in T3 thread "t" sent this message, not the user.]\n\nHi'],
-    [thread, "", '[Otto: the agent in T3 thread "t" sent this message, not the user.]'],
+    [thread, "Hi", '[Trima: the agent in T3 thread "t" sent this message, not the user.]\n\nHi'],
+    [thread, "", '[Trima: the agent in T3 thread "t" sent this message, not the user.]'],
     [thread, " /git/review staged", " /git/review staged"],
     [thread, "$deploy ship it", "$deploy ship it"],
     [
       thread,
       "$25 left",
-      '[Otto: the agent in T3 thread "t" sent this message, not the user.]\n\n$25 left',
+      '[Trima: the agent in T3 thread "t" sent this message, not the user.]\n\n$25 left',
     ],
     [
       {
@@ -736,17 +736,17 @@ describe("withMessageSenderNote", () => {
         },
       },
       "Hi",
-      '[Otto: the agent in T3 thread "r" on linked environment "e" sent this message, not the user.]\n\nHi',
+      '[Trima: the agent in T3 thread "r" on linked environment "e" sent this message, not the user.]\n\nHi',
     ],
     [
       { createdBy: "user", creationSource: "web", scheduledTaskId: ScheduledTaskId.make("s") },
       "Hi",
-      '[Otto: scheduled task "s" sent this prompt, not the user typing in this chat.]\n\nHi',
+      '[Trima: scheduled task "s" sent this prompt, not the user typing in this chat.]\n\nHi',
     ],
     [
       { createdBy: "agent", creationSource: "mcp" },
       "Hi",
-      "[Otto: this message came through Otto's tools, not from the user typing in this chat.]\n\nHi",
+      "[Trima: this message came through Trima's tools, not from the user typing in this chat.]\n\nHi",
     ],
     [{ createdBy: "user", creationSource: "web" }, "Hi", "Hi"],
     [{ createdBy: "agent", creationSource: "server" }, "Hi", "Hi"],

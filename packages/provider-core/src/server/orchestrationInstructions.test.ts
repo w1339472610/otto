@@ -50,7 +50,7 @@ describe("T3 device instructions", () => {
 
   it("reach OpenCode and Cursor only when the session holds device access", () => {
     assert.include(t3OrchestrationSystemPrompt(true, true), T3_CODE_DEVICE_TOOL_INSTRUCTIONS);
-    assert.notInclude(t3OrchestrationSystemPrompt(true, false), "## Otto devices");
+    assert.notInclude(t3OrchestrationSystemPrompt(true, false), "## Trima devices");
     assert.isUndefined(t3OrchestrationSystemPrompt(false, true));
 
     const firstRun = (hasDeviceTools: boolean) =>
@@ -62,7 +62,7 @@ describe("T3 device instructions", () => {
         deviceInstructionsDelivered: false,
       });
     assert.include(firstRun(true), T3_CODE_DEVICE_TOOL_INSTRUCTIONS);
-    assert.notInclude(firstRun(false), "## Otto devices");
+    assert.notInclude(firstRun(false), "## Trima devices");
 
     const laterRun = (deviceInstructionsDelivered: boolean) =>
       t3OrchestrationPrompt({
@@ -104,7 +104,7 @@ describe("T3 device instructions", () => {
       t3AcpPromptWithInstructions({ prompt: "Again.", state, previousState: state }),
       "Again.",
     );
-    assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "## Otto devices");
+    assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "## Trima devices");
     const withProxy = t3AcpPromptWithInstructions({
       prompt: "Render a chart.",
       state: { ...state, toolExposure: "deferred-proxy" },
@@ -116,10 +116,10 @@ describe("T3 device instructions", () => {
     const botState = {
       ...state,
       toolExposure: "deferred-proxy" as const,
-      botInstructions: "Use notes_add for Otto memory.",
+      botInstructions: "Use notes_add for Trima memory.",
     };
     const withBot = t3AcpPromptWithInstructions({ prompt: "Remember pnpm.", state: botState });
-    assert.include(withBot, "Use notes_add for Otto memory.");
+    assert.include(withBot, "Use notes_add for Trima memory.");
     assert.include(withBot, "notes_add");
     assert.equal(
       t3AcpPromptWithInstructions({ prompt: "Again.", state: botState, previousState: botState }),
@@ -132,10 +132,10 @@ describe("T3 device instructions", () => {
       hasDeviceTools: false,
       orchestrationDelivered: false,
       deviceInstructionsDelivered: false,
-      botInstructions: "Use notes_add for Otto memory.",
+      botInstructions: "Use notes_add for Trima memory.",
       botInstructionsDelivered: false,
     });
-    assert.include(botPromptNoMcp, "Use notes_add for Otto memory.");
+    assert.include(botPromptNoMcp, "Use notes_add for Trima memory.");
     assert.equal(
       t3OrchestrationPrompt({
         prompt: "Next.",
@@ -143,7 +143,7 @@ describe("T3 device instructions", () => {
         hasDeviceTools: false,
         orchestrationDelivered: false,
         deviceInstructionsDelivered: false,
-        botInstructions: "Use notes_add for Otto memory.",
+        botInstructions: "Use notes_add for Trima memory.",
         botInstructionsDelivered: true,
       }),
       "Next.",

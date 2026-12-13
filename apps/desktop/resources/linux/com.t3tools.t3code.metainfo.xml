@@ -3,14 +3,14 @@
   <id>com.t3tools.t3code</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
-  <name>Otto</name>
+  <name>Trima</name>
   <summary>Desktop GUI for coding agents</summary>
   <developer id="com.t3tools">
-    <name>Otto</name>
+    <name>Trima</name>
   </developer>
   <description>
     <p>
-      Otto is an open-source desktop app for coding agents. Work with your
+      Trima is an open-source desktop app for coding agents. Work with your
       existing agent subscriptions, review code changes, and run commands in
       your projects.
     </p>
@@ -26,7 +26,7 @@
   <categories>
     <category>Development</category>
   </categories>
-  <url type="homepage">https://github.com/w1339472610/otto</url>
-  <url type="bugtracker">https://github.com/w1339472610/otto/issues</url>
-  <url type="vcs-browser">https://github.com/w1339472610/otto</url>
+  <url type="homepage">https://github.com/w1339472610/trima</url>
+  <url type="bugtracker">https://github.com/w1339472610/trima/issues</url>
+  <url type="vcs-browser">https://github.com/w1339472610/trima</url>
 </component>

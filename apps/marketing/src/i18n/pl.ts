@@ -3,14 +3,14 @@ import type { Messages } from "./en";
 
 export const pl: Messages = {
   layout: {
-    defaultTitle: "Otto",
-    defaultDescription: "Otto. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
+    defaultTitle: "Trima",
+    defaultDescription: "Trima. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
     socialImageAlt:
-      "Otto: open source'owa płaszczyzna sterowania dla agentów kodujących, z Claude Code, Codex, OpenCode, Grok Build, Muse Code i Antigravity.",
-    homeLabel: "Strona główna Otto",
+      "Trima: open source'owa płaszczyzna sterowania dla agentów kodujących, z Claude Code, Codex, OpenCode, Grok Build, Muse Code i Antigravity.",
+    homeLabel: "Strona główna Trima",
     docs: "Dokumentacja",
     download: "Pobierz",
-    starsLabel: "Oznacz Otto gwiazdką na GitHubie, {stars} gwiazdek",
+    starsLabel: "Oznacz Trima gwiazdką na GitHubie, {stars} gwiazdek",
     githubStars: "{stars} gwiazdek na GitHubie",
     language: "Język",
     mitLicensed: "Licencja MIT",
@@ -21,8 +21,8 @@ export const pl: Messages = {
     security: "Bezpieczeństwo",
   },
   home: {
-    title: "Otto | Open source'owa płaszczyzna sterowania dla agentów kodujących",
-    description: "Otto. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
+    title: "Trima | Open source'owa płaszczyzna sterowania dla agentów kodujących",
+    description: "Trima. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
     heroTitle: ["Open source'owa", "płaszczyzna sterowania", "dla agentów kodujących."],
     heroSub:
       "Orkiestruj Claude Code, Codex, Antigravity, OpenCode, Grok Build i Muse Code z jednego miejsca. Używaj własnej subskrypcji. Sforkuj całość.",
@@ -33,14 +33,14 @@ export const pl: Messages = {
     downloadForAndroid: "Pobierz na Androida",
     sourceLink: "Ukradnij nasz kod (legalnie)",
     alsoOnPhone: "Dostępne też na telefonie:",
-    screenshotAlt: "Otto uruchamiający subagenty Claude, Codex, Muse i Gemini w jednym wątku",
+    screenshotAlt: "Trima uruchamiający subagenty Claude, Codex, Muse i Gemini w jednym wątku",
     endorsementsTitle: "Tolerowany przez ponad {users} programistów",
     endorsementsSub: "Niektórzy nawet tweetowali o tym.",
     endorsementsLabel: "Opinie programistów",
     readPost: "Przeczytaj post {handle} na X",
     harnessTitle: "Przynieś własną subskrypcję",
     harnessBody:
-      "Otto nie odsprzedaje tokenów. Podłącz Claude Code, Codex, Antigravity, OpenCode, Grok Build lub Muse Code z danymi uwierzytelniającymi, które już masz. My nimi orkiestrujemy, a Ty zachowujesz swój plan.",
+      "Trima nie odsprzedaje tokenów. Podłącz Claude Code, Codex, Antigravity, OpenCode, Grok Build lub Muse Code z danymi uwierzytelniającymi, które już masz. My nimi orkiestrujemy, a Ty zachowujesz swój plan.",
     googleSignIn: "Logowanie Google",
     harnessPoints: [
       "Bez odsprzedaży kluczy. Bez limitów.",
@@ -48,7 +48,7 @@ export const pl: Messages = {
       "Kolejne harnessy wypuszczamy co tydzień.",
     ],
     gitVisualLabel:
-      "Ilustracja przepływu Git w Otto: przegląd diffa, commit i push zmian oraz otwarcie pull requesta.",
+      "Ilustracja przepływu Git w Trima: przegląd diffa, commit i push zmian oraz otwarcie pull requesta.",
     prReady: "Gotowy",
     prCommits: "3 commity",
     viewDiff: "Zobacz diff",
@@ -77,15 +77,15 @@ export const pl: Messages = {
     browseSource: "Przeglądaj kod źródłowy",
     ctaTitle: "Twoi agenci zasługują na coś lepszego niż terminal.",
     ctaSub:
-      "Otto jest darmowy, open source i szybki. Zainstaluj go, podłącz harness, za który już płacisz, i pozwól agentom zabrać się do pracy.",
+      "Trima jest darmowy, open source i szybki. Zainstaluj go, podłącz harness, za który już płacisz, i pozwól agentom zabrać się do pracy.",
     otherPlatforms: "Inne platformy",
   },
   download: {
-    title: "Pobierz Otto na macOS, Windows i Linux | Otto",
+    title: "Pobierz Trima na macOS, Windows i Linux | Trima",
     description:
-      "Pobierz oficjalną aplikację desktopową Otto na macOS, Windows lub Linux albo pobierz aplikacje na iOS i Androida. t3.codes to jedyna oficjalna strona pobierania.",
+      "Pobierz oficjalną aplikację desktopową Trima na macOS, Windows lub Linux albo pobierz aplikacje na iOS i Androida. t3.codes to jedyna oficjalna strona pobierania.",
     breadcrumb: "Pobierz",
-    heading: "Pobierz Otto",
+    heading: "Pobierz Trima",
     channelLabel: "Kanał wydań",
     stable: "Stabilna",
     nightly: "Nightly",

@@ -99,7 +99,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`briefing`,
     msg({ context: "settings search keyword" })`memory`,
     "feishu",
-    "otto",
+    "trima",
   ],
   SettingsScheduledTasks: [
     msg({ context: "settings search keyword" })`automations`,

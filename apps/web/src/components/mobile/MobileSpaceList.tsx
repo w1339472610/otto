@@ -8,7 +8,6 @@ import {
   PinIcon,
   PinOffIcon,
   PlusIcon,
-  RotateCcwIcon,
   SearchIcon,
   XIcon,
 } from "lucide-react";
@@ -31,7 +30,6 @@ import { MobileBottomSheet, MobileBottomSheetItem } from "./MobileBottomSheet";
 import { MobileLeftDrawer } from "./MobileLeftDrawer";
 import {
   dismissMobileRoom,
-  restoreAllMobileRooms,
   restoreMobileRoom,
   setMobileDockStatus,
   toggleMobilePinnedRoom,
@@ -288,8 +286,6 @@ export function MobileSpaceList(props: {
     return roomLatestTimestamp(space, room) <= dismissedAt;
   };
   const visibleRooms = needle !== "" ? sortedRooms : sortedRooms.filter((r) => !isRoomDismissed(r));
-  const hiddenRoomCount =
-    sortedRooms.length - sortedRooms.filter((r) => !isRoomDismissed(r)).length;
   const unreadRoomCount = visibleRooms.filter((room) => room.unread > 0).length;
 
   const filteredRooms = visibleRooms.filter((room) => {
@@ -639,19 +635,6 @@ export function MobileSpaceList(props: {
                   />
                 ))}
               </section>
-            ) : null}
-
-            {needle === "" && hiddenRoomCount > 0 ? (
-              <div className="flex justify-center px-4 pt-5 pb-2">
-                <button
-                  type="button"
-                  onClick={() => restoreAllMobileRooms()}
-                  className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors active:bg-foreground/[0.06] active:text-foreground"
-                >
-                  <RotateCcwIcon className="size-3.5" />
-                  <span>{gt`Restore ${{ count: hiddenRoomCount }} collapsed`}</span>
-                </button>
-              </div>
             ) : null}
           </div>
         )}

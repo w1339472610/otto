@@ -14,7 +14,9 @@ export function BotOriginReturnButton(props: { readonly origin: OrchestrationV2B
   const { lastBotReturn } = useMessengerUiState();
   const targetChannel = lastBotReturn?.roomId ?? origin.channelId;
   const targetThread = lastBotReturn?.threadSeq ?? origin.recordSeq;
-  const returnLabel = lastBotReturn?.roomTitle ? `返回「${lastBotReturn.roomTitle}」` : "返回 Otto";
+  const returnLabel = lastBotReturn?.roomTitle
+    ? `返回「${lastBotReturn.roomTitle}」`
+    : "返回 Trima";
 
   return (
     <SharedTooltipTrigger

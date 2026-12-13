@@ -244,6 +244,17 @@ export type ScheduledTaskWebhookEndpoint = typeof ScheduledTaskWebhookEndpoint.T
 export const ScheduledTaskThreadMode = Schema.Literals(["new_thread", "continue", "fresh_session"]);
 export type ScheduledTaskThreadMode = typeof ScheduledTaskThreadMode.Type;
 
+export const ScheduledTaskDeliveryMode = Schema.Literals(["thread", "assistant", "channel"]);
+export type ScheduledTaskDeliveryMode = typeof ScheduledTaskDeliveryMode.Type;
+
+export const ScheduledTaskDelivery = Schema.Struct({
+  mode: ScheduledTaskDeliveryMode,
+  assistantId: Schema.optionalKey(TrimmedNonEmptyString),
+  channelId: Schema.optionalKey(TrimmedNonEmptyString),
+  syncFeishu: Schema.optionalKey(Schema.Boolean),
+});
+export type ScheduledTaskDelivery = typeof ScheduledTaskDelivery.Type;
+
 /** Servers before thread modes omit it; their bound tasks continue the conversation. */
 export function scheduledTaskThreadMode(
   task: Pick<ScheduledTask, "threadId" | "threadMode">,
@@ -274,6 +285,7 @@ export const ScheduledTask = Schema.Struct({
   lastRunError: Schema.NullOr(Schema.String),
   runCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
+  delivery: Schema.optional(Schema.NullOr(ScheduledTaskDelivery)),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
 });
@@ -313,6 +325,7 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
+  delivery: Schema.optional(Schema.NullOr(ScheduledTaskDelivery)),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 

@@ -35,7 +35,7 @@ export interface AppShortcutItem {
   readonly icon: string;
 }
 
-/** An item shared into Otto from another app via iOS Share Extension or Android Share Intent. */
+/** An item shared into Trima from another app via iOS Share Extension or Android Share Intent. */
 export interface IncomingSharePayload {
   /** `text`, `url`, `image`, `video`, `audio`, or `file`. */
   readonly shareType: string;

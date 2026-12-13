@@ -103,7 +103,7 @@ export function ThreadDetailsMachineLoad({
             muted
             value={gt`${{ free: formatBytes(diskFree) }} free`}
             tooltip={
-              <span className="text-foreground">{gt`Where Otto keeps its data and worktrees`}</span>
+              <span className="text-foreground">{gt`Where Trima keeps its data and worktrees`}</span>
             }
           />
         ) : null}

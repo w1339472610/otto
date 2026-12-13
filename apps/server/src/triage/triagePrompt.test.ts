@@ -38,13 +38,13 @@ it("context file labels the CLI version as the CLI's, not the user's build", () 
   assert.notInclude(context, "Release tag");
   assert.include(context, "- Triage CLI version: 0.0.42 (");
   assert.include(context, "version 0.0.43-nightly.20260923.2173");
-  assert.notInclude(context, "runs inside Otto");
+  assert.notInclude(context, "runs inside Trima");
 });
 
 it("in-app context warns the agent off its own server and points at the clone in progress", () => {
   const context = buildTriageContext({
     ...contextInput,
-    entry: { kind: "app", client: "Otto Desktop version 0.1.1 on macos" },
+    entry: { kind: "app", client: "Trima Desktop version 0.1.1 on macos" },
     server: "running (pid 42, version 0.1.1); this session runs inside it",
     sourceClone: {
       _tag: "cloning",
@@ -55,8 +55,8 @@ it("in-app context warns the agent off its own server and points at the clone in
     },
   });
   assert.notInclude(context, "Triage CLI version");
-  assert.include(context, "- Started from: Otto Desktop version 0.1.1 on macos (");
-  assert.include(context, "## This session runs inside Otto");
+  assert.include(context, "- Started from: Trima Desktop version 0.1.1 on macos (");
+  assert.include(context, "## This session runs inside Trima");
   assert.include(context, "/home/u/.t3/source/abc123  (v0.1.1, commit abc123)");
   assert.include(context, "Wait for it instead of\ncloning again.");
 });

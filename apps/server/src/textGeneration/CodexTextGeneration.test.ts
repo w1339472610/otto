@@ -574,9 +574,9 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     ),
   );
 
-  it.effect("identifies codex exec as Otto", () =>
+  it.effect("identifies codex exec as Trima", () =>
     withFakeCodexEnv(
-      { output: JSON.stringify({ title: "Live title" }), requireOriginator: "Otto" },
+      { output: JSON.stringify({ title: "Live title" }), requireOriginator: "Trima" },
       (textGeneration) =>
         Effect.gen(function* () {
           const result = yield* textGeneration.generateThreadTitle({

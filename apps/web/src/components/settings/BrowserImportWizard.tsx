@@ -285,13 +285,13 @@ function FullDiskAccessStep({
       <DialogHeader>
         <DialogTitle>
           <T>
-            Let Otto read <Var>{source.name}</Var>&rsquo;s cookies
+            Let Trima read <Var>{source.name}</Var>&rsquo;s cookies
           </T>
         </DialogTitle>
         <DialogDescription>
           <T>
-            To import cookies from <Var>{source.name}</Var>, Otto needs Full Disk Access. Turn it on
-            in System Settings, then come back to finish the import. You can revoke it again once
+            To import cookies from <Var>{source.name}</Var>, Trima needs Full Disk Access. Turn it
+            on in System Settings, then come back to finish the import. You can revoke it again once
             the import is done.
           </T>
         </DialogDescription>
@@ -323,8 +323,8 @@ function FullDiskAccessStep({
         {!permission.isReady(["fullDiskAccess"]) ? (
           <p className="mt-3 text-xs text-muted-foreground">
             {stillRequired
-              ? gt`Access is still required. Quit and reopen Otto if you just allowed it, then retry the import.`
-              : gt`If access doesn't update after you allow it, quit and reopen Otto, then retry the import.`}
+              ? gt`Access is still required. Quit and reopen Trima if you just allowed it, then retry the import.`
+              : gt`If access doesn't update after you allow it, quit and reopen Trima, then retry the import.`}
           </p>
         ) : null}
       </DialogPanel>

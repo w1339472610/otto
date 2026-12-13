@@ -13,7 +13,7 @@ const repoRoot = NodePath.resolve(desktopDir, "..", "..");
 const devBundleIdSuffix = NodePath.basename(repoRoot)
   .toLowerCase()
   .replaceAll(/[^a-z0-9]+/g, "");
-const APP_DISPLAY_NAME = isDevelopment ? "Otto (Dev)" : "Otto (Beta)";
+const APP_DISPLAY_NAME = isDevelopment ? "Trima (Dev)" : "Trima (Beta)";
 const APP_BUNDLE_ID = isDevelopment
   ? `com.t3tools.t3code.dev.${devBundleIdSuffix || "local"}`
   : "com.t3tools.t3code";
@@ -268,8 +268,8 @@ function resolveMacBundleInfoPlistStrings(executableName) {
     CFBundleExecutable: executableName,
     CFBundleIconFile: "icon.icns",
     NSScreenCaptureUsageDescription:
-      "Otto captures the active window when you use the snapshot shortcut.",
-    NSDocumentsFolderUsageDescription: "Otto reads project files you open in the desktop app.",
+      "Trima captures the active window when you use the snapshot shortcut.",
+    NSDocumentsFolderUsageDescription: "Trima reads project files you open in the desktop app.",
   };
 }
 

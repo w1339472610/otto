@@ -464,7 +464,7 @@ export function AppSidebarLayout({
   if (!isMessagesMode && !hasVisitedThreadSidebar) {
     setHasVisitedThreadSidebar(true);
   }
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remembers the last route of each side for the Mira Bot <-> Otto mode toggle
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remembers the last route of each side for the Mira Bot <-> Trima mode toggle
   useEffect(() => {
     if (isSessionPath(pathname)) {
       setLastSessionPath(locationHref);
@@ -472,7 +472,7 @@ export function AppSidebarLayout({
       setLastSpaceHref(locationHref);
     }
   }, [pathname, locationHref]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- global Cmd+1 (Mira Bot) / Cmd+2 (Otto) mode switch shortcuts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- global Cmd+1 (Mira Bot) / Cmd+2 (Trima) mode switch shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isAppModalPage(pathname)) return;
@@ -570,7 +570,7 @@ export function AppSidebarLayout({
               data-app-sidebar=""
               {...sidebarArea}
               role="navigation"
-              aria-label={isMessagesMode ? gt`Otto` : gt`Threads`}
+              aria-label={isMessagesMode ? gt`Trima` : gt`Threads`}
               resizable={{
                 collapseOnResize: true,
                 maxWidth: sidebarMaximumWidth,

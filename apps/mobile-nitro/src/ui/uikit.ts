@@ -278,7 +278,7 @@ export function mediaLibraryKind(mimeType: string): "image" | "video" | null {
   return null;
 }
 
-/** Saves an image or video URL to Photos on iOS, or Pictures/Movies/Otto on Android. */
+/** Saves an image or video URL to Photos on iOS, or Pictures/Movies/Trima on Android. */
 export function saveToMediaLibrary(
   url: string,
   mimeType: string,

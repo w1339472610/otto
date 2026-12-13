@@ -20,7 +20,7 @@ async function withViewport(width: number, height: number): Promise<AsyncDisposa
 
 const LEAD: MxAssistant = {
   id: "lead",
-  name: "Otto Lead",
+  name: "Trima Lead",
   tagline: "Coordinator",
   canDispatch: true,
   ink: "#9a74f7",
@@ -52,7 +52,7 @@ function makeSpace(): MxSpace {
       {
         id: "dm-lead",
         kind: "dm",
-        title: "Otto Lead",
+        title: "Trima Lead",
         assistantId: "lead",
         members: [ME, "lead"],
         lastAt: 5_000,
@@ -128,7 +128,7 @@ it("partitions active and idle rooms, expands search, opens create sheet and lef
 
   await expect.element(screen.getByText("In progress")).toBeVisible();
   await expect.element(screen.getByText("Build Room").first()).toBeVisible();
-  await expect.element(screen.getByText("Otto Lead").first()).toBeVisible();
+  await expect.element(screen.getByText("Trima Lead").first()).toBeVisible();
 
   // Left slide-out drawer opens from the top-left menu button.
   await userEvent.click(screen.getByRole("button", { name: "Open navigation menu" }));
@@ -146,7 +146,7 @@ it("partitions active and idle rooms, expands search, opens create sheet and lef
   const search = screen.getByPlaceholder("Search space");
   await userEvent.fill(search, "Build");
   await expect.element(screen.getByText("Build Room")).toBeVisible();
-  await expect.element(screen.getByText("Otto Lead")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Trima Lead")).not.toBeInTheDocument();
 
   await userEvent.click(screen.getByText("Build Room"));
   expect(onOpenRoom).toHaveBeenCalledWith("ch-active");
@@ -223,7 +223,7 @@ it("supports swiping left to collapse a room from the Messages list with Undo re
     />,
   );
 
-  // Swipe left on the Otto Lead room row in Recent.
+  // Swipe left on the Trima Lead room row in Recent.
   const rowEl = screen.getByText("All caught up").element() as HTMLElement;
   const rect = rowEl.getBoundingClientRect();
   const startX = rect.left + Math.min(rect.width - 10, 280);
@@ -259,13 +259,13 @@ it("supports swiping left to collapse a room from the Messages list with Undo re
     }),
   );
 
-  const collapseButton = screen.getByRole("button", { name: "Collapse Otto Lead" });
+  const collapseButton = screen.getByRole("button", { name: "Collapse Trima Lead" });
   await expect.element(collapseButton).toBeVisible();
   await userEvent.click(collapseButton);
 
   await expect.element(screen.getByText("All caught up")).not.toBeInTheDocument();
   const pinnedSection = screen.getByRole("region", { name: "Pinned" });
-  await expect.element(pinnedSection.getByRole("button", { name: "Otto Lead" })).toBeVisible();
+  await expect.element(pinnedSection.getByRole("button", { name: "Trima Lead" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Undo" })).toBeVisible();
 
   await userEvent.click(screen.getByRole("button", { name: "Undo" }));
@@ -294,7 +294,7 @@ it("keeps an explicitly pinned room in the Pinned strip when collapsed from Rece
   );
 
   const pinnedSection = screen.getByRole("region", { name: "Pinned" });
-  await expect.element(pinnedSection.getByRole("button", { name: "Otto Lead" })).toBeVisible();
+  await expect.element(pinnedSection.getByRole("button", { name: "Trima Lead" })).toBeVisible();
 
   const rowEl = screen.getByText("All caught up").element() as HTMLElement;
   const rect = rowEl.getBoundingClientRect();
@@ -331,10 +331,10 @@ it("keeps an explicitly pinned room in the Pinned strip when collapsed from Rece
     }),
   );
 
-  await userEvent.click(screen.getByRole("button", { name: "Collapse Otto Lead" }));
+  await userEvent.click(screen.getByRole("button", { name: "Collapse Trima Lead" }));
 
   await expect.element(screen.getByText("All caught up")).not.toBeInTheDocument();
-  await expect.element(pinnedSection.getByRole("button", { name: "Otto Lead" })).toBeVisible();
+  await expect.element(pinnedSection.getByRole("button", { name: "Trima Lead" })).toBeVisible();
 });
 
 it("keeps settled tasks collapsed by default in MobileTasksTab and allows restoring", async () => {

@@ -36,7 +36,7 @@ export interface RunColdSwapOptions extends SwapAppBundleOptions {
 
 /**
  * Resolves `/path/to/App.app` from a macOS executable path such as
- * `/Applications/Otto (Beta).app/Contents/MacOS/Otto (Beta)`.
+ * `/Applications/Trima (Beta).app/Contents/MacOS/Trima (Beta)`.
  */
 export function resolveAppBundlePath(execPath: string): string | null {
   const resolved = NodePath.resolve(execPath);

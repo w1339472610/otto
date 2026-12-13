@@ -1262,7 +1262,7 @@ it("highlights @我 inline inside assistant markdown replies and marks the bubbl
   expect(screen.container.querySelector("code")?.textContent).toBe("@我");
 });
 
-it("hides the desktop hover bar and opens message actions on a touch long press", async () => {
+it("shows the mobile bottom action bar instead of long-press and opens the sheet from more", async () => {
   const previousViewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(390, 844);
   try {
@@ -1287,29 +1287,11 @@ it("hides the desktop hover bar and opens message actions on a touch long press"
 
     const msgEl = screen.container.querySelector<HTMLElement>(".mx-msg")!;
     const hoverBar = screen.container.querySelector<HTMLElement>(".mx-acts")!;
+    const mobileBar = screen.container.querySelector<HTMLElement>(".mx-mobile-acts")!;
     expect(getComputedStyle(hoverBar).display).toBe("none");
+    expect(getComputedStyle(mobileBar).display).toBe("flex");
 
-    msgEl.dispatchEvent(
-      new PointerEvent("pointerdown", {
-        bubbles: true,
-        pointerId: 1,
-        pointerType: "touch",
-        clientX: 120,
-        clientY: 120,
-      }),
-    );
-    msgEl.dispatchEvent(
-      new PointerEvent("pointerup", {
-        bubbles: true,
-        pointerId: 1,
-        pointerType: "touch",
-        clientX: 120,
-        clientY: 120,
-      }),
-    );
-
-    await expect.element(page.getByRole("button", { name: "复制文字" })).not.toBeInTheDocument();
-
+    // Touch long-press stays free for native text selection instead of opening the sheet.
     msgEl.dispatchEvent(
       new PointerEvent("pointerdown", {
         bubbles: true,
@@ -1320,6 +1302,15 @@ it("hides the desktop hover bar and opens message actions on a touch long press"
       }),
     );
     await act(() => vi.advanceTimersByTime(560));
+    await expect.element(page.getByRole("button", { name: "复制文字" })).not.toBeInTheDocument();
+
+    const replyBtn = screen.getByRole("button", { name: "回复消息" });
+    await expect.element(replyBtn).toBeVisible();
+    await userEvent.click(replyBtn);
+    expect(actions.replyTo).toHaveBeenCalledWith(room.id, message.seq);
+
+    const moreBtn = screen.getByRole("button", { name: "更多操作" });
+    await userEvent.click(moreBtn);
 
     const likeButton = page.getByRole("button", { name: "赞" });
     await expect.element(likeButton).toBeVisible();
@@ -1331,53 +1322,59 @@ it("hides the desktop hover bar and opens message actions on a touch long press"
   }
 });
 
-it("does not open message actions by holding an interactive touch target", async () => {
+it("aligns the topic chip and mobile bottom action bar on the same row without overlap", async () => {
   const previousViewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(390, 844);
   try {
-    using _timers = fakeTimers();
-    const quoted = { ...message, seq: 11, text: "上一条" };
-    const reply = { ...message, seq: 12, replyTo: quoted.seq };
+    const reportMessage: MxMessage = {
+      seq: 12,
+      roomId: room.id,
+      by: "dev",
+      at: 2_000,
+      text: "已经拆成独立任务去跑移动端改动了。",
+      kind: "report",
+      task: {
+        id: "task-1",
+        roomId: room.id,
+        recordSeq: 12,
+        title: "优化移动端消息操作入口与话题链接对齐",
+        brief: "优化移动端消息操作入口与话题链接对齐",
+        requesterId: assistant.id,
+        doerId: assistant.id,
+        status: "done",
+        startedAt: 1_000,
+      },
+    };
+    const onOpenThread = vi.fn();
     await using screen = await render(
       <div className="mx-root" data-mobile-layout="true" style={{ width: 390 }}>
         <style>{appStyles}</style>
         <div className="mx-scroll-inner">
           <MessageItem
-            space={{ ...space, messages: [quoted, reply] }}
-            message={reply}
+            space={{ ...space, messages: [reportMessage] }}
+            message={reportMessage}
             now={2_000}
             userName="你"
-            actions={{ ...makeActions(), openQuoteChain: vi.fn() }}
-            onOpenThread={vi.fn()}
+            actions={makeActions()}
+            onOpenThread={onOpenThread}
           />
         </div>
       </div>,
       { router: false },
     );
 
-    const quoteButton = screen.container.querySelector<HTMLElement>(".mx-quote-btn")!;
-    quoteButton.dispatchEvent(
-      new PointerEvent("pointerdown", {
-        bubbles: true,
-        pointerId: 1,
-        pointerType: "touch",
-        clientX: 120,
-        clientY: 120,
-      }),
-    );
-    quoteButton.dispatchEvent(
-      new PointerEvent("pointerup", {
-        bubbles: true,
-        pointerId: 1,
-        pointerType: "touch",
-        clientX: 120,
-        clientY: 120,
-      }),
-    );
+    const bubble = screen.container.querySelector<HTMLElement>(".mx-bubble")!;
+    const topicChip = screen.container.querySelector<HTMLButtonElement>(".mx-topic-chip")!;
+    const mobileBar = screen.container.querySelector<HTMLElement>(".mx-mobile-acts")!;
+    expect(bubble.contains(topicChip)).toBe(false);
 
-    await act(() => vi.advanceTimersByTime(560));
+    const chipRect = topicChip.getBoundingClientRect();
+    const barRect = mobileBar.getBoundingClientRect();
+    expect(Math.abs(chipRect.top - barRect.top)).toBeLessThan(10);
+    expect(chipRect.right).toBeLessThanOrEqual(barRect.left + 1);
 
-    await expect.element(page.getByRole("button", { name: "复制文字" })).not.toBeInTheDocument();
+    await userEvent.click(topicChip);
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(12);
   } finally {
     await page.viewport(previousViewport.width, previousViewport.height);
   }

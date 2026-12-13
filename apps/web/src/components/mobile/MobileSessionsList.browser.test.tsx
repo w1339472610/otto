@@ -339,3 +339,50 @@ it("expands the Working shelf by default and keeps it expanded when returning to
     .toHaveAttribute("aria-expanded", "true");
   await expect.element(main.getByText("Working chat")).toBeVisible();
 });
+
+it("keeps MobileSessionsList mounted and preserves filter and scroll position when returning from a thread", async () => {
+  await using _viewport = await withViewport(390, 844);
+  const threads = Array.from({ length: 18 }, (_, index) => ({
+    ...threadWithHistory(`thread-${index + 1}`, 1),
+    title: `Mobile session ${index + 1}`,
+  }));
+  using _environment = installFakeEnvironment(threads);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/?mode=sessions"] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  const main = page.getByRole("main");
+  const completedTab = main.getByRole("button", { name: "Completed 18" }).first();
+  await expect.element(completedTab).toBeVisible();
+  await userEvent.click(completedTab);
+  await expect.element(completedTab).toHaveAttribute("data-active", "true");
+
+  const scrollContainer = document.querySelector<HTMLElement>("[data-mobile-sessions-scroll]");
+  expect(scrollContainer).not.toBeNull();
+  const targetRow = main.getByText("Mobile session 14", { exact: true });
+  targetRow.element().scrollIntoView({ block: "center" });
+  scrollContainer!.dispatchEvent(new Event("scroll"));
+  expect(scrollContainer!.scrollTop).toBeGreaterThan(0);
+  const expectedScrollTop = scrollContainer!.scrollTop;
+
+  await userEvent.click(targetRow);
+  const backButton = page.getByRole("button", { name: "Back to chats" });
+  await expect.element(backButton).toBeVisible();
+
+  await userEvent.click(backButton);
+  await expect.element(page.getByRole("heading", { name: "Chats" })).toBeVisible();
+
+  const restoredScrollContainer = document.querySelector<HTMLElement>(
+    "[data-mobile-sessions-scroll]",
+  );
+  expect(restoredScrollContainer).toBe(scrollContainer);
+  expect(restoredScrollContainer?.scrollTop).toBe(expectedScrollTop);
+  await expect
+    .element(page.getByRole("button", { name: "Completed 18" }).first())
+    .toHaveAttribute("data-active", "true");
+});

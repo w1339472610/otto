@@ -262,8 +262,8 @@ export function SpaceScreen() {
           {space.environmentId === null ? (
             <View className="flex-1 justify-center px-6">
               <EmptyState
-                title={gt`No Otto server connected`}
-                detail={gt`Pair with your Mac or desktop Otto server over LAN or Tailscale to view Space.`}
+                title={gt`No Trima server connected`}
+                detail={gt`Pair with your Mac or desktop Trima server over LAN or Tailscale to view Space.`}
                 variant="plain"
               />
             </View>
@@ -278,7 +278,7 @@ export function SpaceScreen() {
                 detail={
                   query.trim()
                     ? gt`Try another keyword.`
-                    : gt`Assistants and channels from your Otto Space will appear here.`
+                    : gt`Assistants and channels from your Trima Space will appear here.`
                 }
                 variant="plain"
               />
@@ -341,24 +341,6 @@ export function SpaceScreen() {
                   }}
                 />
               ))}
-
-              {dismissedCount > 0 && query.trim().length === 0 ? (
-                <View className="items-center pt-5">
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => {
-                      clearUndoTimer();
-                      prefs.restoreAll(allRooms.map((room) => room.id));
-                      setUndoBanner(null);
-                    }}
-                    className="rounded-full border border-border bg-grouped-card px-4 py-2 active:opacity-75"
-                  >
-                    <Text className="text-[12.5px] font-t3-medium text-foreground-muted">
-                      {gt`Restore ${{ count: dismissedCount }} collapsed`}
-                    </Text>
-                  </Pressable>
-                </View>
-              ) : null}
             </View>
           )}
         </NativeScrollView>

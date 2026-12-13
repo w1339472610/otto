@@ -63,7 +63,7 @@ export class ThreadServerNotRunningError extends Schema.TaggedError<ThreadServer
 ) {
   override readonly [Runtime.errorReported] = false;
   override get message(): string {
-    return `No running Otto server uses ${this.baseDir}. Start Otto, then retry.`;
+    return `No running Trima server uses ${this.baseDir}. Start Trima, then retry.`;
   }
 }
 
@@ -74,7 +74,7 @@ export class ThreadServerUnreachableError extends Schema.TaggedError<ThreadServe
   override readonly [Runtime.errorReported] = false;
   override get message(): string {
     const reason = this.cause instanceof Error ? ` ${this.cause.message}` : "";
-    return `Could not reach the Otto server at ${this.origin}.${reason}`;
+    return `Could not reach the Trima server at ${this.origin}.${reason}`;
   }
 }
 
@@ -95,7 +95,7 @@ class ThreadToolMissingError extends Schema.TaggedError<ThreadToolMissingError>(
 ) {
   override readonly [Runtime.errorReported] = false;
   override get message(): string {
-    return `This Otto server has no ${this.tool} tool. Update Otto, then retry.`;
+    return `This Trima server has no ${this.tool} tool. Update Trima, then retry.`;
   }
 }
 
@@ -114,7 +114,7 @@ export class ThreadProjectNotFoundError extends Schema.TaggedError<ThreadProject
 ) {
   override readonly [Runtime.errorReported] = false;
   override get message(): string {
-    return `No Otto project matches '${this.identifier}'. Pass a project id or a path inside a project.`;
+    return `No Trima project matches '${this.identifier}'. Pass a project id or a path inside a project.`;
   }
 }
 
@@ -127,7 +127,7 @@ export class ThreadNeedsInputError extends Schema.TaggedError<ThreadNeedsInputEr
   override readonly [Runtime.errorExitCode] = 2;
 
   override get message(): string {
-    return `Thread ${this.threadId} is waiting for an answer. Open it in Otto to respond.`;
+    return `Thread ${this.threadId} is waiting for an answer. Open it in Trima to respond.`;
   }
 }
 

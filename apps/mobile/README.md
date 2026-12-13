@@ -1,4 +1,4 @@
-# Otto Mobile
+# Trima Mobile
 
 > [!NOTE]
 > To install the released app from the App Store or Google Play, see [Mobile app](../../docs/user/install.md#mobile-app). This guide covers building it from source.
@@ -10,9 +10,9 @@
 
 This app has three variants:
 
-- `development`: Expo dev client, installable side-by-side as `Otto Dev`
-- `preview`: persistent internal preview build, installable side-by-side as `Otto Preview`
-- `production`: store/release build as `Otto`
+- `development`: Expo dev client, installable side-by-side as `Trima Dev`
+- `preview`: persistent internal preview build, installable side-by-side as `Trima Preview`
+- `production`: store/release build as `Trima`
 
 Run commands from `apps/mobile`.
 

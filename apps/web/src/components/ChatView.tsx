@@ -3253,7 +3253,7 @@ export default function ChatView(props: ChatViewProps) {
         : serverConfig === null
           ? gt`Side chats are not ready yet. Try again in a moment.`
           : serverConfig.environment.capabilities.sideChats !== true
-            ? gt`Update this environment's Otto server to use side chats.`
+            ? gt`Update this environment's Trima server to use side chats.`
             : sideChatsOffered && !isServerThread
               ? gt`Side chats start after the first message.`
               : sideChat.available &&
@@ -3932,7 +3932,7 @@ export default function ChatView(props: ChatViewProps) {
                 type="button"
                 aria-label={gt`Back to chats`}
                 onClick={() => {
-                  void navigate({ to: "/", search: { mode: "sessions" } });
+                  void navigate({ to: "/", search: { mode: "sessions" }, resetScroll: false });
                 }}
                 className="mobile-glass-circle pointer-events-auto flex size-9 shrink-0 items-center justify-center rounded-full text-foreground transition-transform active:scale-95"
               >

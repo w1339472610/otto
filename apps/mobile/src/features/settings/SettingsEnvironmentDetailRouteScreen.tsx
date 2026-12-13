@@ -145,8 +145,8 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
         ? gt`Update ${{ environment: environment.environmentLabel }}?`
         : gt`Update environment?`,
       capabilities.serverSelfUpdate === "desktop-managed"
-        ? gt`Install ${{ product: "Otto" }} ${{ version: targetVersion }}. The desktop app will close and relaunch. Running threads may be interrupted.`
-        : gt`Install ${{ product: "Otto" }} ${{ version: targetVersion }}. The server will restart and reconnect. Running threads may be interrupted.`,
+        ? gt`Install ${{ product: "Trima" }} ${{ version: targetVersion }}. The desktop app will close and relaunch. Running threads may be interrupted.`
+        : gt`Install ${{ product: "Trima" }} ${{ version: targetVersion }}. The server will restart and reconnect. Running threads may be interrupted.`,
       [
         { text: gt`Cancel`, style: "cancel" },
         {
@@ -272,7 +272,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
               <>
                 <SettingsSection
                   // oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark
-                  title="Otto"
+                  title="Trima"
                 >
                   <View className="gap-1 p-4">
                     <Text className="text-base text-foreground">
@@ -314,7 +314,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       <Text className="text-sm text-foreground-muted">
                         {capabilities?.serverSelfUpdate === "desktop-managed"
                           ? gt`Update the desktop app on this machine.`
-                          : gt`Update and restart ${{ product: "Otto" }} on this machine.`}
+                          : gt`Update and restart ${{ product: "Trima" }} on this machine.`}
                       </Text>
                     ) : null}
                   </View>

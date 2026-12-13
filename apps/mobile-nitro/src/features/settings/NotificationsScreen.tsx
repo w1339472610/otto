@@ -147,7 +147,7 @@ export function NotificationsScreen() {
     }
     void alertOpenSettings(
       mNow(msg("Disable notifications")),
-      mNow(msg`Open system Settings to disable notifications for ${{ product: "Otto" }}.`),
+      mNow(msg`Open system Settings to disable notifications for ${{ product: "Trima" }}.`),
     );
   };
 
@@ -301,7 +301,7 @@ export function NotificationsScreen() {
                 void showAlert(
                   mNow(msg("Couldn't open Settings")),
                   mNow(
-                    msg`Open Android Settings, select ${{ product: "Otto" }}, then enable Live Updates in Notifications.`,
+                    msg`Open Android Settings, select ${{ product: "Trima" }}, then enable Live Updates in Notifications.`,
                   ),
                 );
               }

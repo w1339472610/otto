@@ -446,7 +446,7 @@ export function AgentDockSettings() {
 
       <SettingsSection title={gt`Agents & Channels in Dock`}>
         <div className="px-4 py-2.5 text-xs text-muted-foreground">
-          <T>Otto agents and channels. Each server has its own dock.</T>
+          <T>Trima agents and channels. Each server has its own dock.</T>
         </div>
         {sortedEntries.length === 0 ? (
           <div className="px-4 py-4 text-sm text-muted-foreground">

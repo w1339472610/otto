@@ -467,7 +467,7 @@ export function SourceControlProviderScreen() {
   );
 }
 
-/** Signs an environment in through a forge's own app, such as Otto for GitHub. */
+/** Signs an environment in through a forge's own app, such as Trima for GitHub. */
 function AppSignInRow(props: {
   readonly environment: SettingsTarget;
   readonly definition: SourceControlDefinition;

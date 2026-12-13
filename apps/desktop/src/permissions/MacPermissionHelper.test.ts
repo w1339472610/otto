@@ -59,7 +59,7 @@ vi.mock("electron", async () => {
   }
   return {
     app: {
-      getPath: () => "/Applications/Otto (Nightly).app/Contents/MacOS/Otto",
+      getPath: () => "/Applications/Trima (Nightly).app/Contents/MacOS/Trima",
     },
     nativeImage: { createFromPath: mocks.createFromPath },
     BrowserWindow: class extends MockWindow {},

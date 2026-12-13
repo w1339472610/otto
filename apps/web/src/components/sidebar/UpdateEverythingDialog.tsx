@@ -167,7 +167,7 @@ function UpdateEverythingDialogContent({
             ) : (
               <>
                 {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-                Otto <span className="font-mono text-xs">{version}</span>
+                Trima <span className="font-mono text-xs">{version}</span>
               </>
             )}
             {version !== null && providerCount > 0 ? " · " : null}
@@ -208,7 +208,7 @@ function UpdateEverythingDialogContent({
                     <T>Machine</T>
                   </span>
                   {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-                  <span role="columnheader">Otto</span>
+                  <span role="columnheader">Trima</span>
                   <span role="columnheader">
                     <T>Providers</T>
                   </span>

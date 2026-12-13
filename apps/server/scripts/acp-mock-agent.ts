@@ -1380,9 +1380,9 @@ const program = Effect.gen(function* () {
             rawInput: { variant: "WebFetch", url: "https://t3.codes" },
             rawOutput: {
               type: "WebFetch",
-              Content: { url: "https://t3.codes", content: "Otto page" },
+              Content: { url: "https://t3.codes", content: "Trima page" },
             },
-            content: [{ type: "content", content: { type: "text", text: "Otto page" } }],
+            content: [{ type: "content", content: { type: "text", text: "Trima page" } }],
           },
           {
             sessionUpdate: "tool_call_update",

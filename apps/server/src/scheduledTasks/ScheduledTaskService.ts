@@ -4,6 +4,7 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
   ScheduledTask,
+  ScheduledTaskDelivery,
   ScheduledTaskError,
   ScheduledTaskId,
   ThreadId,
@@ -211,6 +212,7 @@ const decodeWorkspaceStrategyJson = Schema.decodeUnknownEffect(
 const decodeModelSelectionJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ScheduledTask.fields.modelSelection),
 );
+const decodeDeliveryJson = Schema.decodeUnknownOption(Schema.fromJsonString(ScheduledTaskDelivery));
 const HeadersJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const MissingFieldsJson = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodeHeadersJson = Schema.decodeUnknownOption(HeadersJson);
@@ -255,6 +257,7 @@ interface ScheduledTaskRow {
   readonly run_count: number;
   readonly webhook_token: string | null;
   readonly webhook_secret: string | null;
+  readonly delivery_json?: string | null;
 }
 
 interface WebhookDeliveryRow {
@@ -275,10 +278,22 @@ interface WebhookDeliveryRow {
   readonly error: string | null;
 }
 
+export type ScheduledTaskResultDeliverer = (input: {
+  readonly title: string;
+  readonly text: string;
+  readonly mode: "assistant" | "channel";
+  readonly assistantId?: string | undefined;
+  readonly channelId?: string | undefined;
+  readonly syncFeishu?: boolean | undefined;
+}) => Effect.Effect<void>;
+
 export class ScheduledTaskService extends Context.Service<
   ScheduledTaskService,
   {
     readonly list: () => Effect.Effect<ScheduledTaskListResult, ScheduledTaskError>;
+    readonly registerResultDeliverer?: (
+      deliverer: ScheduledTaskResultDeliverer,
+    ) => Effect.Effect<void>;
     readonly subscribeList: () => Stream.Stream<ScheduledTaskListResult, ScheduledTaskError>;
     readonly upsert: (
       input: ScheduledTaskUpsertInput,
@@ -424,6 +439,10 @@ const decodeRow = Effect.fnUntraced(
     const webhook = schedule.type === "webhook" ? webhookEndpoint(row, origin) : undefined;
     const workspaceStrategy = yield* decodeWorkspaceStrategyJson(row.workspace_strategy_json);
     const modelSelection = yield* decodeModelSelectionJson(row.model_selection_json);
+    const delivery =
+      row.delivery_json == null
+        ? undefined
+        : Option.getOrUndefined(decodeDeliveryJson(row.delivery_json));
     return yield* decodeTask({
       id: row.task_id,
       title: row.title,
@@ -447,6 +466,7 @@ const decodeRow = Effect.fnUntraced(
       lastRunError: row.last_run_error,
       runCount: row.run_count,
       ...(webhook === undefined ? {} : { webhook }),
+      ...(delivery === undefined ? {} : { delivery }),
     });
   },
   (effect, row, _origin?) =>
@@ -509,6 +529,7 @@ export const layer = Layer.effect(
     const scheduler = yield* Scheduler.Scheduler;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+    const resultDelivererRef = yield* Ref.make<ScheduledTaskResultDeliverer | null>(null);
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
     // since stopped being a repository, still carry a worktree strategy. Selected tracked
@@ -585,7 +606,8 @@ export const layer = Layer.effect(
         last_run_error,
         run_count,
         webhook_token,
-        webhook_secret
+        webhook_secret,
+        delivery_json
       FROM scheduled_tasks
       -- Not updated_at: toggles, runs and edits rewrite it, and clients render
       -- this order as-is, so rows would move under the pointer.
@@ -627,7 +649,8 @@ export const layer = Layer.effect(
         last_run_error,
         run_count,
         webhook_token,
-        webhook_secret
+        webhook_secret,
+        delivery_json
       FROM scheduled_tasks
       WHERE task_id = ${id}
     `.pipe(NodeSqliteClient.readOnly);
@@ -707,7 +730,8 @@ export const layer = Layer.effect(
           last_run_error,
           run_count,
           webhook_token,
-          webhook_secret
+          webhook_secret,
+          delivery_json
         )
         SELECT
           ${task.id},
@@ -732,7 +756,8 @@ export const layer = Layer.effect(
           ${task.lastRunError},
           ${task.runCount},
           ${webhook.token},
-          ${webhook.secret}
+          ${webhook.secret},
+          ${task.delivery ? JSON.stringify(task.delivery) : null}
         WHERE ${requireExisting ? 0 : 1} = 1
            OR EXISTS (SELECT 1 FROM scheduled_tasks WHERE task_id = ${task.id})
         ON CONFLICT (task_id)
@@ -773,6 +798,7 @@ export const layer = Layer.effect(
             WHEN excluded.webhook_token IS NULL THEN NULL
             ELSE COALESCE(scheduled_tasks.webhook_token, excluded.webhook_token)
           END,
+          delivery_json = excluded.delivery_json,
           webhook_secret = CASE
             WHEN ${webhook.secretChanged ? 1 : 0} = 1 THEN excluded.webhook_secret
             ELSE scheduled_tasks.webhook_secret
@@ -980,6 +1006,37 @@ export const layer = Layer.effect(
         `;
       if (run.status === "completed") {
         const cleared = yield* clearHeldWarning();
+        const deliverer = yield* Ref.get(resultDelivererRef);
+        const completedTask = deliverer
+          ? yield* findTask(taskId).pipe(Effect.orElseSucceed(() => null))
+          : null;
+        if (
+          deliverer &&
+          completedTask?.delivery &&
+          (completedTask.delivery.mode === "assistant" || completedTask.delivery.mode === "channel")
+        ) {
+          const { messages: runMessages } = yield* threadManagement.getProjectThreadRecords(
+            thread,
+            ["messages"],
+            {},
+          );
+          const assistantReply = [...runMessages]
+            .reverse()
+            .find(
+              (msg) =>
+                msg.role === "assistant" && msg.runId === run.id && msg.text.trim().length > 0,
+            );
+          const resultText =
+            assistantReply?.text.trim() || `「${completedTask.title}」已执行完成。`;
+          yield* deliverer({
+            title: completedTask.title,
+            text: resultText,
+            mode: completedTask.delivery.mode,
+            assistantId: completedTask.delivery.assistantId,
+            channelId: completedTask.delivery.channelId,
+            syncFeishu: completedTask.delivery.syncFeishu,
+          }).pipe(Effect.ignore);
+        }
         const removed = yield* sql`
           DELETE FROM scheduled_tasks
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
@@ -1748,6 +1805,7 @@ export const layer = Layer.effect(
         lastRunStatus: existingTask?.lastRunStatus ?? "never",
         lastRunError: existingTask?.lastRunError ?? null,
         runCount: existingTask?.runCount ?? 0,
+        delivery: input.delivery === undefined ? (existingTask?.delivery ?? null) : input.delivery,
       };
       yield* saveTask(
         task,
@@ -2823,6 +2881,7 @@ export const layer = Layer.effect(
 
     return ScheduledTaskService.of({
       list,
+      registerResultDeliverer: (deliverer) => Ref.set(resultDelivererRef, deliverer),
       subscribeList,
       upsert,
       setEnabled,

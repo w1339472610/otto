@@ -121,7 +121,7 @@ export function urlMenuItems(url: string | null, resolve: MessageResolver, media
               libraryKind === "video" ? resolve(msg("Save video")) : resolve(msg("Save image")),
             icon: "tray.and.arrow.down",
             onPress: () => {
-              const folder = libraryKind === "video" ? "Movies/Otto" : "Pictures/Otto";
+              const folder = libraryKind === "video" ? "Movies/Trima" : "Pictures/Trima";
               const toastMessage =
                 Platform.OS === "android" ? resolve(msg`Saved to ${{ folder }}`) : "";
               void saveToMediaLibrary(url, mimeType, media.name, toastMessage).then(

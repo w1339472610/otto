@@ -1877,7 +1877,7 @@ function ThreadAutomationMessageRow(props: {
   );
 }
 
-/** Leads with why Otto compacted, when it did so without being asked. */
+/** Leads with why Trima compacted, when it did so without being asked. */
 function compactionLabel(
   label: string,
   title: string | undefined,
@@ -2474,7 +2474,7 @@ function renderFeedEntry(
         >
           {presentation.attribution === "t3code" ? (
             <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted opacity-60">
-              {m(msg("Sent by Otto"))}
+              {m(msg("Sent by Trima"))}
             </Text>
           ) : null}
           {presentation.guestName !== undefined ? (

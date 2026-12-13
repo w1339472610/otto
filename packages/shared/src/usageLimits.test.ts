@@ -1933,7 +1933,7 @@ describe("external usage settings", () => {
     expect(collectLimitNotices(presentations)).toEqual(["Host · codex: Could not read limits."]);
   });
 
-  it("names the providers a hub lists when it has no account Otto reads", () => {
+  it("names the providers a hub lists when it has no account Trima reads", () => {
     const hub = (unreadProviders?: readonly string[]) =>
       new Map([
         [

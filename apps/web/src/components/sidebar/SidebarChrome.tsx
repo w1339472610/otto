@@ -45,6 +45,7 @@ import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
+import { SidebarScheduledTasksButton } from "../scheduledTasks/SidebarScheduledTasksButton";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -501,7 +502,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
       )}
       {extraUtility}
       <SidebarThreadUndoNotice />
-      <SidebarUpdatePill />
+      <div className="ml-auto flex min-w-0 items-center gap-1">
+        <SidebarScheduledTasksButton />
+        <SidebarUpdatePill />
+      </div>
     </SidebarMenu>
   );
 });

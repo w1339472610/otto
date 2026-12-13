@@ -527,7 +527,7 @@ export function SettingsScreen() {
         title={
           showsBrandHeader
             ? // oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark
-              { text: "Otto", brand: true }
+              { text: "Trima", brand: true }
             : { text: m(msg("Settings")) }
         }
         search={{ placeholder: m(msg("Search settings")), onChange: setQuery }}

@@ -45,7 +45,7 @@ it.effect.each(["openai", "xai"] as const)("sends only to %s using its own saved
         .transcribe(provider, pcm, {
           ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
           speechLanguage: "en",
-          speechCustomWords: ["Otto", ...words].map((term) => ({ term, aliases: [] })),
+          speechCustomWords: ["Trima", ...words].map((term) => ({ term, aliases: [] })),
           speechHints: ["Server"],
         })
         .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
@@ -71,7 +71,7 @@ it.effect.each(["openai", "xai"] as const)("sends only to %s using its own saved
     );
     expect(form.getAll(provider === "openai" ? "keywords[]" : "keyterm")).toEqual([
       "Server",
-      "Otto",
+      "Trima",
       ...words.slice(0, 98),
     ]);
     expect(form.get(provider === "openai" ? "languages[]" : "language")).toBe("en");

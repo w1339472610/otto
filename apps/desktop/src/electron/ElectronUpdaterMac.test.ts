@@ -38,7 +38,7 @@ vi.hoisted(() => {
   electronModule.exports = {
     app: {
       getVersion: () => "0.1.13",
-      getName: () => "Otto (Beta)",
+      getName: () => "Trima (Beta)",
       isPackaged: true,
       quit: () => undefined,
       once: () => undefined,
@@ -58,17 +58,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       () =>
         Effect.gen(function* () {
           const tempRoot = NodeFS.mkdtempSync(
-            NodePath.join(NodeOS.tmpdir(), "otto-mac-updater-test-"),
+            NodePath.join(NodeOS.tmpdir(), "trima-mac-updater-test-"),
           );
           const appsDir = NodePath.join(tempRoot, "Applications");
-          const currentApp = NodePath.join(appsDir, "Otto (Beta).app");
-          const currentExec = NodePath.join(currentApp, "Contents", "MacOS", "Otto (Beta)");
+          const currentApp = NodePath.join(appsDir, "Trima (Beta).app");
+          const currentExec = NodePath.join(currentApp, "Contents", "MacOS", "Trima (Beta)");
           NodeFS.mkdirSync(NodePath.dirname(currentExec), { recursive: true });
           NodeFS.writeFileSync(currentExec, "#!/bin/sh\n");
 
           // Build a real macOS zip archive containing a valid staged .app bundle.
           const zipSrcDir = NodePath.join(tempRoot, "zip-src");
-          const stagedApp = NodePath.join(zipSrcDir, "Otto (Beta).app");
+          const stagedApp = NodePath.join(zipSrcDir, "Trima (Beta).app");
           NodeFS.mkdirSync(NodePath.join(stagedApp, "Contents", "MacOS"), { recursive: true });
           NodeFS.mkdirSync(NodePath.join(stagedApp, "Contents", "Resources"), { recursive: true });
           NodeFS.writeFileSync(
@@ -80,10 +80,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
             "0.1.14",
           );
           NodeFS.writeFileSync(
-            NodePath.join(stagedApp, "Contents", "MacOS", "Otto (Beta)"),
+            NodePath.join(stagedApp, "Contents", "MacOS", "Trima (Beta)"),
             "#!/bin/sh\n",
           );
-          const zipPath = NodePath.join(tempRoot, "Otto-0.1.14-arm64.zip");
+          const zipPath = NodePath.join(tempRoot, "Trima-0.1.14-arm64.zip");
           NodeChildProcess.execFileSync("/usr/bin/ditto", [
             "-c",
             "-k",

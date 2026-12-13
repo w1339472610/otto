@@ -21,7 +21,7 @@ export function MobileBottomSheet(props: {
             {...drag.props}
             style={drag.style}
             data-mobile-bottom-sheet=""
-            className="mobile-bottom-sheet scrollbar-gutter-both relative max-h-[80dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-4xl px-2.5 pt-2.5 text-foreground outline-none transition-transform duration-250 ease-out will-change-transform data-ending-style:translate-y-full data-starting-style:translate-y-full"
+            className="mobile-bottom-sheet scrollbar-gutter-both relative max-h-[80dvh] w-full max-w-md select-none overflow-y-auto overscroll-contain rounded-4xl px-2.5 pt-2.5 text-foreground outline-none transition-transform duration-250 ease-out will-change-transform [-webkit-touch-callout:none] data-ending-style:translate-y-full data-starting-style:translate-y-full"
           >
             <div className="mx-auto mb-2.5 h-1 w-9 rounded-full bg-foreground/20" aria-hidden />
             <Dialog.Title className="px-4 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">

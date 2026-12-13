@@ -116,6 +116,11 @@
     backdrop-filter: blur(22px) saturate(180%);
     -webkit-backdrop-filter: blur(22px) saturate(180%);
     margin-top: 8px;
+    scrollbar-width: none;
+  }
+
+  .mobile-sticky-filter-tabs::-webkit-scrollbar {
+    display: none;
   }
 
   .mobile-glass-search,

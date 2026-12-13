@@ -5,21 +5,21 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-const DEFAULT_REPO = "w1339472610/otto";
+const DEFAULT_REPO = "w1339472610/trima";
 const scriptDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const repoRoot = NodePath.resolve(scriptDir, "..");
 
 function printHelp() {
-  console.log(`Usage: node scripts/release-otto-mac.mjs [options]
+  console.log(`Usage: node scripts/release-trima-mac.mjs [options]
 
-Build a macOS Otto package with GitHub auto-update feed baked in and publish
+Build a macOS Trima package with GitHub auto-update feed baked in and publish
 its release assets (.zip, .dmg, .blockmap, latest/beta/nightly-mac.yml) to GitHub Releases.
 
 Options:
   --repo <owner/repo>     GitHub releases repository (default: $T3CODE_DESKTOP_UPDATE_REPOSITORY or ${DEFAULT_REPO})
   --version <x.y.z>       App version to build/publish (default: apps/desktop/package.json version)
   --arch <arm64|x64>      Target macOS architecture (default: host arch)
-  --output-dir <dir>      Output directory for built artifacts (default: release/otto-mac-<version>-<arch>)
+  --output-dir <dir>      Output directory for built artifacts (default: release/trima-mac-<version>-<arch>)
   --notes <text>          Release notes text
   --notes-file <path>     Path to a markdown file for release notes
   --signed                Pass --signed to build-desktop-artifact.ts
@@ -100,7 +100,7 @@ function parseArgs(argv) {
 
   opts.outputDir = NodePath.resolve(
     repoRoot,
-    opts.outputDir || NodePath.join("release", `otto-mac-${opts.version}-${opts.arch}`),
+    opts.outputDir || NodePath.join("release", `trima-mac-${opts.version}-${opts.arch}`),
   );
 
   return opts;
@@ -174,8 +174,8 @@ async function publishWithGitHubApi({
       body: JSON.stringify({
         tag_name: tag,
         target_commitish: targetCommit,
-        name: `Otto ${version}`,
-        body: notes || `Otto ${version}`,
+        name: `Trima ${version}`,
+        body: notes || `Trima ${version}`,
         draft,
         prerelease,
       }),
@@ -232,7 +232,7 @@ async function publishWithGitHubApi({
     }
   }
 
-  console.log(`\nPublished Otto ${version} to ${release.html_url}`);
+  console.log(`\nPublished Trima ${version} to ${release.html_url}`);
 }
 
 function resolveGhBinary() {
@@ -279,9 +279,9 @@ function publishWithGhCli({
     "--repo",
     repo,
     "--title",
-    `Otto ${version}`,
+    `Trima ${version}`,
     "--notes",
-    notes || `Otto ${version}`,
+    notes || `Trima ${version}`,
     ...(draft ? ["--draft"] : []),
     ...(prerelease ? ["--prerelease"] : []),
     ...assets,
@@ -302,7 +302,7 @@ async function main() {
   if (!opts.skipBuild) {
     NodeFS.mkdirSync(opts.outputDir, { recursive: true });
     console.log(
-      `Building Otto ${opts.version} (mac/${opts.arch}) with update repo ${opts.repo}...`,
+      `Building Trima ${opts.version} (mac/${opts.arch}) with update repo ${opts.repo}...`,
     );
     const buildArgs = [
       "scripts/build-desktop-artifact.ts",
@@ -389,7 +389,7 @@ async function main() {
   console.log(
     `\nNo GITHUB_TOKEN / GH_TOKEN or gh CLI found; skipping automatic upload.\n` +
       `To publish automatically, re-run with:\n` +
-      `  GITHUB_TOKEN=<your_token> node scripts/release-otto-mac.mjs --repo ${opts.repo} --version ${opts.version} --arch ${opts.arch} --output-dir "${opts.outputDir}" --skip-build\n` +
+      `  GITHUB_TOKEN=<your_token> node scripts/release-trima-mac.mjs --repo ${opts.repo} --version ${opts.version} --arch ${opts.arch} --output-dir "${opts.outputDir}" --skip-build\n` +
       `Or upload the files above manually at:\n` +
       `  https://github.com/${opts.repo}/releases/new?tag=${encodeURIComponent(tag)}`,
   );

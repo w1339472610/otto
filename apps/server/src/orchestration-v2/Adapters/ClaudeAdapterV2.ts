@@ -2611,7 +2611,7 @@ const subagentDeviceInstructions: HookCallback = () =>
   });
 
 const CLAUDE_BOT_TOOL_SEARCH_INSTRUCTIONS =
-  "Otto space/note tools (`notes_read`, `notes_add`, `notes_fix`, `notes_consolidate`, `rules_add`, `rules_remove`, `chat_reply`, `chat_channels`, `chat_post`, `chat_start_task`, `chat_tell_task`, `chat_archive_task`, `chat_tasks`, `chat_history`, `chat_search`, `chat_card`, `chat_routines`, `chat_save_routine`) live on `t3-code` (`mcp__t3-code__<name>`). If deferred, load them via `ToolSearch` (e.g. `select:mcp__t3-code__notes_read,mcp__t3-code__notes_add,mcp__t3-code__notes_fix,mcp__t3-code__notes_consolidate`).";
+  "Trima space/note tools (`notes_read`, `notes_add`, `notes_fix`, `notes_consolidate`, `rules_add`, `rules_remove`, `chat_reply`, `chat_channels`, `chat_post`, `chat_start_task`, `chat_tell_task`, `chat_archive_task`, `chat_tasks`, `chat_history`, `chat_search`, `chat_card`, `chat_routines`, `chat_save_routine`) live on `t3-code` (`mcp__t3-code__<name>`). If deferred, load them via `ToolSearch` (e.g. `select:mcp__t3-code__notes_read,mcp__t3-code__notes_add,mcp__t3-code__notes_fix,mcp__t3-code__notes_consolidate`).";
 
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
@@ -5117,7 +5117,7 @@ export function permissionResultFromDecision(input: {
   readonly toolUseID: string;
   readonly suggestions?: Parameters<CanUseTool>[2]["suggestions"];
   readonly feedback?: string;
-  /** Under an administrator's ceiling, Otto's mode is the only one; Claude cannot switch it. */
+  /** Under an administrator's ceiling, Trima's mode is the only one; Claude cannot switch it. */
   readonly managedCeiling?: boolean;
 }): PermissionResult {
   if (input.decision === "accept" || input.decision === "acceptForSession") {
@@ -6414,7 +6414,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             : session.gatewaySignInRequired(server),
         ),
       );
-  // `onElicitation` shows Otto's own requests and passes on the person's answer to each.
+  // `onElicitation` shows Trima's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
@@ -12060,7 +12060,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               failure: makeProviderFailure({
                 class: "provider_error",
                 code: "claude_mod_ui_unsupported",
-                message: `The Claude Code mod "${focusedPlugin}" is waiting for input in its terminal pane, which Otto cannot show. Disable the mod for sessions run from Otto, or run the task in the Claude Code terminal.`,
+                message: `The Claude Code mod "${focusedPlugin}" is waiting for input in its terminal pane, which Trima cannot show. Disable the mod for sessions run from Trima, or run the task in the Claude Code terminal.`,
               }),
             });
             // Closing ends the CLI process and abandons the held tool call
@@ -14031,7 +14031,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? yield* mcpSessions.findApprovalRequest(context.input.threadId, request.message)
               : undefined;
           const grantKey = `${request.serverName}\u0000${request.message}`;
-          // Otto asks only when a person has to answer, so its own request is never answered
+          // Trima asks only when a person has to answer, so its own request is never answered
           // from an earlier answer and offers none to remember.
           if (
             ownRequest === undefined &&
@@ -14054,7 +14054,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             nativeRequestId,
             requestKind: "mcp-elicitation",
             prompt: request.message,
-            // Otto asking is the app itself, so there is no other app to name.
+            // Trima asking is the app itself, so there is no other app to name.
             ...(ownRequest === undefined
               ? { appName: request.displayName ?? request.title ?? request.serverName }
               : { pushHooks: ownRequest.pushHooks }),
@@ -14133,7 +14133,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               runtimeRequest: { ...artifacts.request, status: "cancelled", resolvedAt: now },
             });
           }
-          // The person's answer in the app is what Otto's own request goes by, so it is
+          // The person's answer in the app is what Trima's own request goes by, so it is
           // left with the request before the CLI carries a reply back.
           if (ownRequest !== undefined) {
             yield* mcpSessions.answerApprovalRequests(

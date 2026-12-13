@@ -50,7 +50,7 @@ import {
   WifiOffIcon,
   XIcon,
 } from "lucide-react";
-import { useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -130,10 +130,17 @@ function MobileShelfHeader(props: {
   );
 }
 
-export function MobileSessionsList() {
+export function MobileSessionsList(props?: {
+  readonly background?: boolean;
+  readonly hidden?: boolean;
+}) {
+  const background = props?.background ?? false;
+  const hidden = props?.hidden ?? false;
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const savedScrollTopRef = useRef(0);
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const delegatedUnderParent = useDelegatedUnderParent();
@@ -604,13 +611,25 @@ export function MobileSessionsList() {
     setMobileDockStatus({ sessionsWorking: hasWorking });
   }, [hasWorking]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores scrollTop after display:none hides and reveals the kept-alive list
+  useLayoutEffect(() => {
+    if (hidden) return;
+    const container = scrollContainerRef.current;
+    if (container !== null && container.scrollTop !== savedScrollTopRef.current) {
+      container.scrollTop = savedScrollTopRef.current;
+    }
+  }, [hidden]);
+
   const primaryEnv =
     selectedEnvironment ??
     enabledEnvironments.find((environment) => environment.environmentId === primaryEnvironmentId) ??
     enabledEnvironments[0];
 
   return (
-    <SidebarInset className="h-dvh! min-h-0! overflow-hidden">
+    <SidebarInset
+      className={cn("h-dvh! min-h-0! overflow-hidden", hidden && "hidden")}
+      inert={background || hidden}
+    >
       <div className="relative flex h-dvh min-h-0 flex-1 flex-col bg-background text-foreground">
         <header className="mobile-floating-top pointer-events-none sticky top-0 z-20 shrink-0 px-4 pb-2">
           <div className="pointer-events-auto flex items-center justify-between gap-2.5">
@@ -778,8 +797,13 @@ export function MobileSessionsList() {
         </header>
 
         <div
+          ref={scrollContainerRef}
+          data-mobile-sessions-scroll=""
           className="mobile-dock-spacer min-h-0 flex-1 overflow-y-auto"
-          onScroll={() => {
+          onScroll={(event) => {
+            if (!hidden) {
+              savedScrollTopRef.current = event.currentTarget.scrollTop;
+            }
             if (openSwipeKey !== null) setOpenSwipeKey(null);
           }}
         >

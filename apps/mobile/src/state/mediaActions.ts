@@ -175,7 +175,7 @@ export function useMediaActions(
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       // The menu or viewer stays as it was, so Android says where the file went.
       if (Platform.OS === "android") {
-        const folder = libraryKind === "video" ? "Movies/Otto" : "Pictures/Otto";
+        const folder = libraryKind === "video" ? "Movies/Trima" : "Pictures/Trima";
         ToastAndroid.show(gt`Saved to ${{ folder }}`, ToastAndroid.SHORT);
       }
     });

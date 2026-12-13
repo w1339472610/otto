@@ -1111,7 +1111,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         ),
       ).toEqual([]);
 
-      // A remote added outside Otto shows on the next read.
+      // A remote added outside Trima shows on the next read.
       yield* runGit(repoDir, [
         "remote",
         "add",

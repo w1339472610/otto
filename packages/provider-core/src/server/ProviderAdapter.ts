@@ -70,7 +70,7 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   sandboxPolicy: Schema.optional(Schema.Unknown),
   /**
    * The administrator's ceiling, when a managed policy sets one. `runtimeMode` is already under
-   * it; adapters use it to refuse native mode choices a user makes beside Otto's own.
+   * it; adapters use it to refuse native mode choices a user makes beside Trima's own.
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
@@ -606,7 +606,7 @@ export interface ProviderAdapterV2TurnInput {
   readonly inlineContextLength?: number;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
-  /** Otto space assistant protocol instructions, populated for `bot:` threads. */
+  /** Trima space assistant protocol instructions, populated for `bot:` threads. */
   readonly botInstructions?: string;
   readonly appContext?: ReadonlyArray<{
     readonly key: string;

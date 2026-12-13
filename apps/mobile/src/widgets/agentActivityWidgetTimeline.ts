@@ -93,7 +93,7 @@ export function agentActivityWidgetTimeline(
     const props: AgentActivityProps = {
       text: agentActivityText(0, resolve),
       // oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark
-      title: "Otto",
+      title: "Trima",
       subtitle:
         source.kind === "signed-out"
           ? resolve(msg`Sign in to ${{ product: "T3 Connect" }} to see agents`)

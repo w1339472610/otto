@@ -606,13 +606,13 @@ export function MemorySubpage(props: {
         <div className="mx-pro-item">
           <div className="mx-botset-pro-row">
             <div className="mx-botset-pro-info">
-              <div className="mx-botset-pro-title">开启 Otto 跨会话记忆</div>
+              <div className="mx-botset-pro-title">开启 Trima 跨会话记忆</div>
               <div className="mx-botset-pro-desc">以一行一条事实持久化保存，跨会话与跨模型共用</div>
             </div>
             <button
               type="button"
               role="switch"
-              aria-label="开启 Otto 跨会话记忆"
+              aria-label="开启 Trima 跨会话记忆"
               aria-checked={props.memoryEnabled}
               disabled={props.savingMemorySetting}
               className="mx-botset-switch"

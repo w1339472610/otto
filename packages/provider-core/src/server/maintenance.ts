@@ -17,9 +17,9 @@ export interface ProviderMaintenanceCapabilities {
   readonly compareVersions?: (current: string, latest: string) => number;
   /** Resolved executable path for advisories when no update command is proven. */
   readonly installPath?: string;
-  /** Displayed for manual updates; never executed by Otto. */
+  /** Displayed for manual updates; never executed by Trima. */
   readonly manualCommand?: string;
-  /** Updates a runtime Otto installed itself, used when there is no `update` command. */
+  /** Updates a runtime Trima installed itself, used when there is no `update` command. */
   readonly managedUpdate?: ProviderMaintenanceManagedAction;
 }
 

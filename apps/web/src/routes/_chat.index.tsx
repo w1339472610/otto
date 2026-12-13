@@ -10,7 +10,6 @@ import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
 import { HostedEmptyState } from "../components/HostedEmptyState";
-import { MobileSessionsList } from "../components/mobile/MobileSessionsList";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { SidebarInset, useSidebarMobile } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
@@ -48,8 +47,9 @@ function ChatIndexRouteView() {
     if (shouldRedirectToSpace) return null;
   }
 
+  // The _chat layout owns MobileSessionsList so navigating to/from a thread keeps it mounted.
   if (isMobile) {
-    return <MobileSessionsList />;
+    return null;
   }
 
   return <IndexDraftLanding />;

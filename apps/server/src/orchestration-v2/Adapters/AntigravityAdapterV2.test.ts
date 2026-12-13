@@ -901,11 +901,11 @@ describe("AntigravityAdapterV2 silent prompts", () => {
                       sessionId: "mock-session-1",
                       update: {
                         sessionUpdate: "agent_message_chunk",
-                        content: { type: "text", text: "The README describes Otto." },
+                        content: { type: "text", text: "The README describes Trima." },
                       },
                     }),
                   );
-                  appendStep(15, 3, "The README describes Otto.");
+                  appendStep(15, 3, "The README describes Trima.");
                   yield* Deferred.succeed(replied, undefined);
                   return yield* Fiber.join(fiber);
                 }),

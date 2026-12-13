@@ -443,9 +443,9 @@ it("names a duplicated theme in the UI language", async () => {
     { locale: "de" },
   );
 
-  await page.getByRole("button", { name: "Otto duplizieren" }).click();
+  await page.getByRole("button", { name: "Trima duplizieren" }).click();
 
-  expect(useThemeEditorStore.getState().session?.seedName).toBe("Otto Kopie");
+  expect(useThemeEditorStore.getState().session?.seedName).toBe("Trima Kopie");
 });
 
 it.each(["failed read", "batch install"])(

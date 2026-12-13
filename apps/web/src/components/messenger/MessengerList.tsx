@@ -422,7 +422,7 @@ export function MessengerList(props: {
     (runningItems.length > 0 || snoozedItems.length > 0 || settledItems.length > 0);
 
   return (
-    <aside className="mx-v2-side" aria-label="Otto 列表">
+    <aside className="mx-v2-side" aria-label="Trima 列表">
       <div className="mx-v2-fixed-top">
         <div className="mx-v2-search-row">
           <SidebarSearchField>

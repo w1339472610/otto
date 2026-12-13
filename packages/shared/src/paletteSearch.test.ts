@@ -219,11 +219,11 @@ describe("scoreThreadSearch", () => {
       ])[0],
     ).toBe("T3 Connect Tunnel Lifecycle Review");
     expect(
-      rankTitles("otto", [
+      rankTitles("trima", [
         thread("Fix sidebar lag", { ...busy, projectTitle: "t3code", branch: "t3code/sidebar" }),
-        thread("Otto vs Gemini Token Volume", { projectTitle: "slophouse" }),
+        thread("Trima vs Gemini Token Volume", { projectTitle: "slophouse" }),
       ])[0],
-    ).toBe("Otto vs Gemini Token Volume");
+    ).toBe("Trima vs Gemini Token Volume");
   });
 
   it("matches pull request numbers, branches, and projects with every token somewhere", () => {

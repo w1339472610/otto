@@ -34,7 +34,7 @@ import {
   Undo2Icon,
   XIcon,
 } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import ChatMarkdown from "~/components/ChatMarkdown";
@@ -570,26 +570,6 @@ function WorkLine(props: {
 }
 
 export { TASK_WORDS };
-
-const TOUCH_TAP_SLOP_SQUARED = 64;
-const MESSAGE_LONG_PRESS_MS = 500;
-const MESSAGE_TAP_INTERACTIVE_SELECTOR = [
-  "a",
-  "button",
-  "input",
-  "select",
-  "textarea",
-  "iframe",
-  "[aria-haspopup]",
-  "[contenteditable='true']",
-  "[role='button']",
-  "[role='menuitem']",
-  "[role='option']",
-].join(", ");
-
-function isInteractiveMessageTapTarget(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest(MESSAGE_TAP_INTERACTIVE_SELECTOR) !== null;
-}
 
 function TaskMirrorCard(props: {
   readonly space: MxSpace;
@@ -1904,6 +1884,78 @@ function HoverBar(props: {
   );
 }
 
+function MobileMessageActionBar(props: {
+  readonly space: MxSpace;
+  readonly message: MxMessage;
+  readonly inThread: boolean;
+  readonly hasThread: boolean;
+  readonly actions: MxActions;
+  readonly onOpenSheet: () => void;
+  readonly onMentionAssistant?: ((assistantId: string) => void) | undefined;
+}) {
+  const { space, message, actions } = props;
+  const flash = useFlash();
+  const task = message.task;
+  const room = space.rooms.find((candidate) => candidate.id === message.roomId);
+  const shareText =
+    message.text.trim() !== "" ? message.text.trim() : task !== undefined ? task.title : "";
+  const canReply =
+    !props.inThread &&
+    !props.hasThread &&
+    message.kind !== "dispatch" &&
+    message.kind !== "task-mirror";
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(shareText);
+    } catch {
+      flash("复制失败");
+      return;
+    }
+    flash("已复制文字");
+  };
+
+  return (
+    <div className="mx-mobile-acts">
+      {shareText !== "" ? (
+        <button
+          type="button"
+          className="mx-mobile-act-btn"
+          aria-label="复制消息"
+          onClick={() => {
+            void copy();
+          }}
+        >
+          <CopyIcon />
+        </button>
+      ) : null}
+      {canReply ? (
+        <button
+          type="button"
+          className="mx-mobile-act-btn"
+          aria-label="回复消息"
+          onClick={() => {
+            actions.replyTo(message.roomId, message.seq);
+            if (room?.kind !== "dm" && message.by !== ME && message.by !== HOST) {
+              props.onMentionAssistant?.(message.by);
+            }
+          }}
+        >
+          <ReplyIcon />
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="mx-mobile-act-btn"
+        aria-label="更多操作"
+        onClick={props.onOpenSheet}
+      >
+        <MoreHorizontalIcon />
+      </button>
+    </div>
+  );
+}
+
 function MobileMessageActionSheet(props: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
@@ -2227,18 +2279,6 @@ export function MessageItem(props: MessageItemProps) {
   const rootTask = props.rootTask;
   const projects = useProjects();
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
-  const touchPressRef = useRef<{
-    readonly x: number;
-    readonly y: number;
-    readonly target: Element;
-    readonly timeout: ReturnType<typeof setTimeout>;
-  } | null>(null);
-
-  const cancelTouchPress = () => {
-    const press = touchPressRef.current;
-    if (press !== null) clearTimeout(press.timeout);
-    touchPressRef.current = null;
-  };
 
   const task = message.task;
   const environmentId = props.environmentId ?? undefined;
@@ -2558,37 +2598,6 @@ export function MessageItem(props: MessageItemProps) {
       data-joined={props.joined || undefined}
       data-live={(working && !own) || undefined}
       data-mention-me={mentionsMe || undefined}
-      onPointerDown={(event) => {
-        if (props.compact || event.pointerType !== "touch") return;
-        if (isInteractiveMessageTapTarget(event.target)) {
-          return;
-        }
-        cancelTouchPress();
-        const press = {
-          x: event.clientX,
-          y: event.clientY,
-          target: event.target instanceof Element ? event.target : event.currentTarget,
-          timeout: setTimeout(() => {
-            touchPressRef.current = null;
-            setMobileSheetOpen(true);
-          }, MESSAGE_LONG_PRESS_MS),
-        };
-        touchPressRef.current = press;
-      }}
-      onPointerMove={(event) => {
-        const press = touchPressRef.current;
-        if (press === null) return;
-        const dx = event.clientX - press.x;
-        const dy = event.clientY - press.y;
-        if (dx * dx + dy * dy > TOUCH_TAP_SLOP_SQUARED) {
-          cancelTouchPress();
-        }
-      }}
-      onPointerUp={(event) => {
-        if (touchPressRef.current === null || event.pointerType !== "touch") return;
-        cancelTouchPress();
-      }}
-      onPointerCancel={cancelTouchPress}
     >
       <div className="mx-gutter">
         {grouped ? (
@@ -2699,17 +2708,32 @@ export function MessageItem(props: MessageItemProps) {
               onOpen={openThread}
             />
           )}
-          {showTopicChip && (
-            <button
-              type="button"
-              className="mx-topic-chip"
-              data-active={props.threadActive || undefined}
-              onClick={openThread}
-            >
-              <CornerDownRightIcon className="mx-topic-chip-icon" aria-hidden />
-              <span className="mx-topic-chip-title">{task.title}</span>
-              <Chevron />
-            </button>
+          {(showTopicChip || !props.compact) && (
+            <div className="mx-msg-footer" data-has-topic={showTopicChip || undefined}>
+              {showTopicChip && (
+                <button
+                  type="button"
+                  className="mx-topic-chip"
+                  data-active={props.threadActive || undefined}
+                  onClick={openThread}
+                >
+                  <CornerDownRightIcon className="mx-topic-chip-icon" aria-hidden />
+                  <span className="mx-topic-chip-title">{task.title}</span>
+                  <Chevron />
+                </button>
+              )}
+              {!props.compact && (
+                <MobileMessageActionBar
+                  space={space}
+                  message={message}
+                  inThread={props.inThread === true}
+                  hasThread={showThread || message.kind === "report"}
+                  actions={actions}
+                  onOpenSheet={() => setMobileSheetOpen(true)}
+                  onMentionAssistant={props.onMentionAssistant}
+                />
+              )}
+            </div>
           )}
         </div>
         {!props.compact && mobileSheetOpen ? (

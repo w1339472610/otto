@@ -111,7 +111,7 @@ function EmptyMobileClients() {
         </EmptyTitle>
         <EmptyDescription>
           <T>
-            Install Otto on your phone and sign in to T3 Connect to get push notifications and Live
+            Install Trima on your phone and sign in to T3 Connect to get push notifications and Live
             Activities.
           </T>
         </EmptyDescription>

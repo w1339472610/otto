@@ -17,9 +17,12 @@ import {
 } from "../components/messenger/MessengerPage";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
+import { ScheduledTasksCenterDialog } from "../components/scheduledTasks/ScheduledTasksCenterDialog";
 import { getAppModalReturnHref, isAppModalPage } from "../components/sidebar/mainAppLocation";
+import { MobileSessionsList } from "../components/mobile/MobileSessionsList";
 import { MobileTabDock } from "../components/mobile/MobileTabDock";
 import { SidebarInset, useSidebarMobile } from "../components/ui/sidebar";
+import { useEnvironments } from "../state/environments";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
@@ -57,14 +60,55 @@ function useShownSpaceSearch(modalOpen: boolean): MessengerSearch | null {
   return modalOpen ? backgroundSpaceSearch : routeSpaceSearch;
 }
 
+function isMobileSessionsReturnHref(href: string | null): boolean {
+  if (!href) return false;
+  try {
+    const url = new URL(href, "http://localhost");
+    return url.pathname === "/" && url.searchParams.get("mode") === "sessions";
+  } catch {
+    return false;
+  }
+}
+
 function ChatRouteLayout() {
-  // Render both routes here so draft promotion keeps the same ChatView mounted,
-  // and switching between Session and Mira Bot (/space) avoids remounting either view.
+  // Render thread, space, and mobile sessions views here so draft promotion keeps ChatView mounted
+  // and returning from a thread detail view on mobile avoids remounting MobileSessionsList.
+  const { authGateState } = Route.useRouteContext();
+  const { environments, isReady } = useEnvironments();
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
   const shownSpaceSearch = useShownSpaceSearch(modalOpen);
   const navigate = useNavigate();
   const location = useLocation();
   const { isMobile } = useSidebarMobile();
+
+  const indexRouteMode = useMatches({
+    select: (matches) => {
+      const indexMatch = matches.find((match) => match.routeId === "/_chat/");
+      if (!indexMatch) return null;
+      const search = indexMatch.search as { mode?: string } | undefined;
+      return search?.mode === "sessions" ? "sessions" : "default";
+    },
+  });
+  const routeShowsMobileSessions =
+    isMobile &&
+    indexRouteMode !== null &&
+    (authGateState.status !== "hosted-static" ||
+      (isReady && environments.length > 0 && indexRouteMode === "sessions"));
+  const [backgroundMobileSessions, setBackgroundMobileSessions] = useState<boolean>(() =>
+    modalOpen
+      ? isMobile && isMobileSessionsReturnHref(getAppModalReturnHref())
+      : routeShowsMobileSessions,
+  );
+  if (!modalOpen && backgroundMobileSessions !== routeShowsMobileSessions) {
+    setBackgroundMobileSessions(routeShowsMobileSessions);
+  }
+  const shownMobileSessions =
+    isMobile && (modalOpen ? backgroundMobileSessions : routeShowsMobileSessions);
+  const [cachedMobileSessions, setCachedMobileSessions] = useState(shownMobileSessions);
+  if (shownMobileSessions && !cachedMobileSessions) {
+    setCachedMobileSessions(true);
+  }
+  const activeMobileSessions = isMobile && (shownMobileSessions || cachedMobileSessions);
 
   const [cachedTarget, setCachedTarget] = useState<ThreadRouteTarget | null>(shownTarget);
   if (shownTarget !== null && shownTarget !== cachedTarget) {
@@ -127,7 +171,13 @@ function ChatRouteLayout() {
             }
           />
         ) : null}
-        {!shownTarget && !shownSpaceSearch ? (
+        {activeMobileSessions ? (
+          <MobileSessionsList
+            background={modalOpen || !shownMobileSessions}
+            hidden={!shownMobileSessions}
+          />
+        ) : null}
+        {!shownTarget && !shownSpaceSearch && !shownMobileSessions ? (
           modalOpen ? (
             <SidebarInset className="h-dvh" />
           ) : (
@@ -148,6 +198,7 @@ function ChatRouteLayout() {
         />
       ) : null}
       <GlobalVoiceInputIndicator hidden={modalOpen} />
+      <ScheduledTasksCenterDialog />
     </>
   );
 }

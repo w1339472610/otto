@@ -413,8 +413,8 @@ export function SpaceTasksScreen() {
             {space.environmentId === null ? (
               <View className="flex-1 justify-center px-6">
                 <EmptyState
-                  title={gt`No Otto server connected`}
-                  detail={gt`Pair with your Mac or desktop Otto server to view assistant tasks.`}
+                  title={gt`No Trima server connected`}
+                  detail={gt`Pair with your Mac or desktop Trima server to view assistant tasks.`}
                   variant="plain"
                 />
               </View>

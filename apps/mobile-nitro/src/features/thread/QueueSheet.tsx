@@ -214,7 +214,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 <View layout={{ flex: 1, gap: 2 }}>
                   {attribution === "t3code" ? (
                     <Text fontSize={11} fontWeight="medium" color={theme.muted}>
-                      {m(msg("Sent by Otto"))}
+                      {m(msg("Sent by Trima"))}
                     </Text>
                   ) : null}
                   <Text

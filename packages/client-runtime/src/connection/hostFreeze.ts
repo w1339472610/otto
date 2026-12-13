@@ -33,6 +33,6 @@ export function hostFreezeNotice(
               },
             )}).`,
           )
-        : resolve(msg`Otto on ${{ host: hostLabel }} was too busy to answer.`),
+        : resolve(msg`Trima on ${{ host: hostLabel }} was too busy to answer.`),
   };
 }

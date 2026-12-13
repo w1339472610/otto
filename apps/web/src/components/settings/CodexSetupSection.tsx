@@ -641,11 +641,11 @@ function ManagedCodexSetup({
             ? installation?.installedVersion
               ? installation?.source === "local"
                 ? gt`Using your installed Codex · v${{ version: installation.installedVersion }}.`
-                : gt`Managed by Otto · v${{ version: installation.installedVersion }}.`
+                : gt`Managed by Trima · v${{ version: installation.installedVersion }}.`
               : installation?.source === "local"
                 ? gt`Using your installed Codex.`
-                : gt`Managed by Otto.`
-            : (installation?.message ?? gt`Otto downloads and manages Codex for you.`);
+                : gt`Managed by Trima.`
+            : (installation?.message ?? gt`Trima downloads and manages Codex for you.`);
   const accountDescription = finishingSignIn ? (
     gt`Finishing sign-in...`
   ) : installActive ? (
@@ -725,7 +725,7 @@ function ManagedCodexSetup({
     !handoff && auth?.phase === "waiting" && url ? (
       <div className="flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground">
         <p>
-          <T>If sign-in doesn't return to Otto, paste the URL from the final localhost page.</T>
+          <T>If sign-in doesn't return to Trima, paste the URL from the final localhost page.</T>
         </p>
         <form
           className="flex flex-col gap-2 sm:flex-row sm:items-center"
@@ -1135,7 +1135,7 @@ export function CodexManagedRuntimeFields({
     <>
       <SettingsRow
         title={gt`Binary path`}
-        description={gt`Selected by Otto.`}
+        description={gt`Selected by Trima.`}
         control={
           <div className="w-full sm:w-80">
             <Input

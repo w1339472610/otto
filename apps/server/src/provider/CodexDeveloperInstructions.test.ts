@@ -60,8 +60,8 @@ describe("Codex orchestration context", () => {
       orchestration.includes("Every new delegate review or re-check is a new `delegate_task`"),
     );
     NodeAssert.ok(orchestration.includes("never a `t3_thread_send`"));
-    NodeAssert.ok(orchestration.includes("Otto 空间助手协议"));
-    NodeAssert.ok(orchestration.includes("hand Otto-space assistant work to `chat_start_task`"));
+    NodeAssert.ok(orchestration.includes("Trima 空间助手协议"));
+    NodeAssert.ok(orchestration.includes("hand Trima-space assistant work to `chat_start_task`"));
     NodeAssert.ok(!orchestration.includes("inheritedOptions"));
     NodeAssert.ok(!orchestration.includes("Prefer native"));
     // The ACP terminal fallback is ACP-only; Codex agents never need it.
@@ -77,7 +77,7 @@ describe("Codex device context", () => {
 
     NodeAssert.ok(tools(true).includes(T3_CODE_DEVICE_TOOL_INSTRUCTIONS));
     NodeAssert.ok(!tools(true).includes("ToolSearch"));
-    NodeAssert.ok(!tools(false).includes("## Otto devices"));
+    NodeAssert.ok(!tools(false).includes("## Trima devices"));
   });
 });
 

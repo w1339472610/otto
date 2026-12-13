@@ -32,7 +32,7 @@ function createFakeAppBundle(rootDir: string, appName: string, versionMarker: st
     `<plist>${versionMarker}</plist>`,
   );
   NodeFS.writeFileSync(NodePath.join(appPath, "Contents", "Resources", "app.asar"), versionMarker);
-  NodeFS.writeFileSync(NodePath.join(appPath, "Contents", "MacOS", "Otto"), "#!/bin/sh\n");
+  NodeFS.writeFileSync(NodePath.join(appPath, "Contents", "MacOS", "Trima"), "#!/bin/sh\n");
   return appPath;
 }
 
@@ -45,8 +45,8 @@ afterEach(() => {
 
 describe("MacColdSwapHelper", () => {
   it("resolves .app bundle paths from macOS executable paths", () => {
-    expect(resolveAppBundlePath("/Applications/Otto (Beta).app/Contents/MacOS/Otto (Beta)")).toBe(
-      "/Applications/Otto (Beta).app",
+    expect(resolveAppBundlePath("/Applications/Trima (Beta).app/Contents/MacOS/Trima (Beta)")).toBe(
+      "/Applications/Trima (Beta).app",
     );
     expect(resolveAppBundlePath("/usr/local/bin/node")).toBeNull();
   });
@@ -56,24 +56,24 @@ describe("MacColdSwapHelper", () => {
       status: 0,
       stdout: "",
       stderr:
-        "Executable=/Applications/Otto.app/Contents/MacOS/Otto\nAuthority=Developer ID Application: Example Inc (TEAM123456)\n",
+        "Executable=/Applications/Trima.app/Contents/MacOS/Trima\nAuthority=Developer ID Application: Example Inc (TEAM123456)\n",
     });
-    expect(isDeveloperIdSigned("/Applications/Otto.app", devIdSpawn)).toBe(true);
+    expect(isDeveloperIdSigned("/Applications/Trima.app", devIdSpawn)).toBe(true);
 
     const adHocSpawn = vi.fn().mockReturnValue({
       status: 0,
       stdout: "",
-      stderr: "Executable=/Applications/Otto.app/Contents/MacOS/Otto\nSignature=adhoc\n",
+      stderr: "Executable=/Applications/Trima.app/Contents/MacOS/Trima\nSignature=adhoc\n",
     });
-    expect(isDeveloperIdSigned("/Applications/Otto.app", adHocSpawn)).toBe(false);
+    expect(isDeveloperIdSigned("/Applications/Trima.app", adHocSpawn)).toBe(false);
   });
 
   it("finds and validates an extracted .app bundle", () => {
-    const extractDir = makeTempDir("otto-extract-");
-    const appPath = createFakeAppBundle(extractDir, "Otto (Beta).app", "0.1.14");
+    const extractDir = makeTempDir("trima-extract-");
+    const appPath = createFakeAppBundle(extractDir, "Trima (Beta).app", "0.1.14");
     expect(findExtractedAppBundle(extractDir)).toBe(appPath);
 
-    const emptyDir = makeTempDir("otto-empty-");
+    const emptyDir = makeTempDir("trima-empty-");
     expect(() => findExtractedAppBundle(emptyDir)).toThrow(/No \.app bundle found/);
   });
 
@@ -95,10 +95,10 @@ describe("MacColdSwapHelper", () => {
   });
 
   it("atomically swaps the staged bundle into place and cleans up staging", () => {
-    const appsDir = makeTempDir("otto-apps-");
-    const stageRoot = makeTempDir("otto-stage-");
-    const targetAppPath = createFakeAppBundle(appsDir, "Otto (Beta).app", "0.1.13");
-    const stagedAppPath = createFakeAppBundle(stageRoot, "Otto (Beta).app", "0.1.14");
+    const appsDir = makeTempDir("trima-apps-");
+    const stageRoot = makeTempDir("trima-stage-");
+    const targetAppPath = createFakeAppBundle(appsDir, "Trima (Beta).app", "0.1.13");
+    const stagedAppPath = createFakeAppBundle(stageRoot, "Trima (Beta).app", "0.1.14");
 
     const result = swapAppBundleAtomically(
       { targetAppPath, stagedAppPath, stageRoot },
@@ -113,14 +113,14 @@ describe("MacColdSwapHelper", () => {
       ),
     ).toBe("0.1.14");
     expect(NodeFS.existsSync(stageRoot)).toBe(false);
-    expect(NodeFS.readdirSync(appsDir)).toEqual(["Otto (Beta).app"]);
+    expect(NodeFS.readdirSync(appsDir)).toEqual(["Trima (Beta).app"]);
   });
 
   it("rolls back the previous .app bundle if renaming the new bundle fails", () => {
-    const appsDir = makeTempDir("otto-rollback-apps-");
-    const stageRoot = makeTempDir("otto-rollback-stage-");
-    const targetAppPath = createFakeAppBundle(appsDir, "Otto (Beta).app", "0.1.13");
-    const stagedAppPath = createFakeAppBundle(stageRoot, "Otto (Beta).app", "0.1.14");
+    const appsDir = makeTempDir("trima-rollback-apps-");
+    const stageRoot = makeTempDir("trima-rollback-stage-");
+    const targetAppPath = createFakeAppBundle(appsDir, "Trima (Beta).app", "0.1.13");
+    const stagedAppPath = createFakeAppBundle(stageRoot, "Trima (Beta).app", "0.1.14");
 
     let calls = 0;
     const failingRename: typeof NodeFS.renameSync = (from, to) => {
@@ -147,10 +147,10 @@ describe("MacColdSwapHelper", () => {
   });
 
   it("waits for parent PID exit, swaps the bundle, and relaunches via open -n", async () => {
-    const appsDir = makeTempDir("otto-job-apps-");
-    const stageRoot = makeTempDir("otto-job-stage-");
-    const targetAppPath = createFakeAppBundle(appsDir, "Otto (Beta).app", "0.1.13");
-    const stagedAppPath = createFakeAppBundle(stageRoot, "Otto (Beta).app", "0.1.14");
+    const appsDir = makeTempDir("trima-job-apps-");
+    const stageRoot = makeTempDir("trima-job-stage-");
+    const targetAppPath = createFakeAppBundle(appsDir, "Trima (Beta).app", "0.1.13");
+    const stagedAppPath = createFakeAppBundle(stageRoot, "Trima (Beta).app", "0.1.14");
 
     let polls = 0;
     const killMock = vi.fn((_pid: number, signal?: NodeJS.Signals | number) => {

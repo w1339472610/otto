@@ -200,7 +200,7 @@ const RulesRemoveTool = Tool.make("rules_remove", {
 const MemoryReadTool = Tool.make("memory_read", {
   ...shared,
   description:
-    "Check whether Otto cross-session assistant memory is enabled for you and read the whole memory file, one dated typed fact per line.",
+    "Check whether Trima cross-session assistant memory is enabled for you and read the whole memory file, one dated typed fact per line.",
   success: Schema.String,
 })
   .annotate(Tool.Title, "Read assistant memory")

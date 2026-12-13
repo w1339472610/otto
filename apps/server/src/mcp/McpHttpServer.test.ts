@@ -2327,7 +2327,7 @@ it.effect(
           environmentId,
           requestNamespace: "client:linked",
           thread: undefined,
-          client: { sessionId: "linked", label: "Otto · laptop", access: "auto" },
+          client: { sessionId: "linked", label: "Trima · laptop", access: "auto" },
           capabilities: new Set(["orchestration"]),
           issuedAt: 1,
         };
@@ -2781,7 +2781,7 @@ it.effect("McpToolExposure matches memory and Chinese tidy queries to memory_* t
       () => [
         {
           name: "memory_read",
-          description: "Check whether Otto memory is enabled and read the whole memory file.",
+          description: "Check whether Trima memory is enabled and read the whole memory file.",
           inputSchema: { type: "object" },
         },
         {

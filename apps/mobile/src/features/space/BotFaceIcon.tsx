@@ -334,7 +334,7 @@ export function BotFaceIcon(props: {
   return (
     <SpaceFace
       face={{
-        id: props.seed ?? "otto",
+        id: props.seed ?? "trima",
         avatarShape: props.shape ?? null,
         avatarInk: props.color ?? null,
         avatarEyes: props.eyes ?? null,

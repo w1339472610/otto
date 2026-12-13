@@ -156,7 +156,7 @@ function ReclaimRow({
       toastManager.add({
         type: "success",
         title: gt`Reclaiming ${{ amount }} on ${{ environment: label }}`,
-        description: gt`Otto there restarts and is back in about ${{ minutes }} min.`,
+        description: gt`Trima there restarts and is back in about ${{ minutes }} min.`,
       });
       return;
     }
@@ -177,7 +177,7 @@ function ReclaimRow({
       title={gt`${{ amount }} on ${{ environment: label }}`}
       description={
         status.reclaimFailure === undefined
-          ? gt`Restarts Otto there. It will be offline for about ${{ minutes }} min.`
+          ? gt`Restarts Trima there. It will be offline for about ${{ minutes }} min.`
           : gt`The last attempt failed: ${{ reason: status.reclaimFailure }}`
       }
       control={
@@ -201,7 +201,7 @@ function ReclaimRow({
                 </AlertDialogTitle>
                 <AlertDialogDescription>
                   <T>
-                    Otto on <Var>{label}</Var> stops, rebuilds its database, and starts again. It
+                    Trima on <Var>{label}</Var> stops, rebuilds its database, and starts again. It
                     will be offline for about <Var>{minutes}</Var> min. Running agents stop when it
                     restarts.
                   </T>

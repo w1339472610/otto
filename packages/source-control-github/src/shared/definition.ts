@@ -47,9 +47,9 @@ function isRepositoryPath(repository: string): boolean {
   );
 }
 
-/** Signing in through the Otto for GitHub app lifts the per-user API rate limit to the app's. */
+/** Signing in through the Trima for GitHub app lifts the per-user API rate limit to the app's. */
 export const APP_SIGN_IN: SourceControlAppSignIn = {
-  appName: "Otto for GitHub",
+  appName: "Trima for GitHub",
   hosts: ["github.com"],
   installUrl: "https://github.com/apps/t3-code-for-github/installations/new",
   revokeUrl: "https://github.com/settings/apps/authorizations",

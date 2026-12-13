@@ -22,9 +22,9 @@ export function StandalonePageHeader({
     <>
       <div className="flex items-baseline justify-between gap-3 text-muted-foreground">
         {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-        <span className="flex items-baseline gap-1.5" role="img" aria-label="Otto">
+        <span className="flex items-baseline gap-1.5" role="img" aria-label="Trima">
           {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-          <span className="text-lg font-medium tracking-tight">Otto</span>
+          <span className="text-lg font-medium tracking-tight">Trima</span>
         </span>
         {context ? <span className="text-sm">{context}</span> : null}
       </div>

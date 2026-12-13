@@ -39,15 +39,5 @@ export function useSpaceRoomPrefs(environmentId: string | null) {
     dismiss: (roomId: string, atMs: number) =>
       update(roomId, (current) => ({ ...current, dismissedAt: atMs })),
     restore: (roomId: string) => update(roomId, (current) => ({ pinned: current.pinned })),
-    restoreAll: (roomIds: readonly string[]) => {
-      if (environmentId === null) return;
-      void save({
-        transform: (current) => {
-          const rooms = { ...current.spaceRoomPreferences };
-          for (const id of roomIds) rooms[key(id)] = { pinned: rooms[key(id)]?.pinned ?? false };
-          return { spaceRoomPreferences: rooms };
-        },
-      });
-    },
   };
 }

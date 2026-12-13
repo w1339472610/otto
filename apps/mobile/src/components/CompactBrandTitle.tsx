@@ -40,7 +40,7 @@ export function CompactBrandTitle(
         props.fit && showStage ? (event) => setFullWidth(event.nativeEvent.layout.width) : undefined
       }
       aria-level={1}
-      accessibilityLabel={props.accessibilityLabel ?? gt`Otto, Threads`}
+      accessibilityLabel={props.accessibilityLabel ?? gt`Trima, Threads`}
       accessible
       role="heading"
       className="flex-row items-center gap-1.5"
@@ -57,7 +57,7 @@ export function CompactBrandTitle(
         style={{ fontSize: 21 * scale, letterSpacing: -0.5 * scale }}
       >
         {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-        Otto
+        Trima
       </Text>
       {showStage ? (
         <View

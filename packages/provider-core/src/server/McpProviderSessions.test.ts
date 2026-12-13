@@ -314,7 +314,7 @@ describe("McpProviderSessions approval requests", () => {
     }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
 
-  it.effect("knows which provider instances show Otto's own requests", () =>
+  it.effect("knows which provider instances show Trima's own requests", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
       const codex = ProviderInstanceId.make("codex");

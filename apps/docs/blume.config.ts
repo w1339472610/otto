@@ -30,9 +30,9 @@ function sidebarFromReadme() {
 }
 
 export default defineConfig({
-  title: "Otto Docs",
+  title: "Trima Docs",
   description:
-    "How to install, use, and run Otto, the open-source control plane for coding agents.",
+    "How to install, use, and run Trima, the open-source control plane for coding agents.",
   logo: { image: "/logo.svg", text: "Code", href: "https://t3.codes" },
   github: { owner: "pingdotgg", repo: "t3code", dir: "apps/docs" },
   theme: { mode: "dark", toggle: false },

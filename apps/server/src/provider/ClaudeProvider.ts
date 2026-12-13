@@ -696,7 +696,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         version: null,
         status: "warning",
         auth: { status: "unknown" },
-        message: "Claude is disabled in Otto settings.",
+        message: "Claude is disabled in Trima settings.",
       },
     });
   }
@@ -938,7 +938,7 @@ export const makePendingClaudeProvider = Effect.fn("ClaudeProvider.makePendingCl
           version: null,
           status: "warning",
           auth: { status: "unknown" },
-          message: "Claude is disabled in Otto settings.",
+          message: "Claude is disabled in Trima settings.",
         },
       });
     }

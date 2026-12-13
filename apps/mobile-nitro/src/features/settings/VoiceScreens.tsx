@@ -240,7 +240,7 @@ function LocalModelMethodRow(props: {
       : canManage
         ? m(msg("No model installed · Choose one to download"))
         : m(
-            msg`No model installed · Add one using ${{ product: "Otto" }} on ${{ environment: props.label }}`,
+            msg`No model installed · Add one using ${{ product: "Trima" }} on ${{ environment: props.label }}`,
           );
 
   return (
@@ -511,7 +511,7 @@ export function VoiceScreen() {
             permission === "undetermined"
               ? m(msg("Allow microphone access to record and to see your microphones."))
               : m(
-                  msg`Turn on microphone access for ${{ product: "Otto" }} in Settings to use voice input.`,
+                  msg`Turn on microphone access for ${{ product: "Trima" }} in Settings to use voice input.`,
                 )
           }
         >

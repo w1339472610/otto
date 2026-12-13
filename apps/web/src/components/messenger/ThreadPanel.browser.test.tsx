@@ -35,7 +35,7 @@ const CODER: MxAssistant = {
 const ROOM: MxRoom = {
   id: "ch-dev",
   kind: "channel",
-  title: "otto 开发",
+  title: "trima 开发",
   members: [ME, "lead", "coder"],
   lastAt: 2_000,
   unread: 0,
@@ -105,7 +105,7 @@ it("places task title, model, folder, and handoff inside the brief card and supp
   );
 
   await expect.element(screen.getByRole("heading", { name: "话题" })).toBeVisible();
-  await expect.element(screen.getByText("# otto 开发")).toBeVisible();
+  await expect.element(screen.getByText("# trima 开发")).toBeVisible();
 
   const toggle = screen.getByRole("button", { name: /GLM-5\.4 简单网页 demo/ });
   await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
@@ -174,7 +174,7 @@ it("renders human-started topics directly without a brief card", async () => {
   );
 
   await expect.element(screen.getByRole("heading", { name: "话题" })).toBeVisible();
-  await expect.element(screen.getByText("# otto 开发")).toBeVisible();
+  await expect.element(screen.getByText("# trima 开发")).toBeVisible();
   await expect
     .element(screen.getByText("今天下午的发版要不要等 iOS 审核结果再一起发？"))
     .toBeVisible();

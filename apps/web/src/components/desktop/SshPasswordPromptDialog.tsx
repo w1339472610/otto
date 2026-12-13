@@ -177,8 +177,8 @@ function ActiveSshPasswordPrompt({
               <code>
                 <Var>{target}</Var>
               </code>
-              . Otto passes your response to the local SSH process and keeps it in memory to reuse
-              for this host. Otto does not write it to disk.
+              . Trima passes your response to the local SSH process and keeps it in memory to reuse
+              for this host. Trima does not write it to disk.
             </T>
           </DialogDescription>
         </DialogHeader>

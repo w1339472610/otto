@@ -555,7 +555,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       resume: false,
       cwd: "/workspace",
       mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1/mcp" } },
-      botInstructions: "## Otto bot instructions",
+      botInstructions: "## Trima bot instructions",
     });
     const settings = options.settings as
       | {
@@ -569,7 +569,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       typeof options.systemPrompt === "object" && "append" in options.systemPrompt
         ? options.systemPrompt.append
         : "";
-    assert.include(append, "## Otto bot instructions");
+    assert.include(append, "## Trima bot instructions");
     assert.include(append, "mcp__t3-code__notes_read");
     assert.include(append, "mcp__t3-code__notes_add");
     assert.include(append, "mcp__t3-code__notes_consolidate");
@@ -1055,7 +1055,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     assert.equal(systemPrompt.preset, "claude_code");
     assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
     assert.include(systemPrompt.append ?? "", "call `t3_background_wait`");
-    assert.notInclude(systemPrompt.append ?? "", "## Otto devices");
+    assert.notInclude(systemPrompt.append ?? "", "## Trima devices");
     const logged = ClaudeAdapterV2.loggedClaudeQueryOptions(options);
     assert.equal(logged.hasMcpServers, true);
     assert.notInclude(JSON.stringify(logged), "secret-claude-token");
@@ -1106,8 +1106,8 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
   });
 
   it("leaves the device block out without device access or without T3 tools", () => {
-    assert.notInclude(append({ mcp: true, deviceToolsAvailable: false }), "## Otto devices");
-    assert.notInclude(append({ mcp: false, deviceToolsAvailable: true }), "## Otto devices");
+    assert.notInclude(append({ mcp: true, deviceToolsAvailable: false }), "## Trima devices");
+    assert.notInclude(append({ mcp: false, deviceToolsAvailable: true }), "## Trima devices");
   });
 
   it("gives the agent feedback line only to a session with T3 tools", () => {
@@ -8920,7 +8920,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
 
-    it.effect("shows what Otto's own tool asks without naming a server", () =>
+    it.effect("shows what Trima's own tool asks without naming a server", () =>
       Effect.gen(function* () {
         const { harness, elicit, awaitCard } = yield* startElicitationTurn();
         const sessions = yield* McpProviderSessions.McpProviderSessions;
@@ -8945,13 +8945,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.deepInclude(cards().at(-1), { prompt: message, pushHooks });
         assert.notProperty(cards().at(-1), "appName");
 
-        // Asked by a server Otto did not register: its name is shown, as for any server.
-        yield* elicit({ ...own, serverName: "deploys", displayName: "Otto" });
+        // Asked by a server Trima did not register: its name is shown, as for any server.
+        yield* elicit({ ...own, serverName: "deploys", displayName: "Trima" });
         yield* awaitCard(2);
-        assert.deepInclude(cards().at(-1), { prompt: message, appName: "Otto" });
+        assert.deepInclude(cards().at(-1), { prompt: message, appName: "Trima" });
         assert.notProperty(cards().at(-1), "pushHooks");
 
-        // Under Otto's name, but nothing Otto asked this thread.
+        // Under Trima's name, but nothing Trima asked this thread.
         yield* elicit({ ...own, message: "Push tools?" });
         yield* awaitCard(3);
         assert.deepInclude(cards().at(-1), { prompt: "Push tools?", appName: "t3-code" });
@@ -8959,7 +8959,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
 
-    it.effect("asks the person every time Otto's own tool asks", () =>
+    it.effect("asks the person every time Trima's own tool asks", () =>
       Effect.gen(function* () {
         const { harness, elicit, awaitCard } = yield* startElicitationTurn();
         const sessions = yield* McpProviderSessions.McpProviderSessions;
@@ -9003,7 +9003,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           decision: "acceptForSession",
         });
         assert.deepEqual(yield* Fiber.join(first), { action: "accept", content: {} });
-        // What the person answered in the app stays with the request Otto made.
+        // What the person answered in the app stays with the request Trima made.
         assert.deepInclude(yield* sessions.takeApprovalRequest(harness.threadId, firstAsked), {
           approved: true,
         });

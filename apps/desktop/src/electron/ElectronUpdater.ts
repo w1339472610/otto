@@ -238,13 +238,13 @@ const installMacColdSwapInBackground = async (
     NodeFS.accessSync(targetDir, NodeFS.constants.W_OK);
   } catch {
     throw new Error(
-      `Cannot update Otto from a read-only location (${targetDir}). Move Otto to /Applications and try again.`,
+      `Cannot update Trima from a read-only location (${targetDir}). Move Trima to /Applications and try again.`,
     );
   }
 
   const helperSourcePath = resolveMacColdSwapHelperSourcePath();
   macColdSwapInFlight = true;
-  const stageRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "otto-mac-update-"));
+  const stageRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "trima-mac-update-"));
   const extractDir = NodePath.join(stageRoot, "extract");
   let spawnedHelper = false;
 
@@ -270,7 +270,7 @@ const installMacColdSwapInBackground = async (
     const jobPath = NodePath.join(stageRoot, "job.json");
     NodeFS.writeFileSync(jobPath, JSON.stringify(job, null, 2), { encoding: "utf8", mode: 0o600 });
 
-    const logPath = NodePath.join(NodeOS.tmpdir(), "otto-cold-swap.log");
+    const logPath = NodePath.join(NodeOS.tmpdir(), "trima-cold-swap.log");
     let logFd: number | "ignore" = "ignore";
     try {
       logFd = NodeFS.openSync(logPath, "a", 0o600);

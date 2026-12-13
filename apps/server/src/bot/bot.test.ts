@@ -316,7 +316,7 @@ it("tells a dispatcher who it can hand work to, by name and id", () => {
   expect(Buffer.byteLength(botSystemInstructions(false), "utf8")).toBeLessThan(4_000);
   expect(Buffer.byteLength(botSystemInstructions(true), "utf8")).toBeLessThan(4_000);
   expect(persona({ assistant: dev, assistants: [lead, dev], channelName: "大厅" })).toContain(
-    "Otto 助手记忆：已开启（当前为空",
+    "Trima 助手记忆：已开启（当前为空",
   );
   expect(
     persona({
@@ -324,7 +324,7 @@ it("tells a dispatcher who it can hand work to, by name and id", () => {
       assistants: [lead, dev],
       channelName: "大厅",
     }),
-  ).toContain("Otto 助手记忆：已关闭");
+  ).toContain("Trima 助手记忆：已关闭");
   const withNotes = persona({
     assistant: dev,
     assistants: [lead, dev],
@@ -332,7 +332,7 @@ it("tells a dispatcher who it can hand work to, by name and id", () => {
     notesPath: "/tmp/secret-notes-path/dev.md",
     notesBlock: "- 12-06 优先使用 pnpm",
   });
-  expect(withNotes).toContain("Otto 助手记忆：已开启");
+  expect(withNotes).toContain("Trima 助手记忆：已开启");
   expect(withNotes).toContain("/tmp/secret-notes-path/dev.md");
   expect(withNotes).toContain("优先使用 pnpm");
 });
@@ -4800,7 +4800,7 @@ it.effect(
       expect(turn3Prompt).toContain("接口返回 500");
       expect(turn3Prompt).not.toContain("第二句");
       expect(turn3Prompt).not.toContain("收到第二句");
-      expect(turn3Prompt).toContain("你的 Otto 助手记忆已在外部更新");
+      expect(turn3Prompt).toContain("你的 Trima 助手记忆已在外部更新");
       expect(turn3Prompt).toContain("回答保持精炼");
 
       // A static persona change is an Orca-style replacement update, not a new session or a silent drop.

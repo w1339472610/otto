@@ -2802,8 +2802,8 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
 
 export function resolveDesktopProductName(version: string): string {
   return resolveDesktopUpdateChannel(version) === "nightly"
-    ? "Otto (Nightly)"
-    : (desktopPackageJson.productName ?? "Otto");
+    ? "Trima (Nightly)"
+    : (desktopPackageJson.productName ?? "Trima");
 }
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
@@ -2826,7 +2826,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
-    artifactName: "Otto-${version}-${arch}.${ext}",
+    artifactName: "Trima-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
@@ -2895,22 +2895,22 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
-          "Otto connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
-        NSCalendarsUsageDescription: "Commands you run in Otto may need access to your calendars.",
+          "Trima connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
+        NSCalendarsUsageDescription: "Commands you run in Trima may need access to your calendars.",
         NSCalendarsFullAccessUsageDescription:
-          "Commands you run in Otto may need to read and write your calendar events.",
+          "Commands you run in Trima may need to read and write your calendar events.",
         NSCalendarsWriteOnlyAccessUsageDescription:
-          "Commands you run in Otto may need to add events to your calendars.",
+          "Commands you run in Trima may need to add events to your calendars.",
         NSScreenCaptureUsageDescription:
-          "Otto captures the active window when you use the window capture shortcut.",
+          "Trima captures the active window when you use the window capture shortcut.",
         NSCameraUsageDescription:
-          "Otto lets commands run by terminals and coding agents use the camera.",
+          "Trima lets commands run by terminals and coding agents use the camera.",
         NSMicrophoneUsageDescription:
-          "Otto lets commands run by terminals and coding agents use the microphone.",
+          "Trima lets commands run by terminals and coding agents use the microphone.",
         NSAppleEventsUsageDescription:
-          "Otto lets commands run by terminals and coding agents control other apps.",
+          "Trima lets commands run by terminals and coding agents control other apps.",
         NSSpeechRecognitionUsageDescription:
-          "Otto transcribes your dictation on this Mac when you choose Apple Speech.",
+          "Trima transcribes your dictation on this Mac when you choose Apple Speech.",
         // macOS lists an app under Default web browser only when it opens web
         // pages as documents as well as http and https links (see protocols).
         CFBundleDocumentTypes: [
@@ -2924,7 +2924,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       },
       protocols: [
         {
-          name: "Otto",
+          name: "Trima",
           schemes: ["t3code", "t3code-dev"],
         },
         {
@@ -2974,10 +2974,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       icon: "icons",
       category: "Development",
       synopsis: "Desktop GUI for coding agents",
-      maintainer: "Otto",
+      maintainer: "Trima",
       protocols: [
         {
-          name: "Otto",
+          name: "Trima",
           schemes: ["t3code", "t3code-dev"],
         },
       ],
@@ -2992,7 +2992,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     if (buildConfig.publish) {
       buildConfig.appImage = {
         artifactName:
-          updateChannel === "nightly" ? "Otto-Nightly-${arch}.${ext}" : "Otto-${arch}.${ext}",
+          updateChannel === "nightly" ? "Trima-Nightly-${arch}.${ext}" : "Trima-${arch}.${ext}",
       };
     }
     buildConfig.deb = {

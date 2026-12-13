@@ -160,7 +160,7 @@ const makeHandler = Effect.gen(function* () {
               completedAt: now,
               updatedAt: now,
               type: "system_notice",
-              message: `Sign in to ${server} in Otto for the agent to use it.`,
+              message: `Sign in to ${server} in Trima for the agent to use it.`,
               mcpSignIn: { server },
             },
           },
@@ -201,7 +201,7 @@ const makeHandler = Effect.gen(function* () {
       return HttpServerResponse.jsonUnsafe(
         {
           error: "invalid_mcp_credential",
-          message: "A valid Otto MCP credential is required.",
+          message: "A valid Trima MCP credential is required.",
         },
         {
           status: 401,
@@ -283,7 +283,9 @@ const makeHandler = Effect.gen(function* () {
     const handshake = body === undefined || isHandshake(body);
     const signInRequired = Effect.sync(() => route.setSignInRequired(true)).pipe(
       Effect.andThen(handshake ? Effect.void : announceSignIn(scope.thread.threadId, name)),
-      Effect.as(refuse(401, "mcp_sign_in_required", `Sign in to ${name} in Otto, then try again.`)),
+      Effect.as(
+        refuse(401, "mcp_sign_in_required", `Sign in to ${name} in Trima, then try again.`),
+      ),
     );
     /**
      * Authorization as of now, checked right before anything goes upstream: the credential still

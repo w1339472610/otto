@@ -4,6 +4,7 @@ import {
   ArrowUpRightIcon,
   CheckIcon,
   ChevronDownIcon,
+  Clock3Icon,
   ClockIcon,
   EllipsisIcon,
   ListChecksIcon,
@@ -17,6 +18,8 @@ import { useLayoutEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import { openScheduledTasksCenter } from "~/state/scheduledTasksCenter";
+import { useActiveScheduledTasksCount } from "../scheduledTasks/SidebarScheduledTasksButton";
 import { groupFocusTopics, type FocusTopicEntry } from "../messenger/ConversationFocusCard";
 import { AssistantFace, IdentityFace } from "../messenger/Faces";
 import {
@@ -80,6 +83,7 @@ export function MobileTasksTab(props: {
   const ui = useMessengerUiState();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const activeScheduledCount = useActiveScheduledTasksCount();
   const primaryEnv =
     environments.find((env) => env.environmentId === primaryEnvironmentId) ?? environments[0];
 
@@ -428,6 +432,18 @@ export function MobileTasksTab(props: {
           </div>
 
           <div className="mobile-glass-capsule flex h-11 shrink-0 items-center gap-0.5 rounded-full px-1">
+            <button
+              type="button"
+              aria-label={gt`Scheduled tasks`}
+              onClick={openScheduledTasksCenter}
+              className="relative flex size-9 items-center justify-center rounded-full text-foreground transition-colors active:bg-foreground/[0.06]"
+            >
+              <Clock3Icon className="size-[19px]" strokeWidth={1.9} />
+              {activeScheduledCount > 0 ? (
+                <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary" />
+              ) : null}
+            </button>
+            <span className="h-4 w-px bg-border/70" aria-hidden="true" />
             <button
               type="button"
               aria-label={searchOpen ? gt`Close search` : gt`Search tasks`}

@@ -324,7 +324,7 @@ describe("scoped settings writes", () => {
     const unsupported = [
       {
         label: server.label,
-        message: "This environment does not support this setting. Update Otto on it.",
+        message: "This environment does not support this setting. Update Trima on it.",
       },
     ];
 

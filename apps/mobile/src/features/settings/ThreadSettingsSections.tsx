@@ -272,7 +272,7 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   {
     mode: "auto",
     label: msg("Automatic"),
-    description: msg("Agents also report Otto problems they hit on their own."),
+    description: msg("Agents also report Trima problems they hit on their own."),
   },
 ];
 

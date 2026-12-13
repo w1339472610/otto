@@ -80,7 +80,7 @@ export function useBotSpace(requestedEnvironmentId?: EnvironmentId | null): Mobi
   });
 
   const command = async (input: BotCommand): Promise<string | null> => {
-    if (environmentId === null) return gt`Not connected to an Otto server.`;
+    if (environmentId === null) return gt`Not connected to an Trima server.`;
     const result = await runCommand({ environmentId, input });
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
     const failure = squashAtomCommandFailure(result);

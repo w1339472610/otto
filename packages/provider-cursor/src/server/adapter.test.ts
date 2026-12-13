@@ -1157,8 +1157,8 @@ describe("CursorAdapterV2", () => {
         ).length;
         const sent = sentMessages.at(-1)!;
         return {
-          orchestration: sent.includes("## Otto orchestration"),
-          devices: sent.includes("## Otto devices"),
+          orchestration: sent.includes("## Trima orchestration"),
+          devices: sent.includes("## Trima devices"),
           runtime: sent.includes("<runtime_info>"),
         };
       });

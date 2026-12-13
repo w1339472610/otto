@@ -45,10 +45,10 @@ export function AboutScreen() {
         footer={
           isAndroid
             ? m(
-                msg`${{ product: "Otto" }} for Android, built on NitroUI. It shares ${{ package: "@t3tools/client-runtime" }} with the other clients.`,
+                msg`${{ product: "Trima" }} for Android, built on NitroUI. It shares ${{ package: "@t3tools/client-runtime" }} with the other clients.`,
               )
             : m(
-                msg`${{ product: "Otto" }} for iOS, built on NitroUI. It shares ${{ package: "@t3tools/client-runtime" }} with the other clients.`,
+                msg`${{ product: "Trima" }} for iOS, built on NitroUI. It shares ${{ package: "@t3tools/client-runtime" }} with the other clients.`,
               )
         }
       >
@@ -105,7 +105,7 @@ export function AboutScreen() {
                 presentation.serverConfig === null
                   ? m(msg("Not connected"))
                   : // oxlint-disable-next-line t3code/no-untranslated-copy -- product version
-                    `Otto ${presentation.serverConfig.environment.serverVersion}`
+                    `Trima ${presentation.serverConfig.environment.serverVersion}`
               }
             />
           ))}

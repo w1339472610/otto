@@ -161,7 +161,7 @@ function supportsEnvironmentUpdate(capabilities: {
   );
 }
 
-/** The Otto version on the environment, a release check and the update itself. */
+/** The Trima version on the environment, a release check and the update itself. */
 export function ServerUpdateSection(props: {
   readonly environmentId: EnvironmentId;
   readonly connected: boolean;
@@ -244,7 +244,7 @@ export function ServerUpdateSection(props: {
         ? m(msg("Installing update…"))
         : m(msg("Downloading update…"))
     : props.outdated && release === null
-      ? m(msg`This app needs a newer version of ${{ product: "Otto" }} on this machine.`)
+      ? m(msg`This app needs a newer version of ${{ product: "Trima" }} on this machine.`)
       : release === null
         ? null
         : release.targetVersion === null
@@ -254,7 +254,7 @@ export function ServerUpdateSection(props: {
   return (
     <GroupedSection
       // oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark
-      title="Otto"
+      title="Trima"
     >
       <TextBlock
         title={version === null ? m(msg("Update required")) : m(msg`Version ${{ version }}`)}

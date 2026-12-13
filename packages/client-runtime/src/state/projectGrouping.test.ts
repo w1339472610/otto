@@ -92,7 +92,7 @@ const repositoryIdentity = {
   provider: SourceControlProviderKind.make("github"),
   owner: "t3tools",
   name: "t3code",
-  displayName: "Otto",
+  displayName: "Trima",
 };
 
 function makeProject(
@@ -351,7 +351,7 @@ describe("buildProjectGroups", () => {
 
     const label = (projects: ReadonlyArray<EnvironmentProject>) =>
       buildProjectGroups({ projects, settings: settings("repository") })[0]?.label;
-    expect(label(folderTitles)).toBe("Otto");
+    expect(label(folderTitles)).toBe("Trima");
     expect(label(renamed)).toBe("t3code");
   });
 
@@ -375,7 +375,7 @@ describe("buildProjectGroups", () => {
     const label = (projects: ReadonlyArray<EnvironmentProject>) =>
       buildProjectGroups({ projects, settings: settings("repository") })[0]?.label;
     expect(label([renamed, joined])).toBe("T3");
-    expect(label([joined, renamedSubfolder])).toBe("Otto");
+    expect(label([joined, renamedSubfolder])).toBe("Trima");
     // An older server may not send the repository root; like grouping, read that as the root.
     expect(label([{ ...renamed, repositoryIdentity }, joined])).toBe("T3");
 
@@ -406,7 +406,7 @@ describe("buildProjectGroups", () => {
       preferredEnvironmentId: environmentId,
     });
     expect(groups).toHaveLength(1);
-    expect(groups[0]?.label).toBe("Otto");
+    expect(groups[0]?.label).toBe("Trima");
 
     // A subfolder group in repository_path mode keeps its own title.
     const localIdentity = { ...repositoryIdentity, rootPath: "/work/t3code" };
@@ -753,7 +753,7 @@ describe("resolveProjectDisplayTitle", () => {
         projects: subfolderRenameGroupProjects,
         settings: settings("repository"),
       })[0]?.label,
-    ).toBe("Otto");
+    ).toBe("Trima");
     const staleDuplicate = checkout("stale", "/work/t3code", {
       title: "t3code",
       updatedAt: "2025-12-31T00:00:00.000Z",

@@ -179,7 +179,7 @@ describe("McpAppFrame", () => {
     await expect
       .element(
         screen.getByText(
-          "The Demo app needs a newer Otto server on this environment. Update the server to use it.",
+          "The Demo app needs a newer Trima server on this environment. Update the server to use it.",
         ),
       )
       .toBeInTheDocument();

@@ -77,6 +77,7 @@ import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts"
 import * as ProjectService from "../project/ProjectService.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import {
   applyDomainEvent,
   createLiveProgress,
@@ -962,6 +963,14 @@ export class Bot extends Context.Service<
       threadId: string,
       routine: string,
     ) => Effect.Effect<string, BotError>;
+    readonly deliverScheduledTaskResult: (input: {
+      readonly title: string;
+      readonly text: string;
+      readonly mode: "assistant" | "channel";
+      readonly assistantId?: string | undefined;
+      readonly channelId?: string | undefined;
+      readonly syncFeishu?: boolean | undefined;
+    }) => Effect.Effect<void>;
   }
 >()("t3/bot/Bot") {}
 
@@ -1540,7 +1549,7 @@ const make = Effect.gen(function* () {
     if (provider.auth.status === "unauthenticated") {
       return {
         ok: false,
-        error: `${provider.displayName ?? provider.instanceId} 还没登录，请先在 Otto 的设置里登录，或改用其他模型。`,
+        error: `${provider.displayName ?? provider.instanceId} 还没登录，请先在 Trima 的设置里登录，或改用其他模型。`,
       };
     }
     if (provider.models.length > 0) {
@@ -1594,7 +1603,7 @@ const make = Effect.gen(function* () {
         );
       if (provider.auth.status === "unauthenticated")
         return yield* fail(
-          `${provider.displayName ?? provider.instanceId} 还没登录，先在 Otto 的设置里登录。`,
+          `${provider.displayName ?? provider.instanceId} 还没登录，先在 Trima 的设置里登录。`,
         );
       return {
         provider,
@@ -1620,10 +1629,10 @@ const make = Effect.gen(function* () {
     const model =
       provider?.models.find((candidate) => candidate.isDefault)?.slug ?? provider?.models[0]?.slug;
     if (provider === undefined || model === undefined)
-      return yield* fail("还没有能用的模型：先在 Otto 的设置里装好并登录一个 provider。");
+      return yield* fail("还没有能用的模型：先在 Trima 的设置里装好并登录一个 provider。");
     if (provider.auth.status === "unauthenticated")
       return yield* fail(
-        `${provider.displayName ?? provider.instanceId} 还没登录，先在 Otto 的设置里登录。`,
+        `${provider.displayName ?? provider.instanceId} 还没登录，先在 Trima 的设置里登录。`,
       );
     return { provider, selection: { instanceId: provider.instanceId, model } };
   });
@@ -6976,7 +6985,7 @@ ${unseenTopicHistory}
           const target = targets[0];
           if (target === undefined) return yield* fail("找不到指定的助手。");
           if (target.memoryEnabled === false) {
-            return yield* fail("该助手未开启 Otto 跨会话记忆。");
+            return yield* fail("该助手未开启 Trima 跨会话记忆。");
           }
         }
         for (const assistant of targets) {
@@ -7108,12 +7117,12 @@ ${unseenTopicHistory}
     const found = speakerOfThread(state, threadId);
     if (found === undefined) return "这个会话不在空间里，看不到助手记忆。";
     if (found.assistant.memoryEnabled === false) {
-      return `「${found.assistant.name}」的 Otto 跨会话助手记忆当前已关闭（memoryEnabled: false）。`;
+      return `「${found.assistant.name}」的 Trima 跨会话助手记忆当前已关闭（memoryEnabled: false）。`;
     }
     const notes = yield* memory.read(found.assistant.id);
     const rawBytes = Buffer.byteLength(notes.raw, "utf8");
     const header = [
-      `Otto 助手记忆（${found.assistant.name}，已开启，文件：${notes.path}）`,
+      `Trima 助手记忆（${found.assistant.name}，已开启，文件：${notes.path}）`,
       `统计：${notes.facts.length} 条事实 · 共 ${rawBytes} 字节`,
     ].join("\n");
     if (notes.facts.length === 0) {
@@ -7133,7 +7142,7 @@ ${unseenTopicHistory}
     const found = speakerOfThread(state, threadId);
     if (found === undefined) return "这个会话不在空间里，记不了记忆。";
     if (found.assistant.memoryEnabled === false) {
-      return `「${found.assistant.name}」的 Otto 跨会话助手记忆已关闭，本次没有写入。`;
+      return `「${found.assistant.name}」的 Trima 跨会话助手记忆已关闭，本次没有写入。`;
     }
     const turn = turns.get(threadId);
     const refSeq = turn?.requests.at(-1) ?? found.seq;
@@ -7170,7 +7179,7 @@ ${unseenTopicHistory}
     const found = speakerOfThread(state, threadId);
     if (found === undefined) return "这个会话不在空间里，改不了记忆。";
     if (found.assistant.memoryEnabled === false) {
-      return `「${found.assistant.name}」的 Otto 跨会话助手记忆已关闭，无法修改。`;
+      return `「${found.assistant.name}」的 Trima 跨会话助手记忆已关闭，无法修改。`;
     }
     const dateIso = yield* now();
     const before = yield* memory.read(found.assistant.id);
@@ -7645,6 +7654,52 @@ ${unseenTopicHistory}
     };
   });
 
+  const deliverScheduledTaskResult: Bot["Service"]["deliverScheduledTaskResult"] = Effect.fn(
+    "Bot.deliverScheduledTaskResult",
+  )(function* (input) {
+    const state = yield* Ref.get(stateRef);
+    const primary = state.assistants[0];
+    if (input.mode === "channel" && input.channelId) {
+      const channel = state.channels.find((candidate) => candidate.id === input.channelId);
+      if (!channel) return;
+      const assistant =
+        (input.assistantId
+          ? state.assistants.find((candidate) => candidate.id === input.assistantId)
+          : undefined) ??
+        state.assistants.find((candidate) => (channel.memberIds ?? []).includes(candidate.id)) ??
+        primary;
+      if (!assistant) return;
+      yield* notifyProactive(`【定时任务：${input.title}】\n${input.text}`, {
+        bypassQuiet: true,
+        syncFeishu: input.syncFeishu ?? false,
+        assistant,
+        channelId: channel.id,
+      }).pipe(Effect.ignore);
+      return;
+    }
+    if (input.mode === "assistant") {
+      const assistant =
+        (input.assistantId
+          ? state.assistants.find((candidate) => candidate.id === input.assistantId)
+          : undefined) ?? primary;
+      if (!assistant) return;
+      const channelId = yield* ensureDmChannel(assistant);
+      yield* notifyProactive(`【定时任务：${input.title}】\n${input.text}`, {
+        bypassQuiet: true,
+        syncFeishu: input.syncFeishu ?? false,
+        assistant,
+        channelId,
+      }).pipe(Effect.ignore);
+    }
+  });
+
+  const scheduledTaskService = Option.getOrUndefined(
+    yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService),
+  );
+  if (scheduledTaskService?.registerResultDeliverer !== undefined) {
+    yield* scheduledTaskService.registerResultDeliverer(deliverScheduledTaskResult);
+  }
+
   return {
     snapshot: current,
     get streamChanges() {
@@ -7690,6 +7745,7 @@ ${unseenTopicHistory}
     routinesText,
     saveRoutineFromThread,
     deleteRoutineFromThread,
+    deliverScheduledTaskResult,
   } satisfies Bot["Service"];
 });
 

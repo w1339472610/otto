@@ -258,12 +258,12 @@
   "82bcca755b3375da": "그곳에서 미리보기 터널이 꺼져 있어 로컬 서버는 스트리밍 브라우저에서만 열립니다.",
   "02149a5e94cf92b9": "이 기기에서는 localhost 페이지를 열 수 없습니다",
   "01e9eeba94f16e47": [["reason"], " 이 탭에서는 스트리밍 브라우저를 계속 사용할 수 있습니다."],
-  "f0a2ef889e4ef041": ["Update Otto on ", ["environment"]],
+  "99f5b22002615dab": ["Update Trima on ", ["environment"]],
   "75468727bc97f171": [["environment"], "에 연결되지 않음"],
   "ef0966762e0bc8a2": [["host"], "에 연결할 수 없음"],
-  "34cdd0ccdd5dbd46": [
+  "6464be5295ba016d": [
     ["environment"],
-    " runs a version of Otto that can't open its localhost pages on this device. Update it there, then try again."
+    " runs a version of Trima that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     ["environment"],
@@ -307,13 +307,13 @@
   "79be67c8885af022": "다시 연결",
   "d3525873a1d4f72a": "새 탭",
   "25ac3bfd75b701a9": [["environment"], "에 새 기기가 로그인했습니다"],
-  "f4e60512101cc557": [
+  "9b101639316c259b": [
     ["device"],
     " connected through ",
     ["product"],
-    ". If this was not you, remove it in Settings → Access in Otto on that computer."
+    ". If this was not you, remove it in Settings → Access in Trima on that computer."
   ],
-  "1c2b10ae5b62420b": [
+  "22742d850ea38ad7": [
     [
       "count",
       "plural",
@@ -324,7 +324,7 @@
     ],
     " connected through ",
     ["product"],
-    ". If this was not you, remove them in Settings → Access in Otto on that computer."
+    ". If this was not you, remove them in Settings → Access in Trima on that computer."
   ],
   "1b724aa461039271": "거부",
   "24cb27df6ff1c9fc": "승인",
@@ -563,9 +563,9 @@
   "20de429f218cecde": [["name"], " 과부하"],
   "cc68f10e6c5a1150": "시스템이 메모리를 확보하는 동안 에이전트가 계속 기다리므로 응답하지 않을 수 있습니다. 가장 큰 에이전트를 중지하면 나머지에 도움이 됩니다.",
   "86bfd4007360f1b2": "디스크가 가득 차면 에이전트가 실패합니다. 더 이상 필요 없는 워크트리를 삭제하세요.",
-  "db76ec84b5802d9c": [
+  "bff35e99ee166f5a": [
     ["free"],
-    " left where Otto keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
+    " left where Trima keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "작업이 대부분의 시간 동안 여유 CPU를 기다리고 있어 에이전트와 빌드가 느리게 실행됩니다.",
   "a6932d527b6e3772": "작업이 대부분의 시간 동안 디스크 읽기와 쓰기를 기다리고 있어 에이전트가 느리게 실행됩니다.",
@@ -793,7 +793,7 @@
   "06f372b474ad4cc7": "환경 오프라인",
   "d499607681259951": "이슈를 불러오려면 다시 연결하세요.",
   "9d4dd7d1d3c2c1bf": "이슈를 사용할 수 없음",
-  "90ac9d1538cf9252": "Update the environment's Otto server to browse issues.",
+  "a8f4f7c916b927c8": "Update the environment's Trima server to browse issues.",
   "a20baba0c6f9c47f": "환경 연결",
   "6302509a41c43566": "이슈를 탐색하려면 설정에서 환경을 추가하세요.",
   "ee07a37a7d4fa36f": "다음 페이지를 불러오지 못했습니다.",
@@ -2242,7 +2242,7 @@
   "67b629d0f2dcabdb": "내가 요청할 때",
   "0c642bfe7530bfda": "요청하면 짧은 보고서가 표시되며, 승인하면 보냅니다.",
   "7649181bd2173f19": "자동",
-  "a898b7ff5309c5a3": "Agents also report Otto problems they hit on their own.",
+  "0746e82522c61e9a": "Agents also report Trima problems they hit on their own.",
   "7f4410b72f4ab572": ["베타: ", ["feature"]],
   "1c1929d5704758d3": "연결된 환경",
   "c7bf5f50c9f01bd4": "한 머신의 에이전트가 다른 머신에서, 다른 머신의 에이전트가 이 머신에서 작업하도록 허용합니다. 머신마다 켜세요. 꺼져 있으면 링크를 통해 새 작업이 시작되지 않으며, 실행 중인 작업은 끝까지 진행됩니다.",
@@ -3402,7 +3402,7 @@
   "6d49600afc9dede2": "이 대기열에 대기 중인 메시지가 없습니다.",
   "509a461bc24d0107": "첨부 파일",
   "7ac271fd763812bc": "대기 메시지",
-  "fe26a9b25ec21d38": "Sent by Otto",
+  "f63a64807141fc56": "Sent by Trima",
   "79dc8f0e03d92a29": "편집 중",
   "a4a5a4c55a65e00d": ["대기 메시지 ", ["number"], " 작업"],
   "30acc752519ca54c": "지금 보내기",
@@ -4219,10 +4219,10 @@
   "ece7c59acc26a52f": "델타 처리 중",
   "72ff7998c0bc5796": "파일 체크아웃 중",
   "f999afca00c8768e": "멈춤",
-  "b24e32ac36393d78": [["organization"], " manages Otto updates."],
-  "eaf61a1ecb513d6f": [
+  "2a17e5006ab9b607": [["organization"], " manages Trima updates."],
+  "80e686096847ba96": [
     ["organization"],
-    " manages Otto updates. Only stable releases can be installed."
+    " manages Trima updates. Only stable releases can be installed."
   ],
   "78f24f0bffc911e5": [["organization"], "에서 스레드를 감독 모드로 제한합니다."],
   "3d01047596ba4f86": [["organization"], "에서 스레드를 편집 자동 수락 모드로 제한합니다."],
@@ -4251,7 +4251,7 @@
   "173fdc5b4643db9d": "이 머신에 설치되어 있지 않습니다.",
   "844111bf06abda7b": "쿠키를 읽으려면 키체인 액세스 권한이 필요합니다.",
   "5200d1e06ba2b6af": "키체인에 암호화 키가 없습니다. 해당 브라우저에 한 번 로그인한 후 다시 시도하세요.",
-  "7d476af5e8d19075": "Give Otto Full Disk Access in System Settings → Privacy & Security, then retry.",
+  "02a1ddd423031161": "Give Trima Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "쿠키 데이터베이스를 읽을 수 있도록 먼저 브라우저를 종료하세요.",
   "a9c9b92f663fa340": "이 플랫폼에서는 이 브라우저에서 가져올 수 없습니다.",
   "d8429a8868b599d8": "시스템 키링에 액세스할 수 없습니다. 데스크톱 키링이 실행 중이고 잠금 해제되어 있는지 확인한 후 다시 시도하세요.",
@@ -6513,23 +6513,23 @@
     ["host"],
     "에 연결하려면 앱을 업데이트하거나 호환되는 릴리스를 사용하세요."
   ],
-  "7b50f0ca18a9f8a2": [
-    "This client requires a newer server. Update Otto on ",
+  "84bc286b093b4863": [
+    "This client requires a newer server. Update Trima on ",
     ["host"],
     " to connect."
   ],
   "061db4286660c980": "이 기기는 오프라인입니다",
   "7ada273df5553bca": "이 기기에서 아직 T3 Connect 로그인을 불러오는 중입니다",
   "bc1e9f13486ec3a5": [["host"], "에서 이 기기의 승인을 기다리는 중입니다"],
-  "b7512ee322642244": [["host"], " runs an older Otto"],
+  "8d36f6a2d2c2304b": [["host"], " runs an older Trima"],
   "1264a8595d7f54c0": "이 기기의 시계가 맞지 않습니다",
   "7f1fbbeca06af652": [["host"], "이(가) T3 Connect 계정에 연결되어 있지 않습니다"],
   "a74cb03733de05dd": "T3 Connect에서 오류를 반환했습니다",
   "9cb566bb725d2984": [["host"], "의 터널을 아직 설정하는 중입니다"],
   "57dea97fc7fb406f": [["host"], "에서 T3 Connect가 켜져 있지 않습니다"],
   "ec84381209552a7a": [["host"], "의 터널이 오프라인입니다"],
-  "3dd12c36c8565ece": ["Tunnel works, but Otto on ", ["host"], " did not answer"],
-  "3cc4b4b66faee429": ["Otto on ", ["host"], " sent an unexpected answer"],
+  "91e682af4cf18989": ["Tunnel works, but Trima on ", ["host"], " did not answer"],
+  "5a436329d1c0e2a9": ["Trima on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": [["host"], "의 터널 주소를 확인할 수 없습니다"],
   "e10f24b8aaffb6cc": [["host"], "의 터널에 대한 보안 연결에 실패했습니다"],
   "89afd6fd3f7e1da0": [["host"], "의 터널이 연결을 거부했습니다"],
@@ -6539,15 +6539,15 @@
   "c987a6d0235cc6c4": "이 기기에서 T3 Connect에 연결할 수 없습니다",
   "8f820ec6dbabefd2": ["이 기기에서 ", ["host"], "의 터널에 연결할 수 없습니다"],
   "5ec39810fe974f5c": ["T3 Connect에서 ", ["host"], "의 터널에 연결할 수 없습니다"],
-  "ecb1b18006742645": ["Otto on ", ["host"], " did not accept this device"],
-  "9c90afa126b6d877": ["Otto on ", ["host"], " did not answer"],
+  "6cba15070e378340": ["Trima on ", ["host"], " did not accept this device"],
+  "e5e918bc90aaab09": ["Trima on ", ["host"], " did not answer"],
   "bb54c41bcdcd711b": [
     ["host"],
     "에서 설정 > 공유 및 액세스를 확인하거나 `t3 connect status`를 실행하세요."
   ],
-  "d5494d48b76f5668": "Connect this device to the internet. Otto reconnects on its own.",
-  "c7935c13178e514c": "Wait a moment. Otto retries on its own.",
-  "3f452eaca12db205": "If it keeps waiting, reload or restart Otto on this device.",
+  "28a4f173e189b71f": "Connect this device to the internet. Trima reconnects on its own.",
+  "db25edec14ac09d9": "Wait a moment. Trima retries on its own.",
+  "e2771e6c658af45b": "If it keeps waiting, reload or restart Trima on this device.",
   "d8acbd125d2486c5": [
     ["host"],
     "에 이미 연결된 기기에서 설정 > 공유 및 액세스를 열고 ",
@@ -6565,7 +6565,7 @@
     ["code"],
     "`를 실행하세요."
   ],
-  "47d160366247972e": ["Update Otto on ", ["host"], "."],
+  "ff91d9743d9efd7c": ["Update Trima on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "이 기기와 ",
     ["host"],
@@ -6573,17 +6573,17 @@
   ],
   "959db46811a67482": "이 기기가 호스트와 같은 T3 Connect 계정에 로그인되어 있는지 확인하세요.",
   "08623649139481e8": [["host"], "에서 설정 > 공유 및 액세스를 열고 T3 Connect를 켜세요."],
-  "b81805e79eefe76f": "Wait a minute. Otto retries on its own.",
-  "6543b4527cbd58d8": "Wait a few minutes. Otto retries on its own.",
+  "357f7940d5faebae": "Wait a minute. Trima retries on its own.",
+  "a6399f8f7433ed2e": "Wait a few minutes. Trima retries on its own.",
   "e3f82d69d5f4af68": "계속 실패하면 진단 정보를 복사하여 보고하세요.",
-  "2e75916dc63e992c": ["Make sure ", ["host"], " is awake and Otto is running on it."],
+  "d21dcbad3695c276": ["Make sure ", ["host"], " is awake and Trima is running on it."],
   "39eb7a38b5f05efa": [
     ["host"],
     "의 VPN 또는 Tailscale 출구 노드가 터널(포트 7844)을 차단할 수 있습니다. 끄거나 터널을 허용하세요."
   ],
-  "e518e77eb1422bc9": ["Open or restart Otto on ", ["host"], "."],
+  "601dffec6f3bab62": ["Open or restart Trima on ", ["host"], "."],
   "9bf7e48e6694d2cf": [["host"], "이(가) 깨어 있고 온라인인지 확인하세요."],
-  "d22ede4e4327e239": "Restart Otto on this device.",
+  "e17fca815803ce72": "Restart Trima on this device.",
   "a06bdd94d9a766d7": ["계속 실패하면 이 기기에서 ", ["host"], "을(를) 제거한 후 다시 추가하세요."],
   "a300aff809415eee": "T3 Connect에서 로그아웃한 후 다시 로그인하세요.",
   "e074b845dd506894": "이 기기의 인터넷 연결을 확인하세요.",
@@ -6597,10 +6597,10 @@
     ["host"],
     "의 새 페어링 링크로 다시 페어링하세요."
   ],
-  "9b19257969ac7274": ["Make sure Otto is running on ", ["host"], "."],
+  "f87f82b5e36fc612": ["Make sure Trima is running on ", ["host"], "."],
   "908211dc25baaa25": "다시 시도하세요. 계속 실패하면 진단 정보를 복사하세요.",
   "febd60fc49e52e52": [["host"], " 터널"],
-  "7949dbac05f5f838": ["Otto on ", ["host"]],
+  "71580029620783a7": ["Trima on ", ["host"]],
   "19525502f7f9d83d": "원인",
   "142615b813f083e3": "HTTP 상태",
   "5097e97ca9105f0b": "시도 횟수",
@@ -6614,8 +6614,8 @@
   "1a0b465bc6ae14a6": [["host"], "이(가) 저장된 경로 중 어디에서도 응답하지 않았습니다."],
   "f5ab5f07f6647836": ["연결 프로필 ", ["connectionId"], "을(를) 사용할 수 없습니다."],
   "1b71a62f4551088c": ["연결 자격 증명 ", ["connectionId"], "을(를) 사용할 수 없습니다."],
-  "8e41ab91a8fffe58": [
-    "This address now runs a different Otto install (",
+  "9ff890202c8fe9ea": [
+    "This address now runs a different Trima install (",
     ["actual"],
     ", not ",
     ["expected"],
@@ -6635,7 +6635,7 @@
     ["load"],
     ")."
   ],
-  "53daabdefb54f336": ["Otto on ", ["host"], " was too busy to answer."],
+  "94160c5ab248307c": ["Trima on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "페어링 정보가 올바르지 않습니다.",
   "f0d1a3ad1f6a872f": [
     "이 주소는 다른 머신인 ",
@@ -6646,8 +6646,8 @@
   "78b74c9039fcde9a": "저장된 bearer 환경만 편집할 수 있습니다.",
   "3aebd53b885b54da": "저장된 bearer 자격 증명을 사용할 수 없습니다.",
   "91944040850cf263": "환경 레이블은 비워 둘 수 없습니다.",
-  "25faaf708f19e4c8": ["Update Otto on ", ["host"], " manually; it cannot update itself."],
-  "11ff8cfb532da3f2": [["host"], " did not come back on a compatible Otto version."],
+  "4a17c3be691eb722": ["Update Trima on ", ["host"], " manually; it cannot update itself."],
+  "2b1535829c5e2ff8": [["host"], " did not come back on a compatible Trima version."],
   "967e098b5f1cd486": "사용 가능",
   "7ca97056e5a14fad": "오프라인",
   "e5178e2feb17b236": "연결하는 중...",
@@ -6770,7 +6770,7 @@
   "95690dfe04bff138": ["릴레이에서 내부 오류가 발생했습니다(", ["reason"], ")."],
   "451052f59781a678": "릴레이가 요청을 완료하기 전에 시간이 초과되었습니다(HTTP 504). 몇 분 후 다시 시도하세요. 계속 실패하면 보고할 때 추적 ID를 복사하세요.",
   "cd1b7f7fe4209f60": ["릴레이가 예상치 못한 HTTP ", ["status"], "을(를) 반환했습니다."],
-  "fffca8d0c6b7fee4": "Offline for a while, so its T3 Connect tunnel was removed. Start Otto on that computer and update it to the latest version to reconnect.",
+  "b4735affcc27950e": "Offline for a while, so its T3 Connect tunnel was removed. Start Trima on that computer and update it to the latest version to reconnect.",
   "2047a3b7ca77f365": "릴레이 DPoP 증명 키를 불러올 수 없습니다.",
   "9516251633488486": "릴레이 DPoP 액세스 토큰 교환 시간이 초과되었습니다.",
   "1860144bdea16f13": "릴레이 환경 목록 조회 시간이 초과되었습니다.",
@@ -7154,12 +7154,12 @@
   "94e485621988ab44": ["경로: ", ["path"]],
   "ff56417bdb195448": ["환경: ", ["environment"]],
   "d4c2ae84e841347e": ["그룹화된 프로젝트 항목 ", ["count"], "개를 제거합니다."],
-  "1286e58612fe1438": "Those threads and any archived threads are deleted from Otto. Provider sessions are kept.",
-  "0c7344a59446ebb0": "Any archived threads are deleted from Otto. Provider sessions are kept.",
+  "17384276682036f3": "Those threads and any archived threads are deleted from Trima. Provider sessions are kept.",
+  "ca7d9d1d6600f978": "Any archived threads are deleted from Trima. Provider sessions are kept.",
   "bebcd316dae945d9": "디스크의 파일이 아닌 프로젝트 항목만 제거합니다.",
   "35dbd4fa0d95b57e": "이 그룹화된 프로젝트의 다른 항목은 영향을 받지 않습니다.",
   "0e54bead1984a4c7": "이 작업은 되돌릴 수 없습니다.",
-  "c050a67e063b3887": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Otto.",
+  "f5a8c8c1709c07e9": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Trima.",
   "f35ed412353e4761": "환경이 PR 요청에 응답하지 않았습니다.",
   "fbd8f6c6e68baa18": "환경이 제거되었습니다.",
   "d08ccb18ce9f350f": "환경 HTTP 연결이 준비되지 않았습니다.",
@@ -7382,7 +7382,7 @@
   "86fd5e56fce46f08": "설정된 훅",
   "983f531acc51c3c2": "왜 이 질문을 받나요?",
   "2f74dfe54d8347e3": "전체 액세스는 승인을 건너뛰지만, 에이전트 자체 설정의 ask 규칙이 이 작업과 일치하므로 계속 확인을 요청합니다. 이 메시지를 멈추려면 해당 규칙을 제거하거나 범위를 좁히세요.",
-  "e33167abaaff1ef3": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Otto can't turn these off, so check the request and approve it if it's what you expect.",
+  "d771a694b9b75181": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Trima can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -9341,15 +9341,15 @@
   "b6696b946a92478c": [["name"], "(설정, 정리 시)"],
   "28876a1af0f91aaf": [["name"], "(설정)"],
   "88cabe9d3d76aa3c": [["name"], "(정리 시)"],
-  "4923b6ff6073f8f2": [
+  "3307aa3583a8a3e4": [
     "This prompt is longer than ",
     ["maxLength"],
-    " characters, so Otto did not open it."
+    " characters, so Trima did not open it."
   ],
-  "56d5ff41330a49a1": "This prompt had only hidden characters, so it may be malicious. Otto did not open it.",
-  "af89b0a84856edbf": "This link names a pull request Otto cannot read.",
+  "e2e4a28667791537": "This prompt had only hidden characters, so it may be malicious. Trima did not open it.",
+  "c6416b8ce3cf2029": "This link names a pull request Trima cannot read.",
   "7e2a2a42f64ae9aa": "이 링크에는 프롬프트가 없습니다.",
-  "daa373e03489e2c7": "This link names a repository Otto cannot read.",
+  "0bb3538906ab5e98": "This link names a repository Trima cannot read.",
   "f6dd82054d2c8b75": [
     "녹음을 멈추면 ",
     ["environment"],
@@ -9590,7 +9590,7 @@
   "5d4dcc8a1fbee6bf": "Preview",
   "11d80d67a8861a8c": "Beta",
   "72204cfcf2944f48": "실행 중인 코딩 환경을 위한 모바일 제어 화면",
-  "05d9ffad0ba73dba": "Otto, Threads",
+  "fbac7288b4a0178d": "Trima, Threads",
   "fef8fba3d31d6e90": [["name"], " 다시 업로드"],
   "c487d01b5d9e8bf4": [["name"], " 업로드 중, ", ["percent"], "%"],
   "b7fc3c8b11777d62": [["name"], " 열기"],
@@ -10180,7 +10180,7 @@
       "t": "s"
     }
   },
-  "c164cebe16992320": "Helps the Otto team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Otto > Diagnostics.",
+  "5314b5b70e13bdd6": "Helps the Trima team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Trima > Diagnostics.",
   "303f9e0e53a6ce33": [["environment"], " 작업"],
   "380ac33a4ff9f22e": "환경 불러오는 중",
   "5db99c0d6e154509": "이 기기의 연결은 설정에서 관리합니다.",
@@ -10336,14 +10336,14 @@
   "7464b878a45eda77": "시작 시 충돌 기록은 스토어 및 TestFlight 빌드에서만 보관됩니다.",
   "b769ecfb64585798": "충돌 보고서",
   "dc7bb245682702c3": "충돌 보고서 보내기",
-  "22bb3ada7451c54d": [
+  "7d072688ba1a0fe2": [
     "When the app connects to a computer through ",
     ["product"],
-    ", it sends the Otto team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
+    ", it sends the Trima team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
   ],
   "93eb8ae0bf209025": "충돌 로그 읽는 중…",
   "4429ccae147b2b2f": "보고서를 GitHub 이슈에 붙여 넣으세요. 앱 버전, JavaScript 오류 메시지, 구성 요소 스택이 포함됩니다. 오류 메시지에 앱의 값이 인용될 수 있으므로 공유하기 전에 읽어 보세요.",
-  "c87e902e68015c6a": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Otto team. Each launch also sends startup timings. Reports carry a random ID for this install.",
+  "68c0d186d60db63b": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Trima team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "1dd993097b000338": "변경 사항을 표시할 수 없습니다",
   "9f5803fbf9c4c9f2": "변경 사항 보기를 다시 불러와 보세요.",
   "6303d25312581389": "변경 사항 다시 시도",
@@ -11355,8 +11355,8 @@
   "349238065faa8a28": ["‘", ["name"], "’의 크기를 확인할 수 없습니다."],
   "bcf3678c7b69f65d": "공유된 항목 하나가 지원되는 이미지가 아닙니다.",
   "605b0c558dad1c54": ["‘", ["name"], "’은(는) 지원되지 않는 이미지 형식입니다."],
-  "67b3dcb01b26d8bd": "No Otto server connected",
-  "debc3c706bfc86d7": "Connect to an Otto desktop server to manage Space assistants and proactive rules.",
+  "32dd08917e287e11": "No Trima server connected",
+  "9976dcc407ba2849": "Connect to an Trima desktop server to manage Space assistants and proactive rules.",
   "75054217917f5cfd": "Assistants",
   "39a595744e0ec38d": "Cross-session memory",
   "20bc0fa324123d00": "Proactive",
@@ -11387,13 +11387,15 @@
   "c4af68e2d311f61c": "Message or @mention…",
   "b3b87fb870e58948": "Unpin",
   "107ff5d9c23c6c12": "Pin",
-  "8a84c9b38088b7bf": "Pair with your Mac or desktop Otto server over LAN or Tailscale to view Space.",
+  "9fe82cc5ff72fe82": "접기",
+  "badefdc7be104002": "Pair with your Mac or desktop Trima server over LAN or Tailscale to view Space.",
   "a827c1a68bb60949": "No matching conversations",
   "9df875af0ae53e3d": "No channels yet",
   "125dde57674ffdba": "Try another keyword.",
-  "6a686613e1a9a6ac": "Assistants and channels from your Otto Space will appear here.",
+  "b5e456bc4595ee11": "Assistants and channels from your Trima Space will appear here.",
   "5d951bbad16901a1": "Pinned",
   "ac29b0467dc525e8": "Recent",
+  "e3f3b876145ce5fa": [["room"], "을(를) 접었습니다"],
   "aecfa12498cf6ec4": "Open conversation",
   "214f3273d10de9f8": "Restore task",
   "de327f2d43741d3e": "Settle task",
@@ -11409,12 +11411,12 @@
   "4b4347a583a51a97": "Needs you",
   "923f23c203c37117": "Tasks",
   "5ab64f8f5ef464a3": "Search tasks",
-  "cb4e926b2fdc8225": "Pair with your Mac or desktop Otto server to view assistant tasks.",
+  "d4c62ed4742f3bbb": "Pair with your Mac or desktop Trima server to view assistant tasks.",
   "cc61c0e08d01bcfe": "All",
   "c3f91eea887f99e8": "No matching tasks",
   "274d58df44f692d0": "All caught up",
   "ba7037d630a2f24d": "Assistant tasks and approvals will show up here.",
-  "a7908507acfec1fe": "Not connected to an Otto server.",
+  "e71b73f6f99b6044": "Not connected to an Trima server.",
   "4e3b325439d22e4b": "Action failed. Try again.",
   "06714781700eb884": "터미널 출력을 보는 중입니다.",
   "a2921f05005996dc": "네이티브 터미널을 사용할 수 없습니다. 텍스트 대체 모드를 사용합니다.",
@@ -12258,7 +12260,7 @@
   ],
   "1f8486f9b5a75976": "사용량 접근 설정을 저장할 수 없습니다",
   "411d9136c9e0dae3": "에이전트 사용량을 표시할까요?",
-  "375975159ce24ae3": "Otto reads these from each agent, system-wide. Pick which agents to allow.",
+  "23de61595b5394af": "Trima reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "웹 또는 데스크톱의 설정 → 제공자에서 에이전트별로 변경할 수 있습니다.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "허용",
@@ -12419,7 +12421,7 @@
   "c43ff42b3f7fabea": "받아쓰기 컨트롤을 숨깁니다",
   "6cd19936ba9f9f89": "받아쓰기 다시 시도",
   "136e886dfbe5951a": "음성 녹음기가 준비되지 않았습니다. 다시 시도하세요.",
-  "0ac30ad20e34e30b": "Update Otto to transcribe on an environment.",
+  "54f299ea708ff704": "Update Trima to transcribe on an environment.",
   "60fbd9ca94b40a70": [["title"], "의 이유"],
   "5609160185fd6322": [
     {
@@ -12513,7 +12515,7 @@
   "a7d580b66c9dff55": [["product"], ", ", ["title"]],
   "07155d80280f5716": "Search space",
   "9b1f113f413e15a3": "Tasks",
-  "8d4588ccd806c5ea": "Space",
+  "26535b3484b19f16": "Space",
   "d818bb7d6e141dec": "스레드",
   "266afba0a5935799": "PR",
   "d25bb6870d32fe56": [
@@ -12652,8 +12654,5 @@
   "1ab119761e56e578": "밝은 모양과 어두운 모양 모두에 적용",
   "24acaf6376f08666": [["theme"], " 테마"],
   "fc81bc22e1922b68": [["mode"], " 모양"],
-  "8d545d54c0a9e950": "에이전트가 실행하는 명령, 편집, 검색을 숨깁니다. 성공한 항목 숨기기는 실패를 남겨 둡니다. Zen은 최종 답변만 표시합니다. 승인, 질문, 오류는 항상 표시됩니다.",
-  "9fe82cc5ff72fe82": "접기",
-  "276d0a75e9721fe8": ["접은 대화 ", ["count"], "개 복원"],
-  "e3f3b876145ce5fa": [["room"], "을(를) 접었습니다"]
+  "8d545d54c0a9e950": "에이전트가 실행하는 명령, 편집, 검색을 숨깁니다. 성공한 항목 숨기기는 실패를 남겨 둡니다. Zen은 최종 답변만 표시합니다. 승인, 질문, 오류는 항상 표시됩니다."
 }

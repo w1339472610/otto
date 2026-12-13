@@ -125,7 +125,7 @@ export interface MxTask {
   modelSelection?: BotModelSelection;
 }
 
-/** A Otto session someone can `@` in a message, for an assistant to read it. */
+/** A Trima session someone can `@` in a message, for an assistant to read it. */
 export interface MxSession {
   threadId: string;
   title: string;

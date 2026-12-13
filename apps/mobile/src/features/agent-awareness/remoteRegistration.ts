@@ -529,7 +529,7 @@ function armAgentAwarenessLiveActivityForLocalWorkNow(input: {
       {
         text: agentActivityText(1, m),
         // oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark
-        title: "Otto",
+        title: "Trima",
         subtitle: m(msg("Agent work in progress")),
         activeCount: 1,
         updatedAt: nowIso,
