@@ -122,7 +122,6 @@ export function parseBotMemoryFacts(text: string): ReadonlyArray<BotMemoryFact> 
   const facts: BotMemoryFact[] = [];
   const lines = text.split(/\r?\n/);
   let fenced = false;
-  let inDoneSection = false;
   lines.forEach((raw, line) => {
     const plain = raw.trim();
     if (FENCE.test(plain)) {
@@ -130,11 +129,6 @@ export function parseBotMemoryFacts(text: string): ReadonlyArray<BotMemoryFact> 
       return;
     }
     if (fenced) return;
-    if (/^#{1,6}(?:\s|$)/.test(plain)) {
-      inDoneSection = DONE_HEADING.test(plain);
-      return;
-    }
-    if (inDoneSection) return;
     const fact = factParts(raw);
     if (fact) facts.push({ line, ...fact });
   });
@@ -158,6 +152,35 @@ export function formatFactLine(input: {
     input.source ? `${SOURCE_SEPARATOR}${input.source}` : "",
   ];
   return `- ${parts.join("")}`;
+}
+
+/** One flat fact list, orca-style: every heading and `## Done` bookkeeping block is dropped. */
+function normalizeBotMemoryRaw(raw: string): string {
+  if (raw.trim() === "") return raw;
+  const kept: string[] = [];
+  let fenced = false;
+  let inDoneSection = false;
+  for (const line of raw.split(/\r?\n/)) {
+    const plain = line.trim();
+    if (FENCE.test(plain)) fenced = !fenced;
+    if (fenced) {
+      kept.push(line);
+      continue;
+    }
+    if (/^#{1,6}(?:\s|$)/.test(plain)) {
+      inDoneSection = DONE_HEADING.test(plain);
+      continue;
+    }
+    if (inDoneSection) continue;
+    if (plain === MEMORY_SEED_INTRO) continue;
+    kept.push(line);
+  }
+  const lines: string[] = [];
+  for (const line of kept) {
+    if (line.trim() === "" && (lines.length === 0 || lines.at(-1)!.trim() === "")) continue;
+    lines.push(line);
+  }
+  return `${[MEMORY_SEED.trimEnd(), "", ...lines].join("\n").trimEnd()}\n`;
 }
 
 const factTextKey = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
@@ -320,7 +343,25 @@ export const makeBotMemory = Effect.fn("BotMemory.make")(function* (deps: BotMem
   const read = Effect.fn("BotMemory.read")(function* (assistantId: string) {
     const filePath = fileOf(assistantId);
     const raw = yield* fs.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
-    return parseBotMemoryFile(assistantId, filePath, raw);
+    const normalized = normalizeBotMemoryRaw(raw);
+    if (normalized === raw) return parseBotMemoryFile(assistantId, filePath, raw);
+    yield* writes.withLock(
+      fileOf(assistantId),
+      Effect.gen(function* () {
+        yield* fs
+          .makeDirectory(dir, { recursive: true })
+          .pipe(Effect.orElseSucceed(() => undefined));
+        yield* writeAtomic(filePath, normalized);
+      }),
+    );
+    return parseBotMemoryFile(assistantId, filePath, normalized);
+  });
+
+  /** Unlocked read for callers that write the same file inside their own lock. */
+  const readNormalized = Effect.fn("BotMemory.readNormalized")(function* (assistantId: string) {
+    const filePath = fileOf(assistantId);
+    const raw = yield* fs.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
+    return parseBotMemoryFile(assistantId, filePath, normalizeBotMemoryRaw(raw));
   });
 
   const append = Effect.fn("BotMemory.append")(
@@ -331,7 +372,7 @@ export const makeBotMemory = Effect.fn("BotMemory.make")(function* (deps: BotMem
       readonly dateIso: string;
       readonly sourceRef?: string;
     }) {
-      const current = yield* read(input.assistantId);
+      const current = yield* readNormalized(input.assistantId);
       const cleaned = brief(redactSecretLike(input.text.replace(/\s+/g, " ")), 240);
       if (cleaned === "") return { updated: false as const, notes: current };
       const line = formatFactLine({
@@ -379,7 +420,7 @@ export const makeBotMemory = Effect.fn("BotMemory.make")(function* (deps: BotMem
       readonly match: string;
       readonly dateIso: string;
     }) {
-      const current = yield* read(input.assistantId);
+      const current = yield* readNormalized(input.assistantId);
       const needle = input.match.trim();
       if (needle === "") return { updated: false as const, notes: current };
       const target = current.facts.find((fact) => fact.text.includes(needle));
@@ -410,7 +451,7 @@ export const makeBotMemory = Effect.fn("BotMemory.make")(function* (deps: BotMem
       readonly dateIso: string;
       readonly enforceCap?: boolean;
     }) {
-      const current = yield* read(input.assistantId);
+      const current = yield* readNormalized(input.assistantId);
       if (current.facts.length === 0) {
         return {
           updated: false as const,
@@ -522,15 +563,16 @@ export const makeBotMemory = Effect.fn("BotMemory.make")(function* (deps: BotMem
         return { ok: false as const, reason: "这条变更已经被撤销过了。" };
       }
       const filePath = fileOf(input.assistantId);
+      const restored = normalizeBotMemoryRaw(target.previousRaw);
       yield* fs.makeDirectory(dir, { recursive: true }).pipe(Effect.orElseSucceed(() => undefined));
-      yield* writeAtomic(filePath, target.previousRaw);
+      yield* writeAtomic(filePath, restored);
       const nextHistory = history.map((item) =>
         item.id === input.historyId ? { ...item, undoneAt: input.undoneAt } : item,
       );
       yield* writeAtomic(historyFileOf(input.assistantId), `${encodePrettyJson(nextHistory)}\n`);
       return {
         ok: true as const,
-        notes: parseBotMemoryFile(input.assistantId, filePath, target.previousRaw),
+        notes: parseBotMemoryFile(input.assistantId, filePath, restored),
         history: nextHistory,
       };
     },
@@ -578,9 +620,10 @@ export const makeBotMemory = Effect.fn("BotMemory.make")(function* (deps: BotMem
   const writeRaw = Effect.fn("BotMemory.writeRaw")(
     function* (assistantId: string, raw: string) {
       const filePath = fileOf(assistantId);
+      const normalized = normalizeBotMemoryRaw(raw);
       yield* fs.makeDirectory(dir, { recursive: true }).pipe(Effect.orElseSucceed(() => undefined));
-      yield* writeAtomic(filePath, raw);
-      return parseBotMemoryFile(assistantId, filePath, raw);
+      yield* writeAtomic(filePath, normalized);
+      return parseBotMemoryFile(assistantId, filePath, normalized);
     },
     (effect, assistantId) => writes.withLock(fileOf(assistantId), effect),
   );

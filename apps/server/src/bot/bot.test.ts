@@ -304,13 +304,11 @@ it("tells a dispatcher who it can hand work to, by name and id", () => {
   expect(botSystemInstructions(false)).toContain("memory_read");
   expect(botSystemInstructions(false)).toContain("memory_forget");
   expect(botSystemInstructions(false)).not.toContain("禁止");
-  expect(botSystemInstructions(false)).toContain("先根据用户意图判断 `mode`");
-  expect(botSystemInstructions(false)).toContain("能独立交付");
-  expect(botSystemInstructions(false)).toContain("结果回传");
+  expect(botSystemInstructions(false)).toContain("`mode` 默认选 `handoff`");
+  expect(botSystemInstructions(false)).toContain("用户能直接看到");
+  expect(botSystemInstructions(false)).not.toContain("当成协作的理由");
   expect(botSystemInstructions(false)).not.toContain("默认；协作模式下");
-  expect(botSystemInstructions(true)).toContain(
-    "根据子任务结果是否要交回当前任务继续推进来选择 `mode`",
-  );
+  expect(botSystemInstructions(true)).toContain("`mode` 默认选 `handoff`");
   expect(botSystemInstructions(true)).toContain("会自动作为新消息发回主线汇报");
   expect(botSystemInstructions(true)).toContain("memory_add");
   expect(Buffer.byteLength(botSystemInstructions(false), "utf8")).toBeLessThan(4_000);
@@ -934,10 +932,6 @@ it("parses and formats flat typed memory facts", () => {
     "- 2026-12-05 Rule: 先读测试再改",
     "- 2026-12-05 Lesson: 建表完成 · from: general#10",
     "",
-    "## Done",
-    "",
-    "- 2026-12-05 已完成的一次性任务",
-    "",
     "## Notes",
     "",
     "- 无日期的旧事实",
@@ -961,8 +955,6 @@ it("parses and formats flat typed memory facts", () => {
     }),
   ).toBe("- 2026-12-05 Fact: 主仓库在 /repo · from: general#1");
   expect(formatMemoryForPrompt(raw)).toContain("先读测试再改");
-  expect(formatMemoryForPrompt(raw)).not.toContain("## Done");
-  expect(formatMemoryForPrompt(raw)).not.toContain("已完成的一次性任务");
   expect(formatMemoryForPrompt("")).toBe("");
 });
 

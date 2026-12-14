@@ -6673,7 +6673,7 @@ ${unseenTopicHistory}
       }
       case "saveNotes": {
         const before = yield* memory.read(input.assistantId);
-        yield* memory.writeRaw(input.assistantId, input.raw);
+        const written = yield* memory.writeRaw(input.assistantId, input.raw);
         if (before.raw !== input.raw) {
           yield* memory.recordHistory({
             id: yield* uuid,
@@ -6682,7 +6682,7 @@ ${unseenTopicHistory}
             summary: "手动编辑笔记",
             at: yield* now(),
             previousRaw: before.raw,
-            nextRaw: input.raw,
+            nextRaw: written.raw,
           });
         }
         yield* refreshNoteCache(input.assistantId);

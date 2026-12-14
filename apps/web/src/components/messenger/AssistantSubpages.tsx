@@ -531,17 +531,9 @@ interface MemoryFact {
 }
 
 const MEMORY_FACT_LINE = /^\s*[-*]\s+(.+?)\s*$/;
-const MEMORY_DONE_HEADING = /^#{1,6}\s+done(?:\s*[（(].*)?\s*$/i;
 
 function parseMemoryFacts(raw: string): ReadonlyArray<MemoryFact> {
-  let inDoneSection = false;
   return raw.split(/\r?\n/).flatMap((line, index) => {
-    const plain = line.trim();
-    if (/^#{1,6}(?:\s|$)/.test(plain)) {
-      inDoneSection = MEMORY_DONE_HEADING.test(plain);
-      return [];
-    }
-    if (inDoneSection) return [];
     const text = MEMORY_FACT_LINE.exec(line)?.[1]?.trim();
     return text ? [{ line: index, text }] : [];
   });
