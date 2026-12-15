@@ -4,6 +4,7 @@ import { formatBytes } from "~/lib/formatBytes";
 import { collectChannelMedia } from "./channelMedia";
 import {
   TASK_WORDS,
+  resolveTopicState,
   type MxAssistant,
   type MxRoom,
   type MxSession,
@@ -102,17 +103,32 @@ export function sessionMentions(sessions: ReadonlyArray<MxSession>): MentionItem
  * The space's work as topics, newest first and one per title, an open one over an archived one:
  * the task the server resolves a `@话题[…]` of that title to.
  */
-export function topicMentions(tasks: ReadonlyArray<{ readonly task: MxTask }>): MentionItem[] {
-  const byAge = tasks.toSorted(
-    (left, right) => Number(left.task.archived === true) - Number(right.task.archived === true),
-  );
-  return byAge.filter(firstPerKey(({ task }) => botRefKey(task.title))).map(({ task }) => ({
-    kind: "topic" as const,
-    id: task.id,
-    title: task.title,
-    note: task.archived === true ? "已收尾" : TASK_WORDS[task.status],
-    insert: `@${BOT_REF_KEYWORDS.topic}[${botRefTitle(task.title)}]`,
-  }));
+export function topicMentions(
+  tasks: ReadonlyArray<{ readonly task: MxTask; readonly recordSeq?: number | undefined }>,
+  space?: MxSpace | undefined,
+): MentionItem[] {
+  const resolved = tasks.map((entry) => {
+    const seq = entry.recordSeq ?? entry.task.recordSeq;
+    const topicState =
+      space !== undefined && seq !== undefined
+        ? resolveTopicState(space, entry.task.roomId, seq, { tasks: [entry.task] })
+        : undefined;
+    return {
+      task: entry.task,
+      archived: topicState?.archived ?? entry.task.archived === true,
+      status: topicState?.status ?? entry.task.status,
+    };
+  });
+  const byAge = resolved.toSorted((left, right) => Number(left.archived) - Number(right.archived));
+  return byAge
+    .filter(firstPerKey(({ task }) => botRefKey(task.title)))
+    .map(({ task, archived, status }) => ({
+      kind: "topic" as const,
+      id: task.id,
+      title: task.title,
+      note: archived ? "已收尾" : TASK_WORDS[status],
+      insert: `@${BOT_REF_KEYWORDS.topic}[${botRefTitle(task.title)}]`,
+    }));
 }
 
 /**

@@ -446,7 +446,7 @@ function Sidebar({
           {...props}
         >
           <div
-            className="flex h-full w-full flex-col bg-sidebar surface-grain group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5"
+            className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-sidebar surface-grain group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5"
             data-sidebar="sidebar"
             data-slot="sidebar-inner"
           >
@@ -680,12 +680,16 @@ function SidebarRail({
         setTargetWidth(width);
         return width;
       },
-      finish(finalWidth, moved) {
+      finish(_finalWidth, moved) {
         suppressClickRef.current = moved;
-        commitSidebarWidth(wrapper, options, finalWidth);
         if (moved && collapsePending) setOpen(false);
       },
-      cleanup() {
+      cleanup(committed) {
+        // Commit --sidebar-width before clearing inline width/transition-duration so releasing a drag
+        // cannot briefly snap back to the previous width and trigger a spurious transition.
+        if (committed) {
+          commitSidebarWidth(wrapper, options, width);
+        }
         if (canCollapse) {
           delete wrapper.dataset.sidebarDragState;
           sidebarContainer.style.removeProperty("left");
@@ -738,7 +742,7 @@ function SidebarRail({
         canResize
           ? "cursor-col-resize"
           : "in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize [[data-side=left][data-state=collapsed]_&]:cursor-e-resize [[data-side=right][data-state=collapsed]_&]:cursor-w-resize",
-        "group-data-[collapsible=offcanvas]:translate-x-0 hover:group-data-[collapsible=offcanvas]:bg-sidebar group-data-[collapsible=offcanvas]:after:left-full",
+        "group-data-[collapsible=offcanvas]:translate-x-0 group-data-[collapsible=offcanvas]:after:left-full",
         "[[data-side=left][data-collapsible=offcanvas]_&]:-right-2",
         "[[data-side=right][data-collapsible=offcanvas]_&]:-left-2",
         className,

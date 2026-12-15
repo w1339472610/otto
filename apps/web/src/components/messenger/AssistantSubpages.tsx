@@ -5,6 +5,8 @@ import type {
   BotAvatarShape,
   BotMemoryHistoryEntry,
   BotMemoryHistoryKind,
+  BotModelSelection,
+  ServerProvider,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
@@ -553,15 +555,35 @@ const HISTORY_KIND_LABELS: Record<BotMemoryHistoryKind, string> = {
   undo: "撤销",
 };
 
+const FOLLOW_BACKGROUND_MODEL = "__background__";
+
+function formatModelLabel(
+  selection: BotModelSelection | null,
+  providers: ReadonlyArray<ServerProvider>,
+): string | null {
+  if (selection === null) return null;
+  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+  const providerLabel = provider?.displayName ?? selection.instanceId;
+  const modelLabel =
+    provider?.models.find((candidate) => candidate.slug === selection.model)?.name ??
+    selection.model;
+  return `${providerLabel} · ${modelLabel}`;
+}
+
 export function MemorySubpage(props: {
   readonly memoryEnabled: boolean;
   readonly savingMemorySetting: boolean;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly memoryTidyModel: BotModelSelection | null;
+  readonly inheritedBackgroundModel: BotModelSelection | null;
+  readonly savingMemoryTidyModel: boolean;
   readonly tidyingNotes: boolean;
   readonly notesRaw: string;
   readonly savingNotes: boolean;
   readonly memoryHistory: ReadonlyArray<BotMemoryHistoryEntry>;
   readonly undoingHistoryId: string | null;
   readonly onToggleMemory: (next: boolean) => void;
+  readonly onChangeMemoryTidyModel: (next: BotModelSelection | null) => void;
   readonly onTidyNotes: () => void;
   readonly onChange: (next: string) => void;
   readonly onSaveNotes: (rawOverride?: string) => void;
@@ -577,6 +599,18 @@ export function MemorySubpage(props: {
 
   const memoryFacts = parseMemoryFacts(props.notesRaw);
   const totalCount = memoryFacts.length;
+  const usableProviders = props.providers.filter(
+    (provider) => provider.enabled && provider.installed,
+  );
+  const tidySelection = props.memoryTidyModel;
+  const tidyProvider =
+    tidySelection === null
+      ? undefined
+      : usableProviders.find((provider) => provider.instanceId === tidySelection.instanceId);
+  const inheritedBackgroundLabel = formatModelLabel(
+    props.inheritedBackgroundModel,
+    props.providers,
+  );
 
   const commitFacts = (next: ReadonlyArray<MemoryFact>) => {
     const serialized = serializeMemoryFacts(next);
@@ -635,6 +669,72 @@ export function MemorySubpage(props: {
               onClick={() => props.onToggleMemory(!props.memoryEnabled)}
             />
           </div>
+        </div>
+
+        <div className="mx-pro-item">
+          <div className="mx-botset-pro-row">
+            <div className="mx-botset-pro-info">
+              <div className="mx-botset-pro-title">整理模型</div>
+              <div className="mx-botset-pro-desc">
+                {tidySelection !== null
+                  ? "已为该助手单独指定整理模型"
+                  : inheritedBackgroundLabel !== null
+                    ? `未单独配置，跟随后台模型（${inheritedBackgroundLabel}）`
+                    : "未单独配置，跟随后台模型或助手默认模型"}
+              </div>
+            </div>
+            <select
+              aria-label="整理模型提供商"
+              className="mx-pro-ctrl"
+              disabled={props.savingMemoryTidyModel}
+              value={tidySelection?.instanceId ?? FOLLOW_BACKGROUND_MODEL}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (value === FOLLOW_BACKGROUND_MODEL) {
+                  props.onChangeMemoryTidyModel(null);
+                  return;
+                }
+                const nextProvider = usableProviders.find((p) => p.instanceId === value);
+                const defaultModel =
+                  nextProvider?.models.find((m) => m.isDefault)?.slug ??
+                  nextProvider?.models[0]?.slug ??
+                  "";
+                if (defaultModel !== "") {
+                  props.onChangeMemoryTidyModel({ instanceId: value, model: defaultModel });
+                }
+              }}
+            >
+              <option value={FOLLOW_BACKGROUND_MODEL}>跟随后台模型</option>
+              {usableProviders.map((candidate) => (
+                <option key={candidate.instanceId} value={candidate.instanceId}>
+                  {candidate.displayName ?? candidate.instanceId}
+                </option>
+              ))}
+            </select>
+          </div>
+          {tidyProvider !== undefined && tidySelection !== null && (
+            <div className="mx-pro-subbar">
+              <span className="mx-pro-subbar-label">具体模型</span>
+              <select
+                aria-label="整理具体模型"
+                className="mx-pro-ctrl"
+                disabled={props.savingMemoryTidyModel}
+                value={tidySelection.model}
+                onChange={(event) =>
+                  props.onChangeMemoryTidyModel({
+                    instanceId: tidySelection.instanceId,
+                    model: event.target.value,
+                  })
+                }
+              >
+                {tidyProvider.models.map((model) => (
+                  <option key={model.slug} value={model.slug}>
+                    {model.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         <div className="mx-pro-item mx-mem-status-bar">

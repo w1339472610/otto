@@ -1,5 +1,6 @@
 import type {
   BotChoiceCard,
+  BotProcessItem,
   BotTaskStep,
   BotWorkStep,
   OrchestrationV2DomainEvent,
@@ -14,7 +15,18 @@ import { isActiveRun } from "../orchestration-v2/ThreadManagementService.ts";
 import { brief } from "./prompt.ts";
 
 const MAX_TRAIL_STEPS = 30;
+const MAX_PROCESS_ITEMS = 40;
+const MAX_THOUGHT_CHARS = 300;
+const MAX_PROCESS_MESSAGE_CHARS = 1600;
 const INTERNAL_CHAT_TOOLS = new Set(["chat_reply", "chat_tasks", "chat_history", "chat_channels"]);
+const PROCESS_TOOL_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
+  "command_execution",
+  "file_change",
+  "file_search",
+  "web_search",
+  "dynamic_tool",
+  "subagent",
+]);
 const WAITING_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "approval_request",
   "user_input_request",
@@ -26,6 +38,8 @@ export interface LiveTurnProgress {
   readonly runId: RunId;
   readonly trailByItemId: Map<string, BotWorkStep>;
   readonly trailOrder: Array<string>;
+  readonly processByItemId: Map<string, BotProcessItem>;
+  readonly processOrder: Array<string>;
   readonly waitingItemIds: Set<string>;
   readonly bridgedRequestIds: Set<string>;
   step: BotTaskStep | undefined;
@@ -45,12 +59,23 @@ export function createLiveProgress(runId: RunId): LiveTurnProgress {
     runId,
     trailByItemId: new Map(),
     trailOrder: [],
+    processByItemId: new Map(),
+    processOrder: [],
     waitingItemIds: new Set(),
     bridgedRequestIds: new Set(),
     step: undefined,
     runWaiting: false,
     writing: false,
   };
+}
+
+/** Clears per-segment trail/process when a steered turn starts a new live reply card. */
+export function resetProgressForSegment(progress: LiveTurnProgress): void {
+  progress.trailByItemId.clear();
+  progress.trailOrder.length = 0;
+  progress.processByItemId.clear();
+  progress.processOrder.length = 0;
+  progress.writing = false;
 }
 
 function shortPath(raw: string): string {
@@ -175,6 +200,55 @@ function sameStep(left: BotWorkStep | undefined, right: BotWorkStep): boolean {
   );
 }
 
+function sameProcessItem(left: BotProcessItem | undefined, right: BotProcessItem): boolean {
+  if (left === undefined || left.kind !== right.kind) return false;
+  if (left.kind === "step" && right.kind === "step") {
+    return sameStep(left.step, right.step) && left.active === right.active;
+  }
+  if (left.kind === "thought" && right.kind === "thought") {
+    return left.text === right.text && left.active === right.active;
+  }
+  if (left.kind === "message" && right.kind === "message") {
+    return left.text === right.text && left.streaming === right.streaming;
+  }
+  return false;
+}
+
+function boundThoughtText(raw: string): string {
+  const cleaned = raw.trim();
+  if (cleaned === "") return "";
+  const lines = cleaned
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  const tail = lines.at(-1) ?? cleaned;
+  return tail.length <= MAX_THOUGHT_CHARS ? tail : `${tail.slice(0, MAX_THOUGHT_CHARS - 1)}…`;
+}
+
+function boundProcessMessage(raw: string): string {
+  const cleaned = raw.trim();
+  if (cleaned.length <= MAX_PROCESS_MESSAGE_CHARS) return cleaned;
+  return `${cleaned.slice(0, MAX_PROCESS_MESSAGE_CHARS - 1)}…`;
+}
+
+function upsertProcessItem(
+  progress: LiveTurnProgress,
+  itemId: string,
+  next: BotProcessItem,
+): boolean {
+  const previous = progress.processByItemId.get(itemId);
+  if (sameProcessItem(previous, next)) return false;
+  if (previous === undefined) {
+    progress.processOrder.push(itemId);
+    while (progress.processOrder.length > MAX_PROCESS_ITEMS) {
+      const dropped = progress.processOrder.shift();
+      if (dropped !== undefined) progress.processByItemId.delete(dropped);
+    }
+  }
+  progress.processByItemId.set(itemId, next);
+  return true;
+}
+
 function sameTaskStep(left: BotTaskStep | undefined, right: BotTaskStep | undefined): boolean {
   if (left === undefined && right === undefined) return true;
   if (left === undefined || right === undefined) return false;
@@ -280,29 +354,72 @@ export function applyDomainEvent(
         };
       }
       if (item.type === "assistant_message") {
-        const nextWriting = item.streaming && item.text.trim() !== "";
-        const changed = progress.writing !== nextWriting;
+        const text = boundProcessMessage(item.text);
+        const nextWriting = item.streaming && text !== "";
+        const writingChanged = progress.writing !== nextWriting;
         progress.writing = nextWriting;
-        return { changed, urgent: false, terminalRun: undefined };
+        const processChanged =
+          text !== ""
+            ? upsertProcessItem(progress, item.id, {
+                kind: "message",
+                text,
+                ...(item.streaming ? { streaming: true } : {}),
+              })
+            : false;
+        return { changed: writingChanged || processChanged, urgent: false, terminalRun: undefined };
+      }
+      if (item.type === "reasoning") {
+        const thought = boundThoughtText(item.text);
+        const processChanged =
+          thought !== ""
+            ? upsertProcessItem(progress, item.id, {
+                kind: "thought",
+                text: thought,
+                ...(item.streaming ? { active: true } : {}),
+              })
+            : false;
+        const step: BotWorkStep = { k: "think" };
+        const previous = progress.trailByItemId.get(item.id);
+        let trailChanged = false;
+        if (!sameStep(previous, step)) {
+          if (previous === undefined) {
+            progress.trailOrder.push(item.id);
+            while (progress.trailOrder.length > MAX_TRAIL_STEPS) {
+              const dropped = progress.trailOrder.shift();
+              if (dropped !== undefined) progress.trailByItemId.delete(dropped);
+            }
+          }
+          progress.trailByItemId.set(item.id, step);
+          trailChanged = true;
+        }
+        progress.writing = false;
+        return { changed: processChanged || trailChanged, urgent: false, terminalRun: undefined };
       }
       const step = turnItemToWorkStep(item);
       if (step === undefined) {
         return { changed: false, urgent: false, terminalRun: undefined };
       }
+      const active = item.status === "running" || item.status === "pending";
+      const processChanged = upsertProcessItem(progress, item.id, {
+        kind: "step",
+        step,
+        ...(active ? { active: true } : {}),
+      });
       const previous = progress.trailByItemId.get(item.id);
-      if (sameStep(previous, step)) {
-        return { changed: false, urgent: false, terminalRun: undefined };
-      }
-      if (previous === undefined) {
-        progress.trailOrder.push(item.id);
-        while (progress.trailOrder.length > MAX_TRAIL_STEPS) {
-          const dropped = progress.trailOrder.shift();
-          if (dropped !== undefined) progress.trailByItemId.delete(dropped);
+      let trailChanged = false;
+      if (!sameStep(previous, step)) {
+        if (previous === undefined) {
+          progress.trailOrder.push(item.id);
+          while (progress.trailOrder.length > MAX_TRAIL_STEPS) {
+            const dropped = progress.trailOrder.shift();
+            if (dropped !== undefined) progress.trailByItemId.delete(dropped);
+          }
         }
+        progress.trailByItemId.set(item.id, step);
+        trailChanged = true;
       }
-      progress.trailByItemId.set(item.id, step);
       progress.writing = false;
-      return { changed: true, urgent: false, terminalRun: undefined };
+      return { changed: processChanged || trailChanged, urgent: false, terminalRun: undefined };
     }
     default:
       return { changed: false, urgent: false, terminalRun: undefined };
@@ -320,6 +437,68 @@ export function snapshotTrail(progress: LiveTurnProgress): ReadonlyArray<BotWork
     if (step !== undefined) steps.push(step);
   }
   return steps;
+}
+
+export function snapshotProcess(progress: LiveTurnProgress): ReadonlyArray<BotProcessItem> {
+  const items: Array<BotProcessItem> = [];
+  for (const id of progress.processOrder) {
+    const item = progress.processByItemId.get(id);
+    if (item !== undefined) items.push(item);
+  }
+  return items;
+}
+
+/**
+ * Extracts chronological non-conclusion process items (historical reasoning, intermediate
+ * assistant messages, and tool steps) for a finished turn, excluding the final answer messages.
+ */
+export function extractFinalProcess(
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+): ReadonlyArray<BotProcessItem> {
+  const ordered = items.toSorted((left, right) => left.ordinal - right.ordinal);
+  let lastTool = -1;
+  ordered.forEach((item, index) => {
+    if (PROCESS_TOOL_TYPES.has(item.type)) lastTool = index;
+  });
+
+  const excludedAssistantIndexes = new Set<number>();
+  let hasPostToolAssistant = false;
+  for (let i = lastTool + 1; i < ordered.length; i += 1) {
+    const item = ordered[i];
+    if (item?.type === "assistant_message" && item.text.trim() !== "") {
+      excludedAssistantIndexes.add(i);
+      hasPostToolAssistant = true;
+    }
+  }
+  if (!hasPostToolAssistant) {
+    for (let i = ordered.length - 1; i >= 0; i -= 1) {
+      const item = ordered[i];
+      if (item?.type === "assistant_message" && item.text.trim() !== "") {
+        excludedAssistantIndexes.add(i);
+        break;
+      }
+    }
+  }
+
+  const result: Array<BotProcessItem> = [];
+  for (const [index, item] of ordered.entries()) {
+    if (item.type === "assistant_message") {
+      if (excludedAssistantIndexes.has(index)) continue;
+      const text = boundProcessMessage(item.text);
+      if (text !== "") result.push({ kind: "message", text });
+      continue;
+    }
+    if (item.type === "reasoning") {
+      const text = boundThoughtText(item.text);
+      if (text !== "") result.push({ kind: "thought", text });
+      continue;
+    }
+    const step = turnItemToWorkStep(item);
+    if (step !== undefined) {
+      result.push({ kind: "step", step });
+    }
+  }
+  return result.slice(-MAX_PROCESS_ITEMS);
 }
 
 export function describeLiveStatus(progress: LiveTurnProgress): string | undefined {

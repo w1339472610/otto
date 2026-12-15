@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react";
 import type { MxSpace } from "./messengerModel";
 import { messengerMock } from "./messengerMock";
 
-export type BotSidebarTabKey = "attention" | "dm" | "channel" | "topic";
+export type BotSidebarTabKey = "dm" | "channel" | "topic";
 
 export type ModeSlideDirection = "to-bot" | "to-sessions";
 
@@ -37,6 +37,7 @@ export interface MessengerUiPersisted {
   readonly snoozedTasks: Readonly<Record<string, SnoozedTaskEntry>>;
   readonly visibleTabs: Readonly<Record<BotSidebarTabKey, boolean>>;
   readonly pinnedMessageSeqs: Readonly<Record<string, ReadonlyArray<number>>>;
+  readonly selectedChannelAssistantIds: Readonly<Record<string, string>>;
   readonly focusRailOpen: boolean;
   readonly lastRoomId: string | null;
   readonly lastSessionPath: string | null;
@@ -53,7 +54,6 @@ const STORAGE_KEY = "t3code:messenger:ui-state:v1";
 const LEGACY_LAST_ROOM_KEY = "t3code:messenger:last-room";
 
 const DEFAULT_VISIBLE_TABS: Record<BotSidebarTabKey, boolean> = {
-  attention: true,
   dm: true,
   channel: true,
   topic: true,
@@ -74,6 +74,7 @@ function defaultPersisted(): MessengerUiPersisted {
     snoozedTasks: {},
     visibleTabs: { ...DEFAULT_VISIBLE_TABS },
     pinnedMessageSeqs: {},
+    selectedChannelAssistantIds: {},
     focusRailOpen: true,
     lastRoomId: legacyLastRoom,
     lastSessionPath: null,
@@ -120,6 +121,14 @@ function readPersisted(): MessengerUiPersisted {
       pinnedMessageSeqs:
         parsed.pinnedMessageSeqs && typeof parsed.pinnedMessageSeqs === "object"
           ? parsed.pinnedMessageSeqs
+          : {},
+      selectedChannelAssistantIds:
+        parsed.selectedChannelAssistantIds && typeof parsed.selectedChannelAssistantIds === "object"
+          ? Object.fromEntries(
+              Object.entries(parsed.selectedChannelAssistantIds).filter(
+                (entry): entry is [string, string] => typeof entry[1] === "string",
+              ),
+            )
           : {},
       focusRailOpen: typeof parsed.focusRailOpen === "boolean" ? parsed.focusRailOpen : true,
       lastRoomId: typeof parsed.lastRoomId === "string" ? parsed.lastRoomId : fallback.lastRoomId,
@@ -189,6 +198,17 @@ export function useMessengerUiState(): MessengerUiState {
 export function setLastRoomId(roomId: string): void {
   if (currentState.lastRoomId === roomId) return;
   updatePersisted((prev) => ({ ...prev, lastRoomId: roomId }));
+}
+
+export function setChannelSelectedAssistant(roomId: string, assistantId: string): void {
+  if (currentState.selectedChannelAssistantIds[roomId] === assistantId) return;
+  updatePersisted((prev) => ({
+    ...prev,
+    selectedChannelAssistantIds: {
+      ...prev.selectedChannelAssistantIds,
+      [roomId]: assistantId,
+    },
+  }));
 }
 
 export function setLastSessionPath(path: string): void {
@@ -370,12 +390,15 @@ export function computeSnoozePresets(now: number): ReadonlyArray<{
   readonly tag: string;
   readonly until: number;
 }> {
-  const in30m = now + 30 * 60_000;
-  const in2h = now + 2 * 3600_000;
+  const in1h = now + 60 * 60_000;
 
-  const tomorrow = new Date(now);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  tomorrow.setHours(9, 0, 0, 0);
+  const tomorrowAm = new Date(now);
+  tomorrowAm.setDate(tomorrowAm.getDate() + 1);
+  tomorrowAm.setHours(9, 0, 0, 0);
+
+  const tomorrowPm = new Date(now);
+  tomorrowPm.setDate(tomorrowPm.getDate() + 1);
+  tomorrowPm.setHours(14, 0, 0, 0);
 
   const nextMon = new Date(now);
   const day = nextMon.getDay();
@@ -383,10 +406,13 @@ export function computeSnoozePresets(now: number): ReadonlyArray<{
   nextMon.setDate(nextMon.getDate() + daysToMon);
   nextMon.setHours(9, 0, 0, 0);
 
+  const in1hDate = new Date(in1h);
+  const in1hClock = `${String(in1hDate.getHours()).padStart(2, "0")}:${String(in1hDate.getMinutes()).padStart(2, "0")}`;
+
   return [
-    { id: "30m", label: "30 分钟后", tag: "30分钟后", until: in30m },
-    { id: "2h", label: "2 小时后", tag: "2小时后", until: in2h },
-    { id: "tomorrow", label: "明天早上 9:00", tag: "明天 09:00", until: tomorrow.getTime() },
-    { id: "next-week", label: "下周一", tag: "下周一", until: nextMon.getTime() },
+    { id: "1h", label: "1 小时后", tag: in1hClock, until: in1h },
+    { id: "tomorrow-am", label: "明天上午", tag: "09:00", until: tomorrowAm.getTime() },
+    { id: "tomorrow-pm", label: "明天下午", tag: "14:00", until: tomorrowPm.getTime() },
+    { id: "next-week", label: "下周一", tag: "09:00", until: nextMon.getTime() },
   ];
 }

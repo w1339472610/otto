@@ -2143,6 +2143,42 @@ it.effect.each([false, true])("rejects thread.create for an existing id (deleted
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("repairs a legacy bot origin while setting its persona", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:legacy-bot-origin");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-legacy-bot-origin"),
+      threadId,
+      projectId: ProjectId.make("project:legacy-bot-origin"),
+      title: "Legacy bot thread",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const botOrigin = {
+      channelId: "dm-lead",
+      assistantId: "lead",
+      kind: "channel" as const,
+    };
+    yield* orchestrator.dispatch({
+      type: "thread.bot-origin.set",
+      commandId: CommandId.make("set-legacy-bot-origin-persona"),
+      threadId,
+      personaText: "新人设",
+      botOrigin,
+    });
+    const thread = yield* projections.getThread(threadId);
+    assert.deepEqual(thread.botOrigin, { ...botOrigin, personaText: "新人设" });
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("starts, finishes and follows up a task without reading the parent's history", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

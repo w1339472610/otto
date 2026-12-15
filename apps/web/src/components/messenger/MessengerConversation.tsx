@@ -1,11 +1,18 @@
-import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import {
+  AuthOrchestrationOperateScope,
+  type BotRoutine,
+  type EnvironmentId,
+  type ScheduledTask,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import { T, useGT, useMessages } from "gt-react";
 import {
   ArrowDownIcon,
   ChevronLeftIcon,
   EllipsisIcon,
   GitBranchIcon,
   ImageIcon,
+  InboxIcon,
   MegaphoneIcon,
   MessageSquareIcon,
   PanelRightIcon,
@@ -18,9 +25,21 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { isElectron } from "~/env";
+import { useClientSettings } from "~/hooks/useSettings";
 import { observeResize } from "~/lib/observeResize";
+import { useEnvironmentQuery } from "~/state/query";
+import { serverEnvironment } from "~/state/server";
+import { readEnvironmentScope } from "~/state/session";
+import { useAtomCommand } from "~/state/use-atom-command";
 
-import { ConversationFocusCard, groupFocusTopics } from "./ConversationFocusCard";
+import {
+  ConversationFocusCard,
+  collectRoomScheduledEntries,
+  groupFocusTopics,
+  type FocusScheduledEntry,
+} from "./ConversationFocusCard";
+import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
+import { useFlash } from "./messengerContext";
 import { RoomFace, AssistantFace } from "./Faces";
 import { BotSelectionToolbar } from "./BotSelectionToolbar";
 import { LoadEarlierMessages } from "./LoadEarlierMessages";
@@ -30,6 +49,7 @@ import { useAutoScroll, useVisibleMessages } from "./messengerHooks";
 import {
   ME,
   assistantOf,
+  countSpaceNeedsYouMatters,
   dayLabel,
   isGrouped,
   roomMessages,
@@ -106,10 +126,13 @@ export function MessengerConversation(props: {
   readonly botSpace: BotSpaceConnection;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly onToggleSettings: () => void;
+  readonly onToggleInbox?: ((options?: { readonly scope?: "all" | "room" }) => void) | undefined;
   readonly onToggleMedia: () => void;
   readonly onToggleTimeline?: (() => void) | undefined;
   readonly onToggleNotice?: (() => void) | undefined;
   readonly onToggleSearch?: (() => void) | undefined;
+  readonly onOpenRoutine?: ((routine: BotRoutine) => void) | undefined;
+  readonly onOpenScheduledTask?: ((task: ScheduledTask) => void) | undefined;
   readonly onToggleRightPanel: () => void;
   readonly onBackToList?: (() => void) | undefined;
   readonly onFocusMessageRef?: ((focus: (seq: number) => void) => void) | undefined;
@@ -119,6 +142,21 @@ export function MessengerConversation(props: {
 }) {
   const { space, room, now, actions } = props;
   const gt = useGT();
+  const messages = useMessages();
+  const flash = useFlash();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const scheduledTasksQuery = useEnvironmentQuery(
+    props.environmentId != null && !props.demo
+      ? serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} })
+      : null,
+    messages,
+  );
+  const runScheduledTaskNow = useAtomCommand(serverEnvironment.runScheduledTaskNow, {
+    label: "messenger focus scheduled task run now",
+  });
+  const setScheduledTaskEnabled = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
+    label: "messenger focus scheduled task toggle",
+  });
   const ui = useMessengerUiState();
   const isMobileView = props.onBackToList !== undefined;
   const pinnedRoomIds = useMobilePinnedRoomIds();
@@ -254,8 +292,99 @@ export function MessengerConversation(props: {
       ? task.roomId === room.id || task.doerId === room.assistantId
       : task.roomId === room.id,
   );
-  const { waitingTopics, runningTopics, queuedTopics, completedTopics, settledTopics } =
-    groupFocusTopics(space, roomTasks);
+  const {
+    waitingTopics,
+    runningTopics,
+    queuedTopics,
+    snoozedTopics,
+    completedTopics,
+    settledTopics,
+  } = groupFocusTopics(space, roomTasks, {
+    now,
+    localSnoozedTasks: ui.snoozedTasks,
+  });
+  const spaceNeedsYouCount = countSpaceNeedsYouMatters(space, now, ui.snoozedTasks);
+  const scheduledEntries = collectRoomScheduledEntries({
+    space,
+    room,
+    routines: props.botSpace.snapshot?.routines ?? [],
+    scheduledTasks: scheduledTasksQuery.data?.tasks ?? [],
+    formatScheduledTask: (task) =>
+      scheduleLabel(
+        task.schedule,
+        timestampFormat,
+        scheduledTasksQuery.data?.timeZone,
+        task.nextRunAt,
+        messages,
+      ),
+  });
+  const handleOpenScheduled = (entry: FocusScheduledEntry) => {
+    if (entry.kind === "routine" && entry.routine !== undefined) {
+      props.onOpenRoutine?.(entry.routine);
+      return;
+    }
+    if (entry.kind === "scheduled_task" && entry.scheduledTask !== undefined) {
+      props.onOpenScheduledTask?.(entry.scheduledTask);
+    }
+  };
+  const handleRunScheduledNow = (entry: FocusScheduledEntry) => {
+    if (entry.kind === "routine" && entry.routine !== undefined) {
+      const routine = entry.routine;
+      void props.botSpace.command({ type: "runRoutineNow", id: routine.id }).then((err) => {
+        if (err !== null) flash(`试跑失败：${err}`);
+        else flash(`已开始在独立线程试跑「${routine.name}」`);
+      });
+      return;
+    }
+    if (
+      entry.kind === "scheduled_task" &&
+      entry.scheduledTask !== undefined &&
+      props.environmentId != null &&
+      readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      const task = entry.scheduledTask;
+      void runScheduledTaskNow({
+        environmentId: props.environmentId,
+        input: { id: task.id },
+      }).then((result) => {
+        if (result._tag === "Failure") {
+          flash(`运行失败：${task.title}`);
+        } else {
+          flash(`已开始运行「${task.title}」`);
+        }
+      });
+    }
+  };
+  const handleToggleScheduledEnabled = (entry: FocusScheduledEntry, enabled: boolean) => {
+    if (entry.kind === "routine" && entry.routine !== undefined) {
+      const routine = entry.routine;
+      void props.botSpace
+        .command({
+          type: "saveRoutine",
+          routine: { ...routine, enabled },
+        })
+        .then((err) => {
+          if (err !== null) flash(`更新失败：${err}`);
+        });
+      return;
+    }
+    if (
+      entry.kind === "scheduled_task" &&
+      entry.scheduledTask !== undefined &&
+      props.environmentId != null &&
+      readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      const task = entry.scheduledTask;
+      void setScheduledTaskEnabled({
+        environmentId: props.environmentId,
+        input: { id: task.id, enabled },
+      }).then((result) => {
+        if (result._tag === "Failure") {
+          flash(`更新失败：${task.title}`);
+        }
+      });
+    }
+  };
   const unansweredChoices = main.filter(
     (msg) =>
       msg.by !== ME &&
@@ -443,13 +572,6 @@ export function MessengerConversation(props: {
     };
   }, []);
 
-  const autoReplyAssistant =
-    room.kind === "channel" &&
-    room.autoReplyAssistantId !== undefined &&
-    room.members.includes(room.autoReplyAssistantId)
-      ? assistantOf(space, room.autoReplyAssistantId)
-      : undefined;
-
   let sub: ReactNode;
   if (live !== undefined) {
     sub = (
@@ -461,10 +583,7 @@ export function MessengerConversation(props: {
   } else if (room.kind === "dm") {
     sub = assistant?.tagline ?? "";
   } else {
-    sub =
-      autoReplyAssistant !== undefined
-        ? `${room.members.length - 1} 个助手 · ${autoReplyAssistant.name} 主动应答`
-        : `${room.members.length - 1} 个助手`;
+    sub = `${room.members.length - 1} 个助手`;
   }
 
   return (
@@ -565,6 +684,29 @@ export function MessengerConversation(props: {
           </button>
 
           <div className="mx-head-actions">
+            {props.onToggleInbox !== undefined && (
+              <button
+                type="button"
+                className="mx-icon-btn mx-head-inbox-btn"
+                aria-label="收件箱"
+                data-tip={props.tasksOpen ? "收起收件箱" : "打开收件箱"}
+                data-tip-pos="below"
+                data-on={props.tasksOpen || undefined}
+                data-inbox-header-toggle=""
+                onClick={() => props.onToggleInbox?.({ scope: "all" })}
+              >
+                <InboxIcon className="size-4" />
+                {spaceNeedsYouCount > 0 && (
+                  <span
+                    className="mx-head-inbox-badge"
+                    aria-label={`${spaceNeedsYouCount} 项需要你`}
+                  >
+                    {spaceNeedsYouCount}
+                  </span>
+                )}
+              </button>
+            )}
+
             {noticeToggleHandler !== undefined && (
               <button
                 type="button"
@@ -711,11 +853,21 @@ export function MessengerConversation(props: {
             unansweredChoices={unansweredChoices}
             runningTopics={runningTopics}
             queuedTopics={queuedTopics}
+            snoozedTopics={snoozedTopics}
             completedTopics={completedTopics}
             settledTopics={settledTopics}
+            scheduledEntries={scheduledEntries}
             mode="inline"
             actions={actions}
             onFocusMessage={focusMessage}
+            onOpenInbox={
+              props.onToggleInbox !== undefined
+                ? () => props.onToggleInbox?.({ scope: "room" })
+                : undefined
+            }
+            onOpenScheduled={handleOpenScheduled}
+            onRunScheduledNow={handleRunScheduledNow}
+            onToggleScheduledEnabled={handleToggleScheduledEnabled}
             timelineOpen={props.timelineOpen}
             mediaOpen={props.mediaOpen}
             noticeOpen={props.noticeOpen}
@@ -750,12 +902,22 @@ export function MessengerConversation(props: {
                   unansweredChoices={unansweredChoices}
                   runningTopics={runningTopics}
                   queuedTopics={queuedTopics}
+                  snoozedTopics={snoozedTopics}
                   completedTopics={completedTopics}
                   settledTopics={settledTopics}
+                  scheduledEntries={scheduledEntries}
                   mode="popover"
                   actions={actions}
                   onFocusMessage={focusMessage}
                   onDismissPopover={() => setFocusPopoverOpen(false)}
+                  onOpenInbox={
+                    props.onToggleInbox !== undefined
+                      ? () => props.onToggleInbox?.({ scope: "room" })
+                      : undefined
+                  }
+                  onOpenScheduled={handleOpenScheduled}
+                  onRunScheduledNow={handleRunScheduledNow}
+                  onToggleScheduledEnabled={handleToggleScheduledEnabled}
                   timelineOpen={props.timelineOpen}
                   mediaOpen={props.mediaOpen}
                   noticeOpen={props.noticeOpen}
@@ -890,12 +1052,22 @@ export function MessengerConversation(props: {
                 unansweredChoices={unansweredChoices}
                 runningTopics={runningTopics}
                 queuedTopics={queuedTopics}
+                snoozedTopics={snoozedTopics}
                 completedTopics={completedTopics}
                 settledTopics={settledTopics}
+                scheduledEntries={scheduledEntries}
                 mode="popover"
                 actions={actions}
                 onFocusMessage={focusMessage}
                 onDismissPopover={() => setFocusSheetOpen(false)}
+                onOpenInbox={
+                  props.onToggleInbox !== undefined
+                    ? () => props.onToggleInbox?.({ scope: "room" })
+                    : undefined
+                }
+                onOpenScheduled={handleOpenScheduled}
+                onRunScheduledNow={handleRunScheduledNow}
+                onToggleScheduledEnabled={handleToggleScheduledEnabled}
                 timelineOpen={props.timelineOpen}
                 mediaOpen={props.mediaOpen}
                 noticeOpen={props.noticeOpen}

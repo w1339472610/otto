@@ -46,7 +46,6 @@ export function LabsSettingsPanel() {
         <WorkflowSkippedRunsRow />
         <PromptSuggestionsRow />
         <McpGatewayRow />
-        <ConnectedAppsRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
@@ -472,32 +471,6 @@ function AgentFeedbackRow() {
             ))}
           </SelectPopup>
         </Select>
-      }
-    />
-  );
-}
-
-function ConnectedAppsRow() {
-  const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const gt = useGT();
-  return (
-    <SettingsRow
-      {...searchableSetting("connected-apps-beta")}
-      devicePreference
-      description={
-        <T>
-          Show a Connected apps chip at the bottom of the assistant sidebar. Use it to connect MCP
-          servers and other tools and choose which assistants can use them.
-        </T>
-      }
-      control={
-        <Switch
-          checked={settings.connectedAppsEnabled}
-          onCheckedChange={(checked) => updateSettings({ connectedAppsEnabled: Boolean(checked) })}
-          aria-label={gt`Connected apps`}
-        />
       }
     />
   );

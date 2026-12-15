@@ -2,6 +2,7 @@ import type {
   BotAssistant,
   BotBinding,
   BotChannel,
+  BotModelSelection,
   BotRoutine,
   RuntimeMode,
   ServerProvider,
@@ -51,6 +52,7 @@ import {
 } from "./BotProactiveSubpages";
 import { AssistantFace, BotFace } from "./Faces";
 import { FeishuBotPanel, feishuStatusSummary } from "./FeishuBotPanel";
+import { usePrimarySettings } from "~/hooks/useSettings";
 import { useFlash } from "./messengerContext";
 import { assistantOf, type MxSpace } from "./messengerModel";
 import type { BotSpaceConnection } from "./useBotSpace";
@@ -105,6 +107,7 @@ function AssistantEditor(props: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly channels: ReadonlyArray<BotChannel>;
   readonly bindings: ReadonlyArray<BotBinding>;
+  readonly initialRoutineId?: string | undefined;
   readonly onShowList: () => void;
   readonly onClose: () => void;
 }) {
@@ -119,14 +122,37 @@ function AssistantEditor(props: {
     base === null ? [] : (props.botSpace.snapshot?.memoryHistory?.[base.id] ?? []);
   const [editedNotes, setEditedNotes] = useState<string | null>(null);
   const notesRaw = editedNotes ?? savedNotesRaw;
-  const [tab, setTab] = useState<RootTab>("detail");
-  const [subpage, setSubpage] = useState<AssistantSubpage | null>(() => (isNew ? "profile" : null));
-  const [editingRoutine, setEditingRoutine] = useState<BotRoutine | null>(null);
+  const initialRoutine =
+    !isNew && props.initialRoutineId !== undefined
+      ? ((props.botSpace.snapshot?.routines ?? []).find(
+          (routine) => routine.id === props.initialRoutineId && routine.assistantId === base.id,
+        ) ?? null)
+      : null;
+  const [tab, setTab] = useState<RootTab>(() =>
+    !isNew && props.initialRoutineId !== undefined ? "routines" : "detail",
+  );
+  const [subpage, setSubpage] = useState<AssistantSubpage | null>(() =>
+    isNew ? "profile" : initialRoutine !== null ? "routine-edit" : null,
+  );
+  const [editingRoutine, setEditingRoutine] = useState<BotRoutine | null>(() => initialRoutine);
   const [saving, setSaving] = useState(false);
   const [savingMemorySetting, setSavingMemorySetting] = useState(false);
+  const [savingMemoryTidyModel, setSavingMemoryTidyModel] = useState(false);
   const [savingNotes, setSavingNotes] = useState(false);
   const [tidyingNotes, setTidyingNotes] = useState(false);
   const [undoingHistoryId, setUndoingHistoryId] = useState<string | null>(null);
+  const globalBackgroundModel = usePrimarySettings((settings) => settings.backgroundModelSelection);
+  const inheritedBackgroundModel: BotModelSelection | null =
+    props.botSpace.snapshot?.proactive?.backgroundModel ??
+    (globalBackgroundModel !== null
+      ? {
+          instanceId: globalBackgroundModel.instanceId,
+          model: globalBackgroundModel.model,
+          ...(globalBackgroundModel.options === undefined
+            ? {}
+            : { options: globalBackgroundModel.options }),
+        }
+      : null);
 
   const usable = props.providers.filter((provider) => provider.enabled && provider.installed);
   const selection = draft.modelSelection;
@@ -274,6 +300,32 @@ function AssistantEditor(props: {
       return;
     }
     flash(next ? "已开启跨会话记忆" : "已关闭跨会话记忆");
+  };
+
+  const changeMemoryTidyModel = async (next: BotModelSelection | null) => {
+    const previous = draft.memoryTidyModel;
+    set("memoryTidyModel", next ?? undefined);
+    if (base === null) return;
+    setSavingMemoryTidyModel(true);
+    const nextAssistant: BotAssistant =
+      next === null
+        ? (() => {
+            const copy = { ...draft, name: name || base.name };
+            delete copy.memoryTidyModel;
+            return copy;
+          })()
+        : { ...draft, name: name || base.name, memoryTidyModel: next };
+    const err = await props.botSpace.command({
+      type: "saveAssistant",
+      assistant: nextAssistant,
+    });
+    setSavingMemoryTidyModel(false);
+    if (err !== null) {
+      set("memoryTidyModel", previous);
+      flash(`保存失败：${err}`);
+      return;
+    }
+    flash(next === null ? "整理任务已恢复跟随后台模型" : "已更新整理模型");
   };
 
   const tidyNotes = async () => {
@@ -692,12 +744,17 @@ function AssistantEditor(props: {
           <MemorySubpage
             memoryEnabled={draft.memoryEnabled !== false}
             savingMemorySetting={savingMemorySetting}
+            providers={props.providers}
+            memoryTidyModel={draft.memoryTidyModel ?? null}
+            inheritedBackgroundModel={inheritedBackgroundModel}
+            savingMemoryTidyModel={savingMemoryTidyModel}
             tidyingNotes={tidyingNotes}
             notesRaw={notesRaw}
             savingNotes={savingNotes}
             memoryHistory={memoryHistory}
             undoingHistoryId={undoingHistoryId}
             onToggleMemory={(next) => void toggleMemoryEnabled(next)}
+            onChangeMemoryTidyModel={(next) => void changeMemoryTidyModel(next)}
             onTidyNotes={() => void tidyNotes()}
             onChange={setEditedNotes}
             onSaveNotes={(rawOverride) => void saveNotes(rawOverride)}
@@ -773,6 +830,7 @@ export function AssistantsDrawer(props: {
   readonly botSpace: BotSpaceConnection;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly activeAssistantId?: string | undefined;
+  readonly initialRoutineId?: string | undefined;
   /** The address asks for the blank assistant form, whichever view the drawer was on. */
   readonly createAssistant?: boolean | undefined;
   /** Leave the create address so closing the form does not re-open it. */
@@ -825,7 +883,7 @@ export function AssistantsDrawer(props: {
         </>
       ) : shown !== null ? (
         <AssistantEditor
-          key={shown}
+          key={`${shown}:${props.initialRoutineId ?? ""}`}
           space={props.space}
           botSpace={props.botSpace}
           assistant={selected}
@@ -833,6 +891,7 @@ export function AssistantsDrawer(props: {
           providers={props.providers}
           channels={snapshot.channels}
           bindings={snapshot.bindings}
+          initialRoutineId={props.initialRoutineId}
           onShowList={leaveEditor}
           onClose={props.onClose}
         />

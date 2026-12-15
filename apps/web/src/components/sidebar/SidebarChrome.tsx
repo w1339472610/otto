@@ -528,11 +528,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                 />
               ))
             : null}
-          <SidebarPluginsMoreMenu
-            isBotMode={isBotMode}
-            overflowItems={overflowPluginItems}
-            closeMobileSidebar={closeMobileSidebar}
-          />
+          {overflowPluginItems.length > 0 ? (
+            <SidebarPluginsMoreMenu
+              isBotMode={isBotMode}
+              overflowItems={overflowPluginItems}
+              closeMobileSidebar={closeMobileSidebar}
+            />
+          ) : null}
         </>
       )}
       {extraUtility}

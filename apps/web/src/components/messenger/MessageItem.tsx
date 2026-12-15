@@ -13,6 +13,7 @@ import {
 import { useProjects, useQuietThreadShell } from "~/state/entities";
 import {
   BellIcon,
+  BrainIcon,
   CheckIcon,
   ChevronRightIcon,
   ClockIcon,
@@ -24,11 +25,14 @@ import {
   MessageSquareIcon,
   MoreHorizontalIcon,
   PaperclipIcon,
+  PencilIcon,
   ReplyIcon,
   RotateCcwIcon,
+  SearchIcon,
   SendIcon,
   BotIcon,
   SquareArrowOutUpRightIcon,
+  TerminalIcon,
   ThumbsUpIcon,
   Trash2Icon,
   Undo2Icon,
@@ -51,6 +55,7 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 import { formatBytes } from "~/lib/formatBytes";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 
 import {
   MobileBottomSheet,
@@ -71,9 +76,12 @@ import {
   HOST,
   assistantOf,
   elapsedText,
+  groupProcessItems,
   hhmm,
   oneLine,
+  partitionLiveProcess,
   quoteChainRootSeq,
+  resolveTopicState,
   speakerName,
   stampKeys,
   stepDid,
@@ -92,6 +100,7 @@ import {
   type MxPicture,
   type MxSession,
   type MxSpace,
+  type ProcessTimelineEntry,
   type MxTask,
 } from "./messengerModel";
 
@@ -147,7 +156,13 @@ function Quote(props: {
   return <div className="mx-quote">{content}</div>;
 }
 
-function StepList(props: { readonly trail: NonNullable<MxMessage["trail"]> }) {
+function StepList(props: {
+  readonly trail: ReadonlyArray<{
+    readonly k: string;
+    readonly target?: string;
+    readonly failed?: boolean;
+  }>;
+}) {
   const [earlier, setEarlier] = useState(false);
   const trail = props.trail;
   const shown = earlier ? trail : trail.slice(-6);
@@ -287,135 +302,105 @@ function resolveLiveActionKind(args: {
 function LiveActionIcon(props: { readonly kind: LiveActionKind }) {
   switch (props.kind) {
     case "read":
-      return (
-        <svg
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={1.5}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path
-            d="M4 2.5h5.5L12.5 5.5v8a1 1 0 0 1-1 1h-7.5a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"
-            opacity="0.55"
-          />
-          <line className="mx-live-anim-scan" x1="5" y1="8.5" x2="11" y2="8.5" strokeWidth={1.7} />
-        </svg>
-      );
+      return <FileTextIcon />;
     case "search":
-      return (
-        <svg
-          className="mx-live-anim-search"
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={1.6}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <circle cx="7" cy="7" r="4.2" />
-          <path d="M10.2 10.2L13.5 13.5" />
-        </svg>
-      );
+      return <SearchIcon />;
     case "edit":
-      return (
-        <svg
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={1.5}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <g className="mx-live-anim-pencil">
-            <path d="M11.4 2.6a1.4 1.4 0 0 1 2 2L6.2 11.8l-2.7.7.7-2.7 7.2-7.2Z" />
-          </g>
-          <line x1="3" y1="14" x2="13" y2="14" opacity="0.4" />
-        </svg>
-      );
+      return <PencilIcon />;
     case "shell":
-      return (
-        <svg
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={1.6}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M3.2 4.8L6.8 8l-3.6 3.2" />
-          <line className="mx-live-anim-cursor" x1="8.2" y1="11.2" x2="12.8" y2="11.2" />
-        </svg>
-      );
+      return <TerminalIcon />;
     case "write":
-      return (
-        <svg
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={1.5}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path
-            d="M3 4a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 13 4v5.5A1.5 1.5 0 0 1 11.5 11H6.5L3.5 13.5V11H4.5A1.5 1.5 0 0 1 3 9.5V4Z"
-            opacity="0.55"
-          />
-          <line className="mx-live-anim-write-a" x1="5.5" y1="6" x2="10.5" y2="6" />
-          <line className="mx-live-anim-write-b" x1="5.5" y1="8.5" x2="8.8" y2="8.5" />
-        </svg>
-      );
+      return <MessageSquareIcon />;
     case "dispatch":
-      return (
-        <svg
-          className="mx-live-anim-send"
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={1.5}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M13.5 2.5L7.4 8.6" />
-          <path d="M13.5 2.5L9.4 13.5L7.4 8.6L2.5 6.6L13.5 2.5Z" />
-        </svg>
-      );
+      return <SendIcon />;
     case "wait":
-      return (
-        <svg
-          className="mx-live-anim-wait"
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={1.6}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <circle cx="8" cy="8" r="5.5" opacity="0.45" />
-          <path d="M6.6 6.4a1.5 1.5 0 1 1 2.2 1.3c-.5.3-.8.6-.8 1.2" />
-          <circle cx="8" cy="11.2" r="0.6" fill="currentColor" stroke="none" />
-        </svg>
-      );
+      return <ClockIcon />;
     case "think":
     default:
-      return (
-        <span className="mx-live-dots">
-          <i />
-          <i />
-          <i />
-        </span>
-      );
+      return <BrainIcon />;
   }
 }
 
-/** An assistant's turn under way: a status line that keeps talking, then what it has said and done. */
+function ProcessStepGroupRow(props: {
+  readonly entry: Extract<ProcessTimelineEntry, { kind: "steps" }>;
+}) {
+  const { entry } = props;
+  const [open, setOpen] = useState(false);
+  if (entry.steps.length === 1) {
+    const step = entry.steps[0]!;
+    return (
+      <div className="mx-proc-step-single" data-failed={step.failed || undefined}>
+        <span className="mx-proc-step-dot" aria-hidden />
+        <span>{stepDid(step)}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="mx-proc-group" data-open={open || undefined}>
+      <button
+        type="button"
+        className="mx-proc-group-head"
+        aria-expanded={open}
+        data-failed={entry.hasFailure || undefined}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="mx-proc-step-dot" aria-hidden />
+        <span className="mx-proc-group-label">{entry.summary}</span>
+        <Chevron />
+      </button>
+      {open && <StepList trail={entry.steps} />}
+    </div>
+  );
+}
+
+/** Session-aligned chronological process timeline: grouped tool steps, reasoning, and non-conclusion text. */
+function ProcessTimeline(props: {
+  readonly entries: ReadonlyArray<ProcessTimelineEntry>;
+  readonly markdownContext?: MarkdownContext | undefined;
+}) {
+  return (
+    <div className="mx-proc-timeline">
+      {props.entries.map((entry) => {
+        if (entry.kind === "steps") {
+          return <ProcessStepGroupRow key={entry.key} entry={entry} />;
+        }
+        if (entry.kind === "thought") {
+          return (
+            <div key={entry.key} className="mx-proc-thought">
+              <BrainIcon className="mx-proc-thought-icon" aria-hidden />
+              <span className="mx-proc-thought-text">{entry.text}</span>
+            </div>
+          );
+        }
+        return (
+          <div key={entry.key} className="mx-proc-msg">
+            {props.markdownContext !== undefined ? (
+              <Markdown text={entry.text} context={props.markdownContext} />
+            ) : (
+              <p>{entry.text}</p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function formatFoldedProcessLabel(stepCount: number, messageCount: number): string {
+  const parts: string[] = [];
+  if (stepCount > 0) parts.push(`已执行 ${stepCount} 步`);
+  if (messageCount > 0) parts.push(`${messageCount} 条过程记录`);
+  return parts.length > 0 ? parts.join(" · ") : "历史过程";
+}
+
+/** An assistant's turn under way: session-synced live process with historical folding + active status bar. */
 function LiveStatus(props: {
   readonly space: MxSpace;
   readonly message: MxMessage;
   readonly now: number;
   readonly userName: string;
   readonly quoted: ReadonlyArray<MxMessage>;
+  readonly markdownContext?: MarkdownContext | undefined;
   readonly onOpenQuote?: ((quoted: MxMessage) => void) | undefined;
   readonly onStop?: (() => void) | undefined;
   readonly dockedThreadEntry?: ReactNode;
@@ -424,10 +409,18 @@ function LiveStatus(props: {
   const gt = useGT();
   const trail = message.trail ?? [];
   const notes = message.notes ?? [];
+  const processItems = message.process ?? [];
+  const liveProcess = partitionLiveProcess(processItems);
   const [open, setOpen] = useState(false);
-  const last = trail.at(-1);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const last = liveProcess.activeStep ?? trail.at(-1);
   const waiting = message.waiting === true;
   const hasDockedThread = props.dockedThreadEntry !== undefined;
+  const hasFoldedHistory = liveProcess.foldedEntries.length > 0;
+  const hasProcessAboveBar =
+    hasFoldedHistory ||
+    liveProcess.activeMessage !== undefined ||
+    liveProcess.activeThought !== undefined;
   const activeSubtask = hasDockedThread
     ? threadReplies(space, message.seq, message.roomId)
         .map((reply) => reply.task)
@@ -446,7 +439,7 @@ function LiveStatus(props: {
     waiting,
     last,
     statusText: message.statusText,
-    hasNotes: notes.length > 0,
+    hasNotes: notes.length > 0 || liveProcess.activeMessage !== undefined,
     hasActiveSubtask: activeSubtask !== undefined,
   });
   const word = waiting
@@ -465,7 +458,7 @@ function LiveStatus(props: {
     <div
       className="mx-bubble"
       data-kind="live"
-      data-filled={notes.length > 0 || undefined}
+      data-filled={notes.length > 0 || hasProcessAboveBar || undefined}
       data-waiting={waiting || undefined}
       data-open={open || undefined}
       data-has-thread={hasDockedThread || undefined}
@@ -476,7 +469,55 @@ function LiveStatus(props: {
         userName={props.userName}
         onOpenQuote={props.onOpenQuote}
       />
-      <div className="mx-live-bar">
+      {hasFoldedHistory && (
+        <div className="mx-proc-fold" data-open={historyOpen || undefined}>
+          <button
+            type="button"
+            className="mx-proc-fold-head"
+            aria-expanded={historyOpen}
+            onClick={() => setHistoryOpen((value) => !value)}
+          >
+            <span>
+              {formatFoldedProcessLabel(
+                liveProcess.foldedStepCount,
+                liveProcess.foldedMessageCount,
+              )}
+            </span>
+            <Chevron />
+          </button>
+          {historyOpen && (
+            <div className="mx-proc-fold-body">
+              <ProcessTimeline
+                entries={liveProcess.foldedEntries}
+                markdownContext={props.markdownContext}
+              />
+            </div>
+          )}
+        </div>
+      )}
+      {liveProcess.activeMessage !== undefined && (
+        <div
+          className="mx-proc-live-msg"
+          data-streaming={liveProcess.activeMessage.streaming || undefined}
+        >
+          {props.markdownContext !== undefined ? (
+            <Markdown text={liveProcess.activeMessage.text} context={props.markdownContext} />
+          ) : (
+            <p>{liveProcess.activeMessage.text}</p>
+          )}
+        </div>
+      )}
+      {liveProcess.activeThought !== undefined && (
+        <div className="mx-proc-thought mx-proc-thought-live">
+          <BrainIcon className="mx-proc-thought-icon" aria-hidden />
+          <span className="mx-proc-thought-text">{liveProcess.activeThought.text}</span>
+        </div>
+      )}
+      <div
+        ref={!waiting ? observeVisibleAnimation : undefined}
+        className="mx-live-bar"
+        data-separated={hasProcessAboveBar || undefined}
+      >
         <button
           type="button"
           className="mx-live-head"
@@ -486,7 +527,7 @@ function LiveStatus(props: {
           <span className="mx-live-icon" data-action={actionKind} aria-hidden>
             <LiveActionIcon kind={actionKind} />
           </span>
-          <span className="mx-live-text">{word}</span>
+          <span className={waiting ? "mx-live-text" : "mx-live-text live-tool-shine"}>{word}</span>
           {waited >= (message.startedAt === undefined ? 60_000 : 1_000) && (
             <span className="mx-live-time">{elapsedText(waited)}</span>
           )}
@@ -504,7 +545,7 @@ function LiveStatus(props: {
           {trail.length > 0 ? <StepList trail={trail} /> : <p>还没动手</p>}
         </div>
       )}
-      {counts.length > 1 && (
+      {counts.length > 1 && !hasProcessAboveBar && (
         <div className="mx-tally">
           {counts.map((count) => (
             <span key={count.label}>
@@ -525,9 +566,10 @@ function LiveStatus(props: {
   );
 }
 
-/** 「✓ 处理了 5s ›」 over a finished answer; opens to what it did. */
+/** 「✓ 处理了 5s ›」 over a finished answer; opens to historical reasoning, non-conclusion text, and tool groups. */
 function WorkLine(props: {
   readonly message: MxMessage;
+  readonly markdownContext?: MarkdownContext | undefined;
   readonly sessionTitle?: string | undefined;
   readonly onOpenSession?: (() => void) | undefined;
 }) {
@@ -535,8 +577,12 @@ function WorkLine(props: {
   const [open, setOpen] = useState(false);
   const trail = message.trail ?? [];
   const notes = message.notes ?? [];
+  const processEntries = groupProcessItems(message.process ?? []);
   const took = message.tookMs ?? 0;
-  if (!(took >= 60_000 || trail.length > 0 || notes.length > 0)) return null;
+  if (!(took >= 60_000 || trail.length > 0 || notes.length > 0 || processEntries.length > 0)) {
+    return null;
+  }
+  const summaryLabel = took > 0 ? `处理了 ${tookText(took)}` : "查看过程";
   return (
     <div className="mx-work" data-open={open || undefined}>
       <button
@@ -548,7 +594,7 @@ function WorkLine(props: {
         <span className="mx-check">
           <CheckIcon />
         </span>
-        处理了 {tookText(took)}
+        {summaryLabel}
         <Chevron />
       </button>
       {open && (
@@ -556,7 +602,11 @@ function WorkLine(props: {
           {stampKeys(notes).map((note) => (
             <p key={note.key}>{note.value}</p>
           ))}
-          {trail.length > 0 && <StepList trail={trail} />}
+          {processEntries.length > 0 ? (
+            <ProcessTimeline entries={processEntries} markdownContext={props.markdownContext} />
+          ) : (
+            trail.length > 0 && <StepList trail={trail} />
+          )}
           {props.onOpenSession !== undefined && (
             <button type="button" className="mx-link" onClick={props.onOpenSession}>
               看完整过程
@@ -687,39 +737,21 @@ function ThreadEntry(props: {
   readonly onOpen: () => void;
 }) {
   const { space, message, userName } = props;
-  const replies = threadReplies(space, message.seq, message.roomId);
-  const topicTasks = [
-    ...new Map(
-      replies
-        .map((reply) => reply.task)
-        .filter((item): item is NonNullable<MxMessage["task"]> => item !== undefined)
-        .map((item) => [item.id, item] as const),
-    ).values(),
-  ];
-  const activeTask =
-    topicTasks.findLast(
-      (candidate) =>
-        candidate.status === "running" ||
-        candidate.status === "waiting" ||
-        candidate.status === "queued" ||
-        candidate.status === "waiting_dependency",
-    ) ??
-    topicTasks.findLast((candidate) => candidate.status === "failed") ??
-    message.task ??
-    topicTasks.at(-1);
+  const topicState = resolveTopicState(space, message.roomId, message.seq, { root: message });
+  const {
+    replies,
+    tasks: topicTasks,
+    status,
+    archived,
+    live,
+    primaryTask: activeTask,
+    activeActorId,
+  } = topicState;
   const doer = activeTask === undefined ? undefined : assistantOf(space, activeTask.doerId);
-  const pending =
-    activeTask !== undefined &&
-    (activeTask.status === "running" ||
-      activeTask.status === "queued" ||
-      activeTask.status === "waiting_dependency" ||
-      activeTask.status === "waiting");
-  const failed = !pending && activeTask?.status === "failed";
-  const allDone =
-    !pending &&
-    !failed &&
-    topicTasks.length > 0 &&
-    topicTasks.every((item) => item.status === "done");
+  const activeActor =
+    activeActorId === undefined ? doer : (assistantOf(space, activeActorId) ?? doer);
+  const failed = !live && !archived && status === "failed";
+  const allDone = !live && !archived && status === "done" && topicTasks.length > 0;
   const authorIds = [
     ...new Set([...replies.map((reply) => reply.by), ...topicTasks.map((item) => item.doerId)]),
   ].filter((id) => id !== ME);
@@ -731,11 +763,17 @@ function ThreadEntry(props: {
           .filter((assistant) => assistant !== undefined)
           .slice(0, 4);
   let label: ReactNode;
-  if (pending && activeTask !== undefined) {
+  if (live && status !== undefined) {
     label = (
-      <b data-warn={activeTask.status !== "running" || undefined}>
-        {doer?.name ?? ""}{" "}
-        {activeTask.status === "running" ? "工作中" : TASK_WORDS[activeTask.status]}
+      <b data-warn={status !== "running" || undefined}>
+        {activeActor?.name ?? ""} {status === "running" ? "工作中" : TASK_WORDS[status]}
+      </b>
+    );
+  } else if (archived) {
+    label = (
+      <b data-done={status !== "failed" || undefined} data-warn={status === "failed" || undefined}>
+        {status === "failed" ? "已收尾 · 没做完" : "已收尾"}
+        {replies.length > 0 ? ` · ${replies.length} 条` : ""}
       </b>
     );
   } else if (failed) {
@@ -777,20 +815,14 @@ function ThreadEntry(props: {
       className="mx-thread"
       data-docked={props.docked || undefined}
       data-active={props.active || undefined}
-      data-working={pending || undefined}
+      data-working={live || undefined}
       data-has-preview={previewItems.length > 0 || undefined}
       onClick={props.onOpen}
     >
       <span className="mx-thread-row">
         <span className="mx-thread-avs">
           {faces.map((assistant) => (
-            <AssistantFace
-              key={assistant.id}
-              assistant={assistant}
-              size={18}
-              ring
-              working={pending}
-            />
+            <AssistantFace key={assistant.id} assistant={assistant} size={18} ring working={live} />
           ))}
         </span>
         {label}
@@ -1625,6 +1657,50 @@ function ChoiceCard(props: {
   );
 }
 
+type MessageSessionTarget =
+  | { readonly kind: "task"; readonly taskId: string }
+  | { readonly kind: "thread"; readonly threadId: string; readonly title: string };
+
+function resolveMessageSessionTarget(input: {
+  readonly space: MxSpace;
+  readonly room: MxSpace["rooms"][number] | undefined;
+  readonly message: MxMessage;
+  readonly inThread: boolean;
+  readonly queued: boolean | undefined;
+  readonly rootTask: MxTask | undefined;
+  readonly canOpenThreadSession: boolean;
+}): MessageSessionTarget | undefined {
+  const { space, room, message, inThread, queued, rootTask, canOpenThreadSession } = input;
+  if (message.task?.sessionTitle !== undefined) {
+    return { kind: "task", taskId: message.task.id };
+  }
+  if (queued === true) return undefined;
+  if (
+    inThread &&
+    message.by !== ME &&
+    rootTask?.sessionTitle !== undefined &&
+    message.by === rootTask.doerId
+  ) {
+    return { kind: "task", taskId: rootTask.id };
+  }
+  const bindingAssistantId =
+    message.by !== ME && message.by !== HOST
+      ? message.by
+      : room?.kind === "dm"
+        ? room.assistantId
+        : undefined;
+  if (bindingAssistantId === undefined || !canOpenThreadSession) return undefined;
+  const binding = space.bindings?.find(
+    (candidate) =>
+      candidate.roomId === message.roomId &&
+      candidate.assistantId === bindingAssistantId &&
+      candidate.thread === message.thread,
+  );
+  if (binding === undefined) return undefined;
+  const title = assistantOf(space, binding.assistantId)?.name ?? binding.assistantId;
+  return { kind: "thread", threadId: binding.threadId, title };
+}
+
 /** What can be done with a message, by the bubble, on hover. */
 function HoverBar(props: {
   readonly space: MxSpace;
@@ -1646,51 +1722,23 @@ function HoverBar(props: {
     message.reacts?.some((react) => react.word === "赞" && react.who.includes(ME)) === true;
   const task = message.task;
   const room = space.rooms.find((candidate) => candidate.id === message.roomId);
-  const bindingAssistantId =
-    message.by !== ME && message.by !== HOST
-      ? message.by
-      : room?.kind === "dm"
-        ? room.assistantId
-        : undefined;
-  const binding =
-    bindingAssistantId === undefined
-      ? undefined
-      : (space.bindings?.find(
-          (candidate) =>
-            candidate.roomId === message.roomId &&
-            candidate.assistantId === bindingAssistantId &&
-            candidate.thread === message.thread,
-        ) ??
-        space.bindings?.find(
-          (candidate) =>
-            candidate.roomId === message.roomId &&
-            candidate.assistantId === bindingAssistantId &&
-            candidate.thread === undefined,
-        ));
-  const rootThreadSessionTaskId =
-    props.inThread &&
-    props.queued !== true &&
-    message.by !== ME &&
-    props.rootTask?.sessionTitle !== undefined
-      ? props.rootTask.id
-      : undefined;
-  const canOpenSession =
-    task?.sessionTitle !== undefined ||
-    rootThreadSessionTaskId !== undefined ||
-    (binding !== undefined && actions.openThreadSession !== undefined);
+  const sessionTarget = resolveMessageSessionTarget({
+    space,
+    room,
+    message,
+    inThread: props.inThread,
+    queued: props.queued,
+    rootTask: props.rootTask,
+    canOpenThreadSession: actions.openThreadSession !== undefined,
+  });
+  const canOpenSession = sessionTarget !== undefined;
   const openSession = () => {
-    if (task?.sessionTitle !== undefined) {
-      actions.openSession(task.id);
+    if (sessionTarget === undefined) return;
+    if (sessionTarget.kind === "task") {
+      actions.openSession(sessionTarget.taskId);
       return;
     }
-    if (rootThreadSessionTaskId !== undefined) {
-      actions.openSession(rootThreadSessionTaskId);
-      return;
-    }
-    if (binding !== undefined && actions.openThreadSession !== undefined) {
-      const assistantName = assistantOf(space, binding.assistantId)?.name ?? binding.assistantId;
-      actions.openThreadSession(binding.threadId, assistantName);
-    }
+    actions.openThreadSession?.(sessionTarget.threadId, sessionTarget.title);
   };
   const copy = async (text: string, done: string) => {
     try {
@@ -1975,51 +2023,23 @@ function MobileMessageActionSheet(props: {
   const liked = message.reacts?.some((r) => r.word === "赞" && r.who.includes(ME)) ?? false;
   const task = message.task;
   const room = space.rooms.find((candidate) => candidate.id === message.roomId);
-  const bindingAssistantId =
-    message.by !== ME && message.by !== HOST
-      ? message.by
-      : room?.kind === "dm"
-        ? room.assistantId
-        : undefined;
-  const binding =
-    bindingAssistantId === undefined || props.queued === true
-      ? undefined
-      : (space.bindings?.find(
-          (candidate) =>
-            candidate.roomId === message.roomId &&
-            candidate.assistantId === bindingAssistantId &&
-            candidate.thread === message.thread,
-        ) ??
-        space.bindings?.find(
-          (candidate) =>
-            candidate.roomId === message.roomId &&
-            candidate.assistantId === bindingAssistantId &&
-            candidate.thread === undefined,
-        ));
-  const rootThreadSessionTaskId =
-    props.inThread &&
-    props.queued !== true &&
-    message.by !== ME &&
-    props.rootTask?.sessionTitle !== undefined
-      ? props.rootTask.id
-      : undefined;
-  const canOpenSession =
-    task?.sessionTitle !== undefined ||
-    rootThreadSessionTaskId !== undefined ||
-    (binding !== undefined && actions.openThreadSession !== undefined);
+  const sessionTarget = resolveMessageSessionTarget({
+    space,
+    room,
+    message,
+    inThread: props.inThread,
+    queued: props.queued,
+    rootTask: props.rootTask,
+    canOpenThreadSession: actions.openThreadSession !== undefined,
+  });
+  const canOpenSession = sessionTarget !== undefined;
   const openSession = () => {
-    if (task?.sessionTitle !== undefined) {
-      actions.openSession(task.id);
+    if (sessionTarget === undefined) return;
+    if (sessionTarget.kind === "task") {
+      actions.openSession(sessionTarget.taskId);
       return;
     }
-    if (rootThreadSessionTaskId !== undefined) {
-      actions.openSession(rootThreadSessionTaskId);
-      return;
-    }
-    if (binding !== undefined && actions.openThreadSession !== undefined) {
-      const assistantName = assistantOf(space, binding.assistantId)?.name ?? binding.assistantId;
-      actions.openThreadSession(binding.threadId, assistantName);
-    }
+    actions.openThreadSession?.(sessionTarget.threadId, sessionTarget.title);
   };
   const copy = async (text: string, done: string) => {
     try {
@@ -2451,6 +2471,7 @@ export function MessageItem(props: MessageItemProps) {
         now={now}
         userName={userName}
         quoted={quotedList}
+        markdownContext={markdownContext}
         onOpenQuote={onOpenQuote}
         onStop={
           actions.stopTurn === undefined
@@ -2494,6 +2515,7 @@ export function MessageItem(props: MessageItemProps) {
         {quote}
         <WorkLine
           message={message}
+          markdownContext={markdownContext}
           onOpenSession={
             props.inThread && task?.sessionTitle !== undefined
               ? () => actions.openSession(task.id)

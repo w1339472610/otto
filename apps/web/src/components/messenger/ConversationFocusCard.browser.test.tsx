@@ -1,3 +1,9 @@
+import {
+  ProjectId,
+  ScheduledTaskId,
+  type BotRoutine,
+  type ScheduledTask,
+} from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -5,10 +11,11 @@ import { render } from "../../../test/render";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import {
   ConversationFocusCard,
+  collectRoomScheduledEntries,
   groupFocusTopics,
   type FocusTopicEntry,
 } from "./ConversationFocusCard";
-import type { MxActions, MxMessage, MxSpace, MxTask } from "./messengerModel";
+import type { MxActions, MxMessage, MxRoom, MxSpace, MxTask } from "./messengerModel";
 import "./messenger.css";
 
 const SPACE: MxSpace = {
@@ -89,8 +96,9 @@ function makeActions(): MxActions {
   };
 }
 
-it("renders in-progress tasks before completed tasks with status and hover settle", async () => {
+it("renders unified inbox header with only active needs_you and in_progress items and jumps to inbox drawer", async () => {
   const actions = makeActions();
+  const onOpenInbox = vi.fn();
   const waitingTask = makeTask({ id: "t-wait", title: "OAuth 回调超时修复", status: "waiting" });
   const runningTask = makeTask({
     id: "t-run",
@@ -103,11 +111,6 @@ it("renders in-progress tasks before completed tasks with status and hover settl
     id: "t-completed",
     title: "修复登录按钮对齐",
     status: "done",
-  });
-  const failedTask = makeTask({
-    id: "t-failed",
-    title: "同步飞书日程",
-    status: "failed",
   });
   const settledTask = makeTask({
     id: "t-settled",
@@ -124,67 +127,55 @@ it("renders in-progress tasks before completed tasks with status and hover settl
         unansweredChoices={[]}
         runningTopics={[makeTopic(runningTask, 12)]}
         queuedTopics={[]}
-        completedTopics={[makeTopic(completedTask, 11), makeTopic(failedTask, 14)]}
+        completedTopics={[makeTopic(completedTask, 11)]}
         settledTopics={[makeTopic(settledTask, 13)]}
         mode="inline"
         actions={actions}
+        onOpenInbox={onOpenInbox}
       />
     </div>,
     { router: false },
   );
 
+  await expect.element(screen.getByRole("button", { name: "收件箱 2 归档" })).toBeVisible();
   await expect.element(screen.getByText("OAuth 回调超时修复")).toBeVisible();
+  await expect.element(screen.getByText("需要你")).toBeVisible();
+  await expect.element(screen.getByText("整理 Notion 发布清单")).toBeVisible();
   await expect.element(screen.getByText("2/3")).toBeVisible();
-  await expect.element(screen.getByText("修复登录按钮对齐")).toBeVisible();
-  await expect.element(screen.getByText("已完成")).toBeVisible();
-  await expect.element(screen.getByText("同步飞书日程")).toBeVisible();
-  await expect.element(screen.getByText("没做完")).toBeVisible();
-  expect(screen.getByRole("button", { name: /^已完成/ }).query()).toBeNull();
+  expect(screen.getByText("修复登录按钮对齐").query()).toBeNull();
   expect(screen.getByText("修复头像裁剪").query()).toBeNull();
 
-  const labels = [...screen.container.querySelectorAll(".mx-fc-sec:first-child .mx-fc-label")].map(
-    (node) => node.textContent,
-  );
-  expect(labels).toStrictEqual([
-    "OAuth 回调超时修复",
-    "整理 Notion 发布清单",
-    "修复登录按钮对齐",
-    "同步飞书日程",
-  ]);
+  await userEvent.click(screen.getByRole("button", { name: "收件箱 2 归档" }));
+  expect(onOpenInbox).toHaveBeenCalledTimes(1);
 
-  const completedRow = screen.getByText("修复登录按钮对齐").element().closest(".mx-fc-row-wrap")!;
-  const completedStatus = completedRow.querySelector<HTMLElement>(".mx-fc-status")!;
-  const hoverActs = completedRow.querySelector<HTMLElement>(".mx-fc-hover-acts")!;
-  const settleBtn = completedRow.querySelector<HTMLButtonElement>("button[aria-label='收尾']")!;
-  await expect.poll(() => getComputedStyle(completedStatus).opacity).toBe("1");
-  await expect.poll(() => getComputedStyle(hoverActs).opacity).toBe("0");
+  await userEvent.click(screen.getByRole("button", { name: "更多" }));
+  expect(onOpenInbox).toHaveBeenCalledTimes(2);
 
-  await userEvent.hover(completedRow);
-  await expect.poll(() => getComputedStyle(completedStatus).opacity).toBe("0");
-  await expect.poll(() => getComputedStyle(hoverActs).opacity).toBe("1");
+  const collapseToggle = screen.getByRole("button", { name: "收起收件箱" });
+  await expect.element(collapseToggle).toHaveAttribute("aria-expanded", "true");
+  await userEvent.click(collapseToggle);
+  expect(onOpenInbox).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("OAuth 回调超时修复").query()).toBeNull();
+  expect(screen.getByRole("button", { name: "更多" }).query()).toBeNull();
+  await expect
+    .element(screen.getByRole("button", { name: "收件箱 2 待办 · 2 归档" }))
+    .toBeVisible();
 
-  await userEvent.click(settleBtn);
-  expect(actions.archiveTask).toHaveBeenCalledWith("t-completed", true);
-  expect(actions.openThread).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "收件箱 2 待办 · 2 归档" }));
+  expect(onOpenInbox).toHaveBeenCalledTimes(3);
 
-  await userEvent.click(screen.getByText("修复登录按钮对齐"));
-  expect(actions.openThread).toHaveBeenCalledWith("dm-mira", 11);
+  const expandToggle = screen.getByRole("button", { name: "展开收件箱" });
+  await expect.element(expandToggle).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(expandToggle);
+  await expect.element(screen.getByText("OAuth 回调超时修复")).toBeVisible();
 
-  await userEvent.click(screen.getByRole("button", { name: /已收尾/ }));
-  await expect.element(screen.getByText("修复头像裁剪")).toBeVisible();
-  await userEvent.click(screen.getByText("修复头像裁剪"));
-  expect(actions.openThread).toHaveBeenCalledWith("dm-mira", 13);
-  expect(actions.openThread).toHaveBeenCalledTimes(2);
-
-  const settledRow = screen.getByText("修复头像裁剪").element().closest(".mx-fc-row-wrap")!;
-  const restoreBtn = settledRow.querySelector<HTMLButtonElement>("button[aria-label='恢复']")!;
-  await userEvent.hover(settledRow);
-  await userEvent.click(restoreBtn);
-  expect(actions.archiveTask).toHaveBeenCalledWith("t-settled", false);
+  await userEvent.click(screen.getByText("OAuth 回调超时修复"));
+  expect(actions.openThread).toHaveBeenCalledWith("dm-mira", 10);
 });
 
 it("keeps a compact card when there are no active tasks", async () => {
   const actions = makeActions();
+  const onOpenInbox = vi.fn();
   const settledTask = makeTask({
     id: "t-done",
     title: "汇总上周周报",
@@ -204,99 +195,32 @@ it("keeps a compact card when there are no active tasks", async () => {
         settledTopics={[makeTopic(settledTask, 20)]}
         mode="inline"
         actions={actions}
+        onOpenInbox={onOpenInbox}
       />
     </div>,
     { router: false },
   );
 
+  await expect.element(screen.getByRole("button", { name: "收件箱 1 归档" })).toBeVisible();
   await expect.element(screen.getByText("当前无待办")).toBeVisible();
-  expect(screen.getByRole("button", { name: /已完成/ }).query()).toBeNull();
-  await expect.element(screen.getByRole("button", { name: /已收尾/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: "更多" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: /已收尾/ }).query()).toBeNull();
+
+  await userEvent.click(screen.getByRole("button", { name: "收起收件箱" }));
+  expect(onOpenInbox).not.toHaveBeenCalled();
+  expect(screen.getByText("当前无待办").query()).toBeNull();
+
+  await userEvent.click(screen.getByRole("button", { name: "展开收件箱" }));
+  await expect.element(screen.getByText("当前无待办")).toBeVisible();
 });
 
-it("lazily loads settled and completed tasks on click and scroll, and resets on collapse", async () => {
-  const actions = makeActions();
-  const completedTopics = Array.from({ length: 20 }, (_, index) =>
-    makeTopic(
-      makeTask({
-        id: `completed-${index + 1}`,
-        title: `已完成任务 ${index + 1}`,
-        status: "done",
-      }),
-      100 + index,
-    ),
-  );
-  const settledTopics = Array.from({ length: 25 }, (_, index) =>
-    makeTopic(
-      makeTask({
-        id: `settled-${index + 1}`,
-        title: `已收尾任务 ${index + 1}`,
-        status: "done",
-        archived: true,
-      }),
-      200 + index,
-    ),
-  );
-
-  await using screen = await render(
-    <div className="mx-root" style={{ height: 240, position: "relative" }}>
-      <ConversationFocusCard
-        space={SPACE}
-        waitingTopics={[]}
-        unansweredChoices={[]}
-        runningTopics={[]}
-        queuedTopics={[]}
-        completedTopics={completedTopics}
-        settledTopics={settledTopics}
-        mode="inline"
-        actions={actions}
-      />
-    </div>,
-    { router: false },
-  );
-
-  // Initially only the first 15 completed tasks are rendered.
-  await expect.element(screen.getByText("已完成任务 15", { exact: true })).toBeVisible();
-  expect(screen.getByText("已完成任务 16", { exact: true }).query()).toBeNull();
-  const loadMoreCompleted = screen.getByRole("button", { name: "加载更多（还有 5 项）" });
-  await expect.element(loadMoreCompleted).toBeVisible();
-
-  await userEvent.click(loadMoreCompleted);
-  await expect.element(screen.getByText("已完成任务 20", { exact: true })).toBeVisible();
-  expect(screen.getByRole("button", { name: /加载更多/ }).query()).toBeNull();
-
-  // Expand settled section: only first 15 settled tasks mount initially.
-  const settledToggle = screen.getByRole("button", { name: "已收尾 25" });
-  await userEvent.click(settledToggle);
-  await expect.element(screen.getByText("已收尾任务 15", { exact: true })).toBeVisible();
-  expect(screen.getByText("已收尾任务 16", { exact: true }).query()).toBeNull();
-  await expect
-    .element(screen.getByRole("button", { name: "加载更多（还有 10 项）" }))
-    .toBeVisible();
-
-  // Scrolling near the bottom of the scroll viewport automatically loads the next batch.
-  const viewport = screen.container.querySelector<HTMLElement>(
-    "[data-slot='scroll-area-viewport']",
-  )!;
-  viewport.scrollTop = viewport.scrollHeight;
-  viewport.dispatchEvent(new Event("scroll", { bubbles: false }));
-
-  await expect.element(screen.getByText("已收尾任务 25", { exact: true })).toBeVisible();
-  expect(screen.getByRole("button", { name: /加载更多/ }).query()).toBeNull();
-
-  // Collapsing and reopening resets the settled batch limit back to 15.
-  await userEvent.click(settledToggle);
-  await userEvent.click(settledToggle);
-  await expect.element(screen.getByText("已收尾任务 15", { exact: true })).toBeVisible();
-  expect(screen.getByText("已收尾任务 16", { exact: true }).query()).toBeNull();
-});
-
-it("shows a detail hover card for tasks and unanswered choices", async () => {
+it("shows a detail hover card for active tasks and unanswered choices", async () => {
   const actions = makeActions();
   const detailedTask = makeTask({
     id: "t-detail",
     title: "基于 opc 创建 sea_tw_100 完整环境并验证回滚流程",
-    status: "done",
+    status: "waiting",
+    needsYou: true,
     brief: "拉起 sea_tw_100 测试环境，跑通登录与回滚检查。",
     result: "已完成部署并通过 3 项核心冒烟测试。",
     startedAt: SPACE.now - 125_000,
@@ -320,11 +244,11 @@ it("shows a detail hover card for tasks and unanswered choices", async () => {
       <div className="mx-root" style={{ paddingLeft: 360 }}>
         <ConversationFocusCard
           space={SPACE}
-          waitingTopics={[]}
+          waitingTopics={[makeTopic(detailedTask, 30)]}
           unansweredChoices={[choiceMessage]}
           runningTopics={[]}
           queuedTopics={[]}
-          completedTopics={[makeTopic(detailedTask, 30)]}
+          completedTopics={[]}
           settledTopics={[]}
           mode="inline"
           actions={actions}
@@ -347,7 +271,6 @@ it("shows a detail hover card for tasks and unanswered choices", async () => {
   expect(popupText).toContain("基于 opc 创建 sea_tw_100 完整环境并验证回滚流程");
   expect(popupText).toContain("小码");
   expect(popupText).toContain("拉起 sea_tw_100 测试环境，跑通登录与回滚检查。");
-  expect(popupText).toContain("耗时 2m");
   expect(popupText).toContain("由 Mira 交办");
 
   const choiceRow = screen.getByText("选择发布环境").element().closest(".mx-fc-row-wrap")!;
@@ -397,11 +320,11 @@ it("renders pinned messages in a collapsible block that jumps to the original me
     { router: false },
   );
 
-  // Channel notice section sits at the very bottom after settled and drawer actions.
+  // Channel notice section sits at the very bottom after inbox and drawer actions.
   const sectionFirstLabels = [...screen.container.querySelectorAll(".mx-fc-sec")].map(
     (section) => section.querySelector(".mx-fc-label")?.textContent,
   );
-  expect(sectionFirstLabels).toStrictEqual(["当前无待办", "已收尾", "话题脉络", "群公告"]);
+  expect(sectionFirstLabels).toStrictEqual(["收件箱", "话题脉络", "群公告"]);
 
   const noticeToggle = screen.getByRole("button", { name: "群公告 已设置" });
   await expect.element(noticeToggle).toBeVisible();
@@ -522,27 +445,264 @@ it("groups multi-assistant tasks in the same topic into one topic row and settle
     { router: false },
   );
 
-  // Only 2 topic rows appear (not 4 per-assistant rows), with topic icons instead of assistant faces.
+  // Only the inbox header + the 1 active running topic row + the more row appear (completed topic is counted in archive).
   const labels = [...screen.container.querySelectorAll(".mx-fc-sec:first-child .mx-fc-label")].map(
     (node) => node.textContent,
   );
-  expect(labels).toStrictEqual(["创建 serial-demo.txt", "创建并核对 topic-verify.txt"]);
+  expect(labels).toStrictEqual(["收件箱", "创建 serial-demo.txt", "更多"]);
   expect(screen.container.querySelectorAll(".mx-fc-sec:first-child .mx-fc-face")).toHaveLength(0);
+  await expect.element(screen.getByRole("button", { name: "收件箱 1 归档" })).toBeVisible();
 
   // Hovering a multi-task topic reveals all subtasks in the hover card.
-  const completedRow = screen
-    .getByText("创建并核对 topic-verify.txt")
-    .element()
-    .closest(".mx-fc-row-wrap")!;
-  await userEvent.hover(completedRow);
+  const runningRow = screen.getByText("创建 serial-demo.txt").element().closest("button")!;
+  await userEvent.hover(runningRow);
   await expect
     .poll(() => document.querySelector("[data-slot='tooltip-popup']")?.textContent ?? "")
-    .toContain("独立核对 topic-verify.txt");
+    .toContain("串行核对 serial-demo.txt");
+});
 
-  // Settling the topic archives every task belonging to that topic.
-  const settleBtn = completedRow.querySelector<HTMLButtonElement>("button[aria-label='收尾']")!;
-  await userEvent.click(settleBtn);
-  expect(actions.archiveTask).toHaveBeenCalledTimes(2);
-  expect(actions.archiveTask).toHaveBeenCalledWith("t-create", true);
-  expect(actions.archiveTask).toHaveBeenCalledWith("t-verify", true);
+function makeRoutine(
+  partial: Partial<BotRoutine> & Pick<BotRoutine, "id" | "assistantId" | "name">,
+): BotRoutine {
+  return {
+    prompt: "检查服务状态并汇报",
+    scheduleKind: "daily",
+    time: "09:00",
+    quiet: true,
+    delivery: "dm",
+    syncFeishu: false,
+    enabled: true,
+    createdAt: "2026-04-01T00:00:00.000Z",
+    updatedAt: "2026-04-01T00:00:00.000Z",
+    ...partial,
+  };
+}
+
+function makeScheduledTask(
+  partial: Partial<ScheduledTask> & Pick<ScheduledTask, "id" | "title">,
+): ScheduledTask {
+  return {
+    prompt: "生成每日巡检摘要",
+    enabled: true,
+    schedule: { type: "interval", everyMinutes: 60 },
+    projectId: ProjectId.make("proj-1"),
+    threadId: null,
+    workspaceStrategy: { mode: "project" },
+    modelSelection: { provider: "codex", model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    createdBy: { kind: "human" },
+    creationSource: "ui",
+    createdAt: "2026-04-01T00:00:00.000Z",
+    updatedAt: "2026-04-01T00:00:00.000Z",
+    nextRunAt: null,
+    lastRunAt: null,
+    lastRunStatus: "never",
+    lastRunError: null,
+    runCount: 0,
+    ...partial,
+  } as ScheduledTask;
+}
+
+it("collects channel-bound and bot-bound routines and scheduled tasks accurately", () => {
+  const channelRoom: MxRoom = {
+    id: "ch-bax",
+    kind: "channel",
+    title: "bax 工作台",
+    members: ["me", "mira", "code"],
+    lastAt: 1,
+    unread: 0,
+  };
+  const miraDm: MxRoom = {
+    id: "dm-mira",
+    kind: "dm",
+    title: "Mira",
+    assistantId: "mira",
+    members: ["me", "mira"],
+    lastAt: 1,
+    unread: 0,
+  };
+  const spaceWithRooms: MxSpace = {
+    ...SPACE,
+    rooms: [channelRoom, miraDm],
+  };
+  const routines: BotRoutine[] = [
+    makeRoutine({
+      id: "r-ch",
+      assistantId: "code",
+      name: "频道日报",
+      delivery: "channel",
+      deliveryChannelId: "ch-bax",
+      scheduleKind: "weekdays",
+      time: "18:00",
+    }),
+    makeRoutine({
+      id: "r-other-ch",
+      assistantId: "code",
+      name: "其他频道巡检",
+      delivery: "channel",
+      deliveryChannelId: "ch-other",
+    }),
+    makeRoutine({
+      id: "r-mira-dm",
+      assistantId: "mira",
+      name: "主管早报",
+      delivery: "dm",
+      scheduleKind: "daily",
+      time: "09:00",
+    }),
+  ];
+  const scheduledTasks: ScheduledTask[] = [
+    makeScheduledTask({
+      id: ScheduledTaskId.make("st-ch"),
+      title: "BAX 告警汇总",
+      delivery: { mode: "channel", channelId: "ch-bax", assistantId: "mira" },
+    }),
+    makeScheduledTask({
+      id: ScheduledTaskId.make("st-dm-default"),
+      title: "默认主助手巡检",
+      delivery: { mode: "assistant" },
+    }),
+    makeScheduledTask({
+      id: ScheduledTaskId.make("st-thread"),
+      title: "普通线程任务",
+      delivery: { mode: "thread" },
+    }),
+  ];
+
+  const channelEntries = collectRoomScheduledEntries({
+    space: spaceWithRooms,
+    room: channelRoom,
+    routines,
+    scheduledTasks,
+    formatScheduledTask: () => "每 1 小时",
+  });
+  expect(channelEntries.map((entry) => entry.title)).toStrictEqual(["频道日报", "BAX 告警汇总"]);
+
+  const dmEntries = collectRoomScheduledEntries({
+    space: spaceWithRooms,
+    room: miraDm,
+    routines,
+    scheduledTasks,
+    formatScheduledTask: () => "每 1 小时",
+  });
+  expect(dmEntries.map((entry) => entry.title)).toStrictEqual([
+    "默认主助手巡检",
+    "主管早报",
+    "BAX 告警汇总",
+  ]);
+});
+
+it("renders scheduled tasks in the focus card with hover details and quick run/toggle actions", async () => {
+  const actions = makeActions();
+  const onOpenScheduled = vi.fn();
+  const onRunScheduledNow = vi.fn();
+  const onToggleScheduledEnabled = vi.fn();
+  const onDismissPopover = vi.fn();
+
+  const channelRoom: MxRoom = {
+    id: "ch-bax",
+    kind: "channel",
+    title: "bax 工作台",
+    members: ["me", "mira", "code"],
+    lastAt: 1,
+    unread: 0,
+  };
+  const spaceWithRoom: MxSpace = { ...SPACE, rooms: [channelRoom] };
+  const scheduledEntries = collectRoomScheduledEntries({
+    space: spaceWithRoom,
+    room: channelRoom,
+    routines: [
+      makeRoutine({
+        id: "r-active",
+        assistantId: "code",
+        name: "每日发布巡检",
+        delivery: "channel",
+        deliveryChannelId: "ch-bax",
+        scheduleKind: "daily",
+        time: "09:30",
+        enabled: true,
+      }),
+      makeRoutine({
+        id: "r-paused",
+        assistantId: "mira",
+        name: "周末清理任务",
+        delivery: "channel",
+        deliveryChannelId: "ch-bax",
+        scheduleKind: "weekly",
+        weekday: 6,
+        time: "22:00",
+        enabled: false,
+      }),
+    ],
+    scheduledTasks: [],
+    formatScheduledTask: () => "每 1 小时",
+  });
+
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div className="mx-root" style={{ paddingLeft: 360, width: 640 }}>
+        <ConversationFocusCard
+          space={spaceWithRoom}
+          waitingTopics={[]}
+          unansweredChoices={[]}
+          runningTopics={[]}
+          queuedTopics={[]}
+          completedTopics={[]}
+          settledTopics={[]}
+          scheduledEntries={scheduledEntries}
+          mode="popover"
+          actions={actions}
+          onDismissPopover={onDismissPopover}
+          onOpenScheduled={onOpenScheduled}
+          onRunScheduledNow={onRunScheduledNow}
+          onToggleScheduledEnabled={onToggleScheduledEnabled}
+          onToggleTimeline={vi.fn()}
+          onToggleNotice={vi.fn()}
+        />
+      </div>
+    </SharedTooltipProvider>,
+    { router: false },
+  );
+
+  const sectionFirstLabels = [...screen.container.querySelectorAll(".mx-fc-sec")].map(
+    (section) => section.querySelector(".mx-fc-label")?.textContent,
+  );
+  expect(sectionFirstLabels).toStrictEqual(["收件箱", "定时任务", "话题脉络", "群公告"]);
+
+  await expect.element(screen.getByText("每日发布巡检", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("每天 09:30", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("周末清理任务", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("已暂停", { exact: true })).toBeVisible();
+
+  const activeRow = screen
+    .getByText("每日发布巡检", { exact: true })
+    .element()
+    .closest(".mx-fc-row-wrap")!;
+  await userEvent.hover(activeRow);
+  await expect
+    .poll(() => document.querySelector("[data-slot='tooltip-popup']")?.textContent ?? "")
+    .toContain("检查服务状态并汇报");
+
+  const runBtn = activeRow.querySelector<HTMLButtonElement>(
+    "button[aria-label='立即运行 每日发布巡检']",
+  )!;
+  await userEvent.click(runBtn);
+  expect(onRunScheduledNow).toHaveBeenCalledTimes(1);
+  expect(onRunScheduledNow.mock.calls[0]?.[0]?.id).toBe("r-active");
+
+  const pauseBtn = activeRow.querySelector<HTMLButtonElement>(
+    "button[aria-label='暂停 每日发布巡检']",
+  )!;
+  await userEvent.click(pauseBtn);
+  expect(onToggleScheduledEnabled).toHaveBeenCalledTimes(1);
+  expect(onToggleScheduledEnabled.mock.calls[0]?.[0]?.id).toBe("r-active");
+  expect(onToggleScheduledEnabled.mock.calls[0]?.[1]).toBe(false);
+
+  await userEvent.click(screen.getByText("每日发布巡检", { exact: true }));
+  expect(onOpenScheduled).toHaveBeenCalledTimes(1);
+  expect(onDismissPopover).toHaveBeenCalledTimes(1);
+
+  await userEvent.click(screen.getByRole("button", { name: "定时任务 2" }));
+  expect(screen.getByText("每日发布巡检", { exact: true }).query()).toBeNull();
 });

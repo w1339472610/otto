@@ -5925,14 +5925,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             modelSelection: command.modelSelection,
             updatedAt: now,
           };
-        case "thread.bot-origin.set":
-          return thread.botOrigin === undefined
+        case "thread.bot-origin.set": {
+          const botOrigin = thread.botOrigin ?? command.botOrigin;
+          return botOrigin === undefined
             ? thread
             : {
                 ...thread,
-                botOrigin: { ...thread.botOrigin, personaText: command.personaText },
+                botOrigin: { ...botOrigin, personaText: command.personaText },
                 updatedAt: now,
               };
+        }
       }
     })();
     if (command.type === "thread.bot-origin.set" && updatedThread === thread) return;

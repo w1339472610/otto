@@ -1,40 +1,44 @@
+import type { BotRoutine, ScheduledTask } from "@t3tools/contracts";
 import {
-  ArchiveIcon,
+  CalendarClockIcon,
   CheckIcon,
   ChevronRightIcon,
-  CircleIcon,
+  ClockIcon,
   FolderOpenIcon,
   GitBranchIcon,
+  InboxIcon,
   MegaphoneIcon,
   MessagesSquareIcon,
-  RotateCcwIcon,
-  XIcon,
+  PauseIcon,
+  PlayIcon,
+  PowerIcon,
 } from "lucide-react";
-import { useState, type UIEvent } from "react";
+import { useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { formatRoutineSchedule } from "./BotProactiveSubpages";
 import { AssistantFace } from "./Faces";
 import {
   assistantOf,
   elapsedText,
+  isTaskSnoozedAt,
   listTime,
   oneLine,
+  resolveInboxMatterStatus,
+  resolveTopicState,
   TASK_WORDS,
   tookText,
   type MxActions,
   type MxMessage,
+  type MxRoom,
   type MxSpace,
   type MxTask,
   type MxTaskStatus,
 } from "./messengerModel";
-import { showUndoToast } from "./messengerUiStore";
 
-const INITIAL_VISIBLE_COUNT = 15;
-const LAZY_BATCH_SIZE = 15;
-const LOAD_MORE_SCROLL_THRESHOLD_PX = 80;
 const HOVER_CARD_OPEN_DELAY_MS = 150;
 
 export interface FocusTaskEntry {
@@ -60,31 +64,9 @@ export interface FocusTopicBuckets {
   readonly waitingTopics: ReadonlyArray<FocusTopicEntry>;
   readonly runningTopics: ReadonlyArray<FocusTopicEntry>;
   readonly queuedTopics: ReadonlyArray<FocusTopicEntry>;
+  readonly snoozedTopics: ReadonlyArray<FocusTopicEntry>;
   readonly completedTopics: ReadonlyArray<FocusTopicEntry>;
   readonly settledTopics: ReadonlyArray<FocusTopicEntry>;
-}
-
-function resolveTopicStatus(tasks: ReadonlyArray<MxTask>): MxTaskStatus {
-  if (tasks.some((task) => task.status === "waiting")) return "waiting";
-  if (tasks.some((task) => task.status === "running")) return "running";
-  if (tasks.some((task) => task.status === "queued")) return "queued";
-  if (tasks.some((task) => task.status === "waiting_dependency")) return "waiting_dependency";
-  if (tasks.some((task) => task.status === "failed")) return "failed";
-  return "done";
-}
-
-function resolvePrimaryTask(tasks: ReadonlyArray<MxTask>, status: MxTaskStatus): MxTask {
-  return (
-    tasks.findLast((task) => task.status === status) ??
-    tasks.findLast(
-      (task) =>
-        task.status === "waiting" ||
-        task.status === "running" ||
-        task.status === "queued" ||
-        task.status === "waiting_dependency",
-    ) ??
-    tasks.at(-1)!
-  );
 }
 
 /**
@@ -94,6 +76,10 @@ function resolvePrimaryTask(tasks: ReadonlyArray<MxTask>, status: MxTaskStatus):
 export function groupFocusTopics(
   space: MxSpace,
   entries: ReadonlyArray<FocusTaskEntry>,
+  options?: {
+    readonly now?: number | undefined;
+    readonly localSnoozedTasks?: Readonly<Record<string, { readonly until: number }>> | undefined;
+  },
 ): FocusTopicBuckets {
   const byTopic = new Map<
     string,
@@ -117,14 +103,16 @@ export function groupFocusTopics(
     );
     if (tasks.length === 0) continue;
 
-    const archived = tasks.every((task) => task.archived === true);
-    const relevantTasks = archived ? tasks : tasks.filter((task) => task.archived !== true);
-    const status = resolveTopicStatus(relevantTasks);
-    const primaryTask = resolvePrimaryTask(relevantTasks, status);
-
     const rootMsg = space.messages.find(
       (message) => message.roomId === group.roomId && message.seq === group.recordSeq,
     );
+    const topicState = resolveTopicState(space, group.roomId, group.recordSeq, {
+      root: rootMsg,
+      tasks,
+    });
+    const archived = topicState.archived;
+    const status = topicState.status ?? "done";
+    const primaryTask = topicState.primaryTask ?? tasks.at(-1)!;
     const rootTask = tasks.find((task) => task.parentTaskId === undefined) ?? tasks[0]!;
     const title =
       rootMsg?.task?.title.trim() ||
@@ -134,7 +122,7 @@ export function groupFocusTopics(
 
     let startedAt = tasks[0]!.startedAt;
     let latestAt = Math.max(tasks[0]!.startedAt, tasks[0]!.endedAt ?? 0);
-    let allEnded = true;
+    let allEnded = !topicState.live;
     let maxEndedAt = 0;
     for (const task of tasks) {
       if (task.startedAt < startedAt) startedAt = task.startedAt;
@@ -145,6 +133,9 @@ export function groupFocusTopics(
       } else if (task.endedAt > maxEndedAt) {
         maxEndedAt = task.endedAt;
       }
+    }
+    for (const reply of topicState.replies) {
+      if (reply.at > latestAt) latestAt = reply.at;
     }
 
     topics.push({
@@ -164,16 +155,25 @@ export function groupFocusTopics(
 
   topics.sort((left, right) => right.latestAt - left.latestAt || right.recordSeq - left.recordSeq);
 
+  const nowMs = options?.now ?? space.now;
   const waitingTopics: FocusTopicEntry[] = [];
   const runningTopics: FocusTopicEntry[] = [];
   const queuedTopics: FocusTopicEntry[] = [];
+  const snoozedTopics: FocusTopicEntry[] = [];
   const completedTopics: FocusTopicEntry[] = [];
   const settledTopics: FocusTopicEntry[] = [];
 
   for (const topic of topics) {
-    if (topic.archived) {
+    const matterStatus = resolveInboxMatterStatus({
+      status: topic.status,
+      archived: topic.archived,
+      tasks: topic.tasks,
+    });
+    if (matterStatus === "settled") {
       settledTopics.push(topic);
-    } else if (topic.status === "waiting") {
+    } else if (isTaskSnoozedAt(topic.primaryTask, nowMs, options?.localSnoozedTasks)) {
+      snoozedTopics.push(topic);
+    } else if (matterStatus === "needs_you") {
       waitingTopics.push(topic);
     } else if (topic.status === "running") {
       runningTopics.push(topic);
@@ -188,9 +188,143 @@ export function groupFocusTopics(
     waitingTopics,
     runningTopics,
     queuedTopics,
+    snoozedTopics,
     completedTopics,
     settledTopics,
   };
+}
+
+export interface FocusScheduledEntry {
+  readonly key: string;
+  readonly kind: "routine" | "scheduled_task";
+  readonly id: string;
+  readonly title: string;
+  readonly scheduleLabel: string;
+  readonly compactScheduleLabel: string;
+  readonly enabled: boolean;
+  readonly running: boolean;
+  readonly failed: boolean;
+  readonly assistantId?: string | undefined;
+  readonly targetLabel?: string | undefined;
+  readonly tags?: ReadonlyArray<string> | undefined;
+  readonly summary?: string | undefined;
+  readonly prompt: string;
+  readonly canRunNow: boolean;
+  readonly routine?: BotRoutine | undefined;
+  readonly scheduledTask?: ScheduledTask | undefined;
+}
+
+export function collectRoomScheduledEntries(input: {
+  readonly space: MxSpace;
+  readonly room: MxRoom;
+  readonly routines: ReadonlyArray<BotRoutine>;
+  readonly scheduledTasks: ReadonlyArray<ScheduledTask>;
+  readonly formatScheduledTask: (task: ScheduledTask) => string;
+}): ReadonlyArray<FocusScheduledEntry> {
+  const { space, room, routines, scheduledTasks, formatScheduledTask } = input;
+  const primaryAssistantId = space.assistants[0]?.id;
+  const roomTitleById = (channelId: string) =>
+    space.rooms.find((candidate) => candidate.id === channelId)?.title ?? channelId;
+
+  const entries: FocusScheduledEntry[] = [];
+
+  for (const routine of routines) {
+    const matches =
+      room.kind === "channel"
+        ? routine.delivery === "channel" && routine.deliveryChannelId === room.id
+        : room.assistantId !== undefined && routine.assistantId === room.assistantId;
+    if (!matches) continue;
+
+    const fullSchedule = formatRoutineSchedule(routine);
+    const compactSchedule =
+      routine.scheduleKind === "once"
+        ? routine.runAt !== undefined
+          ? routine.runAt.slice(5, 16).replace("T", " ")
+          : "一次性"
+        : fullSchedule;
+    const targetLabel =
+      routine.delivery === "channel" && routine.deliveryChannelId
+        ? `#${roomTitleById(routine.deliveryChannelId)}`
+        : "私信";
+    const running = routine.lastStatus === "running";
+    const failed = routine.lastStatus === "failed";
+
+    entries.push({
+      key: `routine:${routine.id}`,
+      kind: "routine",
+      id: routine.id,
+      title: routine.name,
+      scheduleLabel: fullSchedule,
+      compactScheduleLabel: compactSchedule,
+      enabled: routine.enabled,
+      running,
+      failed,
+      assistantId: routine.assistantId,
+      targetLabel,
+      tags: [routine.quiet ? "无事不发" : "必发汇报", ...(routine.syncFeishu ? ["飞书"] : [])],
+      ...(routine.lastSummary !== undefined ? { summary: routine.lastSummary } : {}),
+      prompt: routine.prompt,
+      canRunNow: !running,
+      routine,
+    });
+  }
+
+  for (const task of scheduledTasks) {
+    const delivery = task.delivery;
+    if (delivery === undefined || delivery === null) continue;
+    const matches =
+      room.kind === "channel"
+        ? delivery.mode === "channel" && delivery.channelId === room.id
+        : room.assistantId !== undefined &&
+          ((delivery.mode === "assistant" &&
+            (delivery.assistantId ?? primaryAssistantId) === room.assistantId) ||
+            (delivery.mode === "channel" && delivery.assistantId === room.assistantId));
+    if (!matches) continue;
+
+    const fullSchedule = formatScheduledTask(task);
+    const assistantId =
+      delivery.assistantId ?? (delivery.mode === "assistant" ? primaryAssistantId : undefined);
+    const targetLabel =
+      delivery.mode === "channel" && delivery.channelId
+        ? `#${roomTitleById(delivery.channelId)}`
+        : delivery.mode === "assistant"
+          ? "私信"
+          : undefined;
+    const running = task.lastRunStatus === "running";
+    const failed = task.lastRunStatus === "failed";
+    const summary = task.lastRunError ?? task.blockedByPolicy ?? undefined;
+    const tags = [
+      ...(delivery.syncFeishu ? ["飞书"] : []),
+      ...(task.blockedByPolicy !== undefined ? [task.blockedByPolicy] : []),
+    ];
+
+    entries.push({
+      key: `scheduled:${task.id}`,
+      kind: "scheduled_task",
+      id: task.id,
+      title: task.title,
+      scheduleLabel: fullSchedule,
+      compactScheduleLabel: fullSchedule,
+      enabled: task.enabled,
+      running,
+      failed,
+      ...(assistantId !== undefined ? { assistantId } : {}),
+      ...(targetLabel !== undefined ? { targetLabel } : {}),
+      ...(tags.length > 0 ? { tags } : {}),
+      ...(summary !== undefined ? { summary } : {}),
+      prompt: task.prompt,
+      canRunNow: task.schedule.type !== "webhook" && !running,
+      scheduledTask: task,
+    });
+  }
+
+  entries.sort((left, right) => {
+    if (left.running !== right.running) return left.running ? -1 : 1;
+    if (left.enabled !== right.enabled) return left.enabled ? -1 : 1;
+    return left.title.localeCompare(right.title, "zh-Hans");
+  });
+
+  return entries;
 }
 
 export interface ConversationFocusCardProps {
@@ -199,12 +333,20 @@ export interface ConversationFocusCardProps {
   readonly unansweredChoices: ReadonlyArray<MxMessage>;
   readonly runningTopics: ReadonlyArray<FocusTopicEntry>;
   readonly queuedTopics: ReadonlyArray<FocusTopicEntry>;
+  readonly snoozedTopics?: ReadonlyArray<FocusTopicEntry> | undefined;
   readonly completedTopics: ReadonlyArray<FocusTopicEntry>;
   readonly settledTopics: ReadonlyArray<FocusTopicEntry>;
+  readonly scheduledEntries?: ReadonlyArray<FocusScheduledEntry> | undefined;
   readonly mode: "inline" | "popover";
   readonly actions: MxActions;
   readonly onFocusMessage?: ((seq: number) => void) | undefined;
   readonly onDismissPopover?: (() => void) | undefined;
+  readonly onOpenInbox?: (() => void) | undefined;
+  readonly onOpenScheduled?: ((entry: FocusScheduledEntry) => void) | undefined;
+  readonly onRunScheduledNow?: ((entry: FocusScheduledEntry) => void) | undefined;
+  readonly onToggleScheduledEnabled?:
+    | ((entry: FocusScheduledEntry, enabled: boolean) => void)
+    | undefined;
   readonly timelineOpen?: boolean | undefined;
   readonly mediaOpen?: boolean | undefined;
   readonly noticeOpen?: boolean | undefined;
@@ -404,21 +546,72 @@ function FocusChoiceHoverCard({ space, msg }: { space: MxSpace; msg: MxMessage }
   );
 }
 
-function FocusLoadMoreRow({
-  remainingCount,
-  onLoadMore,
-}: {
-  remainingCount: number;
-  onLoadMore: () => void;
-}) {
+function FocusScheduledHoverCard({ space, entry }: { space: MxSpace; entry: FocusScheduledEntry }) {
+  const assistant = assistantOf(space, entry.assistantId);
+  const statusText = entry.running
+    ? "进行中"
+    : !entry.enabled
+      ? "已暂停"
+      : entry.failed
+        ? "上次失败"
+        : "已启用";
+  const statusTone = entry.running
+    ? "text-info-foreground"
+    : !entry.enabled
+      ? "text-muted-foreground"
+      : entry.failed
+        ? "text-destructive"
+        : "text-success";
+  const prompt = entry.prompt.trim();
+  const summary = entry.summary?.trim() ?? "";
+
   return (
-    <button
-      type="button"
-      className="mx-fc-row justify-center text-xs font-normal text-muted-foreground hover:text-foreground"
-      onClick={onLoadMore}
-    >
-      加载更多（还有 {remainingCount} 项）
-    </button>
+    <div className="flex min-w-56 max-w-80 flex-col gap-2 px-1 py-1.5 text-left">
+      <div className="text-xs leading-snug font-medium break-words text-foreground">
+        {entry.title}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
+        {assistant !== undefined && (
+          <>
+            <span className="inline-flex items-center gap-1 text-foreground/85">
+              <AssistantFace assistant={assistant} size={13} />
+              <span>{assistant.name}</span>
+            </span>
+            <span aria-hidden>·</span>
+          </>
+        )}
+        <span className={cn("font-medium", statusTone)}>{statusText}</span>
+        <span aria-hidden>·</span>
+        <span>{entry.scheduleLabel}</span>
+      </div>
+
+      {(entry.targetLabel !== undefined || (entry.tags !== undefined && entry.tags.length > 0)) && (
+        <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
+          {entry.targetLabel !== undefined && <span>→ {entry.targetLabel}</span>}
+          {entry.tags?.map((tag) => (
+            <span key={tag}>· {tag}</span>
+          ))}
+        </div>
+      )}
+
+      {prompt !== "" && (
+        <p className="line-clamp-3 text-xs leading-snug break-words text-muted-foreground">
+          {prompt}
+        </p>
+      )}
+
+      {summary !== "" && (
+        <p
+          className={cn(
+            "line-clamp-2 text-2xs leading-snug break-words",
+            entry.failed ? "text-destructive" : "text-muted-foreground",
+          )}
+        >
+          {summary}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -429,12 +622,18 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
     unansweredChoices,
     runningTopics,
     queuedTopics,
+    snoozedTopics = [],
     completedTopics,
     settledTopics,
+    scheduledEntries = [],
     mode,
     actions,
     onFocusMessage,
     onDismissPopover,
+    onOpenInbox,
+    onOpenScheduled,
+    onRunScheduledNow,
+    onToggleScheduledEnabled,
     timelineOpen = false,
     mediaOpen = false,
     noticeOpen = false,
@@ -443,61 +642,47 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
     onToggleMedia,
     onToggleNotice,
   } = props;
-  const [settledExpanded, setSettledExpanded] = useState(false);
-  const [completedLimit, setCompletedLimit] = useState(INITIAL_VISIBLE_COUNT);
-  const [settledLimit, setSettledLimit] = useState(INITIAL_VISIBLE_COUNT);
+  const [inboxExpanded, setInboxExpanded] = useState(true);
+  const [scheduledExpanded, setScheduledExpanded] = useState(true);
 
-  const hasOpenItems =
-    waitingTopics.length > 0 ||
-    unansweredChoices.length > 0 ||
-    runningTopics.length > 0 ||
-    queuedTopics.length > 0 ||
-    completedTopics.length > 0;
-  const hasSettled = settledTopics.length > 0;
+  const activeInboxCount =
+    waitingTopics.length + unansweredChoices.length + runningTopics.length + queuedTopics.length;
+  const hasActiveItems = activeInboxCount > 0;
+  const archivedInboxCount = completedTopics.length + snoozedTopics.length + settledTopics.length;
+  const inboxMetaParts: string[] = [];
+  if (!inboxExpanded) {
+    if (activeInboxCount > 0) {
+      inboxMetaParts.push(`${activeInboxCount} 待办`);
+    } else if (archivedInboxCount === 0) {
+      inboxMetaParts.push("无待办");
+    }
+  }
+  if (archivedInboxCount > 0) {
+    inboxMetaParts.push(`${archivedInboxCount} 归档`);
+  }
+  const inboxMeta = inboxMetaParts.length > 0 ? inboxMetaParts.join(" · ") : null;
+  const hasScheduled = scheduledEntries.length > 0;
   const hasDrawerActions = onToggleTimeline !== undefined || onToggleMedia !== undefined;
-
-  const visibleCompletedTopics = completedTopics.slice(0, completedLimit);
-  const remainingCompletedCount = Math.max(
-    0,
-    completedTopics.length - visibleCompletedTopics.length,
-  );
-  const visibleSettledTopics = settledTopics.slice(0, settledLimit);
-  const remainingSettledCount = Math.max(0, settledTopics.length - visibleSettledTopics.length);
-
-  const loadMoreCompleted = () => {
-    setCompletedLimit((current) => Math.min(completedTopics.length, current + LAZY_BATCH_SIZE));
-  };
-
-  const loadMoreSettled = () => {
-    setSettledLimit((current) => Math.min(settledTopics.length, current + LAZY_BATCH_SIZE));
-  };
-
-  const toggleSettled = () => {
-    setSettledExpanded((expanded) => {
-      if (expanded) {
-        setSettledLimit(INITIAL_VISIBLE_COUNT);
-      }
-      return !expanded;
-    });
-  };
-
-  const handleViewportScrollCapture = (event: UIEvent<HTMLDivElement>) => {
-    const target = event.target;
-    if (!(target instanceof HTMLElement) || target.dataset.slot !== "scroll-area-viewport") {
-      return;
-    }
-    const distanceToBottom = target.scrollHeight - target.scrollTop - target.clientHeight;
-    if (distanceToBottom > LOAD_MORE_SCROLL_THRESHOLD_PX) return;
-    if (settledExpanded && remainingSettledCount > 0) {
-      loadMoreSettled();
-    } else if (!settledExpanded && remainingCompletedCount > 0) {
-      loadMoreCompleted();
-    }
-  };
 
   const openTopic = (entry: FocusTopicEntry) => {
     if (mode === "popover") onDismissPopover?.();
     actions.openThread(entry.roomId, entry.recordSeq);
+  };
+
+  const openInbox = () => {
+    if (mode === "popover") onDismissPopover?.();
+    if (onOpenInbox !== undefined) {
+      onOpenInbox();
+    } else if (actions.openInbox !== undefined) {
+      actions.openInbox({ scope: "room" });
+    } else {
+      actions.openTasks();
+    }
+  };
+
+  const openScheduled = (entry: FocusScheduledEntry) => {
+    if (mode === "popover") onDismissPopover?.();
+    onOpenScheduled?.(entry);
   };
 
   const jumpToMessage = (seq: number) => {
@@ -510,23 +695,6 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
     toggle();
   };
 
-  const archiveTopic = (entry: FocusTopicEntry, archived: boolean) => {
-    const targets = entry.tasks.filter((task) =>
-      archived ? task.archived !== true : task.archived === true,
-    );
-    const taskIds = (targets.length > 0 ? targets : entry.tasks).map((task) => task.id);
-    for (const taskId of taskIds) {
-      actions.archiveTask(taskId, archived);
-    }
-    if (!archived) {
-      showUndoToast("已恢复", () => {
-        for (const taskId of taskIds) {
-          actions.archiveTask(taskId, true);
-        }
-      });
-    }
-  };
-
   return (
     <aside
       className={cn(
@@ -537,244 +705,42 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
       data-mode={mode}
       aria-label="对话事项"
     >
-      <ScrollArea scrollFade className="min-h-0" onScrollCapture={handleViewportScrollCapture}>
+      <ScrollArea scrollFade className="min-h-0">
         <div>
           <div className="mx-fc-sec">
-            {hasOpenItems ? (
-              <>
-                {waitingTopics.map((entry) => (
-                  <ThreadHoverCardTrigger
-                    key={entry.key}
-                    side="left"
-                    align="start"
-                    sideOffset={8}
-                    delay={HOVER_CARD_OPEN_DELAY_MS}
-                    card={<FocusTopicHoverCard space={space} topic={entry} />}
-                    render={<div className="mx-fc-row-wrap" />}
-                  >
-                    <button
-                      type="button"
-                      className="mx-fc-row-main"
-                      onClick={() => openTopic(entry)}
-                    >
-                      <span className="mx-fc-icon">
-                        <MessagesSquareIcon className="size-3.5" aria-hidden="true" />
-                        <span className="mx-fc-dot" data-tone="warn" />
-                      </span>
-                      <span className="mx-fc-label">{entry.title}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="mx-fc-action"
-                      data-tone="warn"
-                      onClick={() => openTopic(entry)}
-                    >
-                      去处理
-                    </button>
-                  </ThreadHoverCardTrigger>
-                ))}
-
-                {unansweredChoices.map((msg) => {
-                  const author = assistantOf(space, msg.by);
-                  const title = msg.choice?.title || "等待你选择";
-                  return (
-                    <ThreadHoverCardTrigger
-                      key={`choice-${msg.seq}`}
-                      side="left"
-                      align="start"
-                      sideOffset={8}
-                      delay={HOVER_CARD_OPEN_DELAY_MS}
-                      card={<FocusChoiceHoverCard space={space} msg={msg} />}
-                      render={<div className="mx-fc-row-wrap" />}
-                    >
-                      <button
-                        type="button"
-                        className="mx-fc-row-main"
-                        onClick={() => jumpToMessage(msg.seq)}
-                      >
-                        <span className="mx-fc-face">
-                          <AssistantFace assistant={author} size={16} />
-                          <span className="mx-fc-dot" data-tone="warn" />
-                        </span>
-                        <span className="mx-fc-label">{title}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="mx-fc-action"
-                        data-tone="warn"
-                        onClick={() => jumpToMessage(msg.seq)}
-                      >
-                        去选择
-                      </button>
-                    </ThreadHoverCardTrigger>
-                  );
-                })}
-
-                {runningTopics.map((entry) => {
-                  const meta = entry.primaryTask.step
-                    ? `${entry.primaryTask.step.index}/${entry.primaryTask.step.total}`
-                    : "进行中";
-                  return (
-                    <ThreadHoverCardTrigger
-                      key={entry.key}
-                      side="left"
-                      align="start"
-                      sideOffset={8}
-                      delay={HOVER_CARD_OPEN_DELAY_MS}
-                      card={<FocusTopicHoverCard space={space} topic={entry} />}
-                      render={
-                        <button
-                          type="button"
-                          className="mx-fc-row"
-                          onClick={() => openTopic(entry)}
-                        />
-                      }
-                    >
-                      <span className="mx-fc-icon">
-                        <MessagesSquareIcon className="size-3.5" aria-hidden="true" />
-                        <span className="mx-fc-dot" data-tone="run" />
-                      </span>
-                      <span className="mx-fc-label">{entry.title}</span>
-                      <span className="mx-fc-meta" data-tone="run">
-                        {meta}
-                      </span>
-                    </ThreadHoverCardTrigger>
-                  );
-                })}
-
-                {queuedTopics.map((entry) => (
-                  <ThreadHoverCardTrigger
-                    key={entry.key}
-                    side="left"
-                    align="start"
-                    sideOffset={8}
-                    delay={HOVER_CARD_OPEN_DELAY_MS}
-                    card={<FocusTopicHoverCard space={space} topic={entry} />}
-                    render={
-                      <button
-                        type="button"
-                        className="mx-fc-row"
-                        onClick={() => openTopic(entry)}
-                      />
-                    }
-                  >
-                    <span className="mx-fc-icon">
-                      <MessagesSquareIcon className="size-3.5" aria-hidden="true" />
-                    </span>
-                    <span className="mx-fc-label" data-muted="">
-                      {entry.title}
-                    </span>
-                    <span className="mx-fc-meta">
-                      {entry.status === "waiting_dependency" ? "等待前置" : "排队中"}
-                    </span>
-                  </ThreadHoverCardTrigger>
-                ))}
-
-                {visibleCompletedTopics.map((entry) => {
-                  const isFailed = entry.status === "failed";
-                  return (
-                    <ThreadHoverCardTrigger
-                      key={entry.key}
-                      side="left"
-                      align="start"
-                      sideOffset={8}
-                      delay={HOVER_CARD_OPEN_DELAY_MS}
-                      card={<FocusTopicHoverCard space={space} topic={entry} />}
-                      render={<div className="mx-fc-row-wrap" />}
-                    >
-                      <button
-                        type="button"
-                        className="mx-fc-row-main"
-                        onClick={() => openTopic(entry)}
-                      >
-                        <span className="mx-fc-icon">
-                          <MessagesSquareIcon className="size-3.5" aria-hidden="true" />
-                        </span>
-                        <span className="mx-fc-label">{entry.title}</span>
-                      </button>
-                      <span className="mx-fc-status-slot">
-                        <span className="mx-fc-status" data-tone={isFailed ? "err" : "ok"}>
-                          {isFailed ? (
-                            <XIcon className="size-3" aria-hidden="true" />
-                          ) : (
-                            <CheckIcon className="size-3" aria-hidden="true" />
-                          )}
-                          <span>{isFailed ? "没做完" : "已完成"}</span>
-                        </span>
-                        <span className="mx-fc-hover-acts">
-                          <SharedTooltipTrigger
-                            side="top"
-                            label="收尾"
-                            render={
-                              <button
-                                type="button"
-                                className="mx-fc-hover-btn"
-                                aria-label="收尾"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  archiveTopic(entry, true);
-                                }}
-                              >
-                                <ArchiveIcon className="size-3.5" aria-hidden="true" />
-                                <span>收尾</span>
-                              </button>
-                            }
-                          />
-                        </span>
-                      </span>
-                    </ThreadHoverCardTrigger>
-                  );
-                })}
-
-                {remainingCompletedCount > 0 && (
-                  <FocusLoadMoreRow
-                    remainingCount={remainingCompletedCount}
-                    onLoadMore={loadMoreCompleted}
-                  />
-                )}
-              </>
-            ) : (
-              <div className="mx-fc-row" data-static="">
-                <span className="mx-fc-icon" data-tone={hasSettled ? "ok" : "muted"}>
-                  {hasSettled ? (
-                    <CheckIcon className="size-4" />
-                  ) : (
-                    <CircleIcon className="size-4" />
-                  )}
-                </span>
-                <span className="mx-fc-label" data-muted="">
-                  {hasSettled ? "当前无待办" : "暂无事项话题"}
-                </span>
-              </div>
-            )}
-          </div>
-
-          {hasSettled && (
-            <div className="mx-fc-sec">
+            <div className="mx-fc-split-head">
               <button
                 type="button"
-                className="mx-fc-row"
-                aria-expanded={settledExpanded}
-                onClick={toggleSettled}
+                className="mx-fc-split-main"
+                data-inbox-drawer-jump=""
+                onClick={openInbox}
               >
                 <span className="mx-fc-icon">
-                  <ArchiveIcon className="size-4" />
+                  <InboxIcon className="size-4" />
                 </span>
-                <span className="mx-fc-label" data-muted="">
-                  已收尾
-                </span>
-                <span className="mx-fc-meta">
-                  <span>{settledTopics.length}</span>
-                  <ChevronRightIcon
-                    className="size-4 mx-fc-chevron"
-                    data-open={settledExpanded || undefined}
-                  />
-                </span>
+                <span className="mx-fc-label font-medium">收件箱</span>
+                {inboxMeta !== null && <span className="mx-fc-meta">{inboxMeta}</span>}
               </button>
+              <span className="mx-fc-split-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="mx-fc-split-toggle"
+                data-inbox-collapse-toggle=""
+                aria-expanded={inboxExpanded}
+                aria-label={inboxExpanded ? "收起收件箱" : "展开收件箱"}
+                onClick={() => setInboxExpanded((expanded) => !expanded)}
+              >
+                <ChevronRightIcon
+                  className="size-4 mx-fc-chevron"
+                  data-open={inboxExpanded || undefined}
+                />
+              </button>
+            </div>
 
-              {settledExpanded && (
+            {inboxExpanded &&
+              (hasActiveItems ? (
                 <div className="mx-fc-sub-list">
-                  {visibleSettledTopics.map((entry) => (
+                  {waitingTopics.map((entry) => (
                     <ThreadHoverCardTrigger
                       key={entry.key}
                       side="left"
@@ -791,41 +757,266 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
                       >
                         <span className="mx-fc-icon">
                           <MessagesSquareIcon className="size-3.5" aria-hidden="true" />
+                          <span className="mx-fc-dot" data-tone="warn" />
                         </span>
                         <span className="mx-fc-label">{entry.title}</span>
                       </button>
-                      <span className="mx-fc-status-slot">
-                        <span className="mx-fc-status">
-                          {entry.status === "failed" ? "没做完" : ""}
-                        </span>
-                        <span className="mx-fc-hover-acts">
-                          <SharedTooltipTrigger
-                            side="top"
-                            label="恢复"
-                            render={
-                              <button
-                                type="button"
-                                className="mx-fc-hover-btn mx-fc-hover-btn-icon"
-                                aria-label="恢复"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  archiveTopic(entry, false);
-                                }}
-                              >
-                                <RotateCcwIcon className="size-3" aria-hidden="true" />
-                              </button>
-                            }
+                      <button
+                        type="button"
+                        className="mx-fc-action"
+                        data-tone="warn"
+                        onClick={() => openTopic(entry)}
+                      >
+                        需要你
+                      </button>
+                    </ThreadHoverCardTrigger>
+                  ))}
+
+                  {unansweredChoices.map((msg) => {
+                    const author = assistantOf(space, msg.by);
+                    const title = msg.choice?.title || "等待你选择";
+                    return (
+                      <ThreadHoverCardTrigger
+                        key={`choice-${msg.seq}`}
+                        side="left"
+                        align="start"
+                        sideOffset={8}
+                        delay={HOVER_CARD_OPEN_DELAY_MS}
+                        card={<FocusChoiceHoverCard space={space} msg={msg} />}
+                        render={<div className="mx-fc-row-wrap mx-fc-sub-row-wrap" />}
+                      >
+                        <button
+                          type="button"
+                          className="mx-fc-row-main mx-fc-sub-row"
+                          onClick={() => jumpToMessage(msg.seq)}
+                        >
+                          <span className="mx-fc-face">
+                            <AssistantFace assistant={author} size={16} />
+                            <span className="mx-fc-dot" data-tone="warn" />
+                          </span>
+                          <span className="mx-fc-label">{title}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="mx-fc-action"
+                          data-tone="warn"
+                          onClick={() => jumpToMessage(msg.seq)}
+                        >
+                          需要你
+                        </button>
+                      </ThreadHoverCardTrigger>
+                    );
+                  })}
+
+                  {runningTopics.map((entry) => {
+                    const meta = entry.primaryTask.step
+                      ? `${entry.primaryTask.step.index}/${entry.primaryTask.step.total}`
+                      : "进行中";
+                    return (
+                      <ThreadHoverCardTrigger
+                        key={entry.key}
+                        side="left"
+                        align="start"
+                        sideOffset={8}
+                        delay={HOVER_CARD_OPEN_DELAY_MS}
+                        card={<FocusTopicHoverCard space={space} topic={entry} />}
+                        render={
+                          <button
+                            type="button"
+                            className="mx-fc-row mx-fc-sub-row"
+                            onClick={() => openTopic(entry)}
                           />
+                        }
+                      >
+                        <span className="mx-fc-icon">
+                          <MessagesSquareIcon className="size-3.5" aria-hidden="true" />
+                          <span className="mx-fc-dot" data-tone="run" />
                         </span>
+                        <span className="mx-fc-label">{entry.title}</span>
+                        <span className="mx-fc-meta" data-tone="run">
+                          {meta}
+                        </span>
+                      </ThreadHoverCardTrigger>
+                    );
+                  })}
+
+                  {queuedTopics.map((entry) => (
+                    <ThreadHoverCardTrigger
+                      key={entry.key}
+                      side="left"
+                      align="start"
+                      sideOffset={8}
+                      delay={HOVER_CARD_OPEN_DELAY_MS}
+                      card={<FocusTopicHoverCard space={space} topic={entry} />}
+                      render={
+                        <button
+                          type="button"
+                          className="mx-fc-row mx-fc-sub-row"
+                          onClick={() => openTopic(entry)}
+                        />
+                      }
+                    >
+                      <span className="mx-fc-icon">
+                        <MessagesSquareIcon className="size-3.5" aria-hidden="true" />
+                      </span>
+                      <span className="mx-fc-label" data-muted="">
+                        {entry.title}
+                      </span>
+                      <span className="mx-fc-meta">
+                        {entry.status === "waiting_dependency" ? "等待前置" : "排队中"}
                       </span>
                     </ThreadHoverCardTrigger>
                   ))}
-                  {remainingSettledCount > 0 && (
-                    <FocusLoadMoreRow
-                      remainingCount={remainingSettledCount}
-                      onLoadMore={loadMoreSettled}
-                    />
-                  )}
+
+                  <button
+                    type="button"
+                    className="mx-fc-row mx-fc-sub-row"
+                    data-inbox-more=""
+                    onClick={openInbox}
+                  >
+                    <span className="mx-fc-label" data-muted="">
+                      更多
+                    </span>
+                    <ChevronRightIcon className="size-3.5 mx-fc-chevron" />
+                  </button>
+                </div>
+              ) : (
+                <div className="mx-fc-sub-list">
+                  <div className="mx-fc-row mx-fc-sub-row" data-static="">
+                    <span className="mx-fc-icon" data-tone="ok">
+                      <CheckIcon className="size-3.5" />
+                    </span>
+                    <span className="mx-fc-label" data-muted="">
+                      当前无待办
+                    </span>
+                  </div>
+                </div>
+              ))}
+          </div>
+
+          {hasScheduled && (
+            <div className="mx-fc-sec">
+              <button
+                type="button"
+                className="mx-fc-row"
+                aria-expanded={scheduledExpanded}
+                onClick={() => setScheduledExpanded((expanded) => !expanded)}
+              >
+                <span className="mx-fc-icon">
+                  <CalendarClockIcon className="size-4" />
+                </span>
+                <span className="mx-fc-label" data-muted="">
+                  定时任务
+                </span>
+                <span className="mx-fc-meta">
+                  <span>{scheduledEntries.length}</span>
+                  <ChevronRightIcon
+                    className="size-4 mx-fc-chevron"
+                    data-open={scheduledExpanded || undefined}
+                  />
+                </span>
+              </button>
+
+              {scheduledExpanded && (
+                <div className="mx-fc-sub-list">
+                  {scheduledEntries.map((entry) => {
+                    const hasHoverActions =
+                      (onRunScheduledNow !== undefined && entry.canRunNow) ||
+                      onToggleScheduledEnabled !== undefined;
+                    const statusTone = entry.running
+                      ? "run"
+                      : entry.failed && entry.enabled
+                        ? "err"
+                        : undefined;
+                    const statusText = entry.running
+                      ? "进行中"
+                      : !entry.enabled
+                        ? "已暂停"
+                        : entry.failed
+                          ? "上次失败"
+                          : entry.compactScheduleLabel;
+                    return (
+                      <ThreadHoverCardTrigger
+                        key={entry.key}
+                        side="left"
+                        align="start"
+                        sideOffset={8}
+                        delay={HOVER_CARD_OPEN_DELAY_MS}
+                        card={<FocusScheduledHoverCard space={space} entry={entry} />}
+                        render={
+                          <div
+                            className="mx-fc-row-wrap mx-fc-sub-row-wrap"
+                            data-no-hover-acts={!hasHoverActions || undefined}
+                          />
+                        }
+                      >
+                        <button
+                          type="button"
+                          className="mx-fc-row-main mx-fc-sub-row"
+                          onClick={() => openScheduled(entry)}
+                        >
+                          <span className="mx-fc-icon">
+                            <ClockIcon className="size-3.5" aria-hidden="true" />
+                            {entry.running && <span className="mx-fc-dot" data-tone="run" />}
+                          </span>
+                          <span className="mx-fc-label" data-muted={!entry.enabled || undefined}>
+                            {entry.title}
+                          </span>
+                        </button>
+                        <span className="mx-fc-status-slot">
+                          <span className="mx-fc-status" data-tone={statusTone}>
+                            {statusText}
+                          </span>
+                          {hasHoverActions && (
+                            <span className="mx-fc-hover-acts">
+                              {onRunScheduledNow !== undefined && entry.canRunNow && (
+                                <SharedTooltipTrigger
+                                  side="top"
+                                  label="立即运行"
+                                  render={
+                                    <button
+                                      type="button"
+                                      className="mx-fc-hover-btn mx-fc-hover-btn-icon"
+                                      aria-label={`立即运行 ${entry.title}`}
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        onRunScheduledNow(entry);
+                                      }}
+                                    >
+                                      <PlayIcon className="size-3" aria-hidden="true" />
+                                    </button>
+                                  }
+                                />
+                              )}
+                              {onToggleScheduledEnabled !== undefined && (
+                                <SharedTooltipTrigger
+                                  side="top"
+                                  label={entry.enabled ? "暂停" : "启用"}
+                                  render={
+                                    <button
+                                      type="button"
+                                      className="mx-fc-hover-btn mx-fc-hover-btn-icon"
+                                      aria-label={`${entry.enabled ? "暂停" : "启用"} ${entry.title}`}
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        onToggleScheduledEnabled(entry, !entry.enabled);
+                                      }}
+                                    >
+                                      {entry.enabled ? (
+                                        <PauseIcon className="size-3" aria-hidden="true" />
+                                      ) : (
+                                        <PowerIcon className="size-3" aria-hidden="true" />
+                                      )}
+                                    </button>
+                                  }
+                                />
+                              )}
+                            </span>
+                          )}
+                        </span>
+                      </ThreadHoverCardTrigger>
+                    );
+                  })}
                 </div>
               )}
             </div>

@@ -179,38 +179,10 @@ it("creates a channel with the default assistant and picked assistants from the 
   await expect.element(dialog).not.toBeInTheDocument();
 });
 
-it("mutes settled session avatars to grayscale until hovered", async () => {
-  const settledSpace: MxSpace = {
-    assistants: [assistant],
-    rooms: [room],
-    messages: [
-      {
-        seq: 1,
-        roomId: room.id,
-        by: assistant.id,
-        at: 1_000,
-        kind: "dispatch",
-        text: "已完成的任务",
-        task: {
-          id: "task-settled-1",
-          roomId: room.id,
-          title: "核对派活流程",
-          brief: "核对派活流程",
-          requesterId: ME,
-          doerId: assistant.id,
-          status: "done",
-          startedAt: 1_000,
-          endedAt: 2_000,
-          archived: true,
-        },
-      },
-    ],
-    now: 3_000,
-  };
-
+it("omits the inbox tab from the left sidebar scope tabs", async () => {
   await using screen = await render(
     <MessengerList
-      space={settledSpace}
+      space={space}
       now={3_000}
       roomId={room.id}
       onOpenRoom={vi.fn()}
@@ -218,27 +190,14 @@ it("mutes settled session avatars to grayscale until hovered", async () => {
       onOpenSettings={vi.fn()}
       onCreateChannel={vi.fn()}
       onCreateAssistant={vi.fn()}
-      onArchiveTask={vi.fn()}
       onDeleteRoom={vi.fn()}
     />,
     { router: false },
   );
 
-  await userEvent.click(screen.getByRole("tab", { name: "收件箱" }));
-  await userEvent.click(screen.getByRole("button", { name: /已结尾/ }));
-
-  const settledRow = screen.container.querySelector('.mx-v2-settled-row[data-settled="true"]');
-  expect(settledRow).toBeInstanceOf(HTMLElement);
-  const avatar = settledRow!.querySelector(".mx-face");
-  expect(avatar).toBeInstanceOf(HTMLElement);
-
-  await expect.poll(() => getComputedStyle(avatar!).filter).toBe("grayscale(1)");
-  await expect.poll(() => getComputedStyle(avatar!).opacity).toBe("0.4");
-
-  await userEvent.hover(settledRow!);
-
-  await expect.poll(() => getComputedStyle(avatar!).filter).toBe("grayscale(0)");
-  await expect.poll(() => getComputedStyle(avatar!).opacity).toBe("1");
+  expect(screen.getByRole("tab", { name: "收件箱" }).query()).toBeNull();
+  await expect.element(screen.getByRole("tab", { name: "全部" })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: "助手" })).toBeVisible();
 });
 
 it("positions the new button tooltip below and hides it while the menu is open", async () => {
@@ -272,70 +231,6 @@ it("positions the new button tooltip below and hides it while the menu is open",
   await userEvent.click(newButton);
   expect(newButton.getAttribute("aria-expanded")).toBe("true");
   expect(newButton.getAttribute("data-tip")).toBeNull();
-});
-
-it("renders running task cards with assistant avatar, title, time, and room name", async () => {
-  const runningSpace: MxSpace = {
-    ...space,
-    messages: [
-      {
-        seq: 1,
-        roomId: room.id,
-        by: assistant.id,
-        at: 1_000,
-        kind: "dispatch",
-        text: "正在执行",
-        task: {
-          id: "task-running-1",
-          roomId: room.id,
-          title: "修复触达记录字段缺失导致 Workspace 异常",
-          brief: "修复触达记录字段缺失",
-          requesterId: ME,
-          doerId: assistant.id,
-          status: "running",
-          startedAt: 1_000,
-        },
-      },
-    ],
-    now: 61_000,
-  };
-  const onOpenThread = vi.fn();
-
-  await using screen = await render(
-    <MessengerList
-      space={runningSpace}
-      now={61_000}
-      roomId={room.id}
-      onOpenRoom={vi.fn()}
-      onOpenThread={onOpenThread}
-      onOpenSettings={vi.fn()}
-      onCreateChannel={vi.fn()}
-      onCreateAssistant={vi.fn()}
-      onArchiveTask={vi.fn()}
-      onDeleteRoom={vi.fn()}
-    />,
-    { router: false },
-  );
-
-  await userEvent.click(screen.getByRole("tab", { name: "收件箱" }));
-
-  const runningSection = screen.container.querySelector('section[aria-label="运行中"]');
-  expect(runningSection).toBeInstanceOf(HTMLElement);
-  const runningCard = runningSection!.querySelector(".mx-v2-att-card");
-  expect(runningCard).toBeInstanceOf(HTMLElement);
-  expect(runningCard!.querySelector(".mx-face")).toBeInstanceOf(HTMLElement);
-  expect(runningCard!.querySelector(".mx-v2-att-who")?.textContent).toBe(assistant.name);
-  expect(runningCard!.querySelector(".mx-v2-running-status")?.textContent).toContain("工作中");
-  expect(runningCard!.querySelector(".mx-v2-att-title")?.textContent).toBe(
-    "修复触达记录字段缺失导致 Workspace 异常",
-  );
-  const foot = runningCard!.querySelector(".mx-v2-att-foot");
-  expect(foot).toBeInstanceOf(HTMLElement);
-  expect(foot!.textContent).toContain(room.title);
-  expect(runningCard!.querySelector(".mx-v2-att-room")?.textContent).toBe(room.title);
-
-  await userEvent.click(runningCard!);
-  expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(room.id, 1);
 });
 
 it("shows delete action in context menu for custom channels but not for lobby", async () => {

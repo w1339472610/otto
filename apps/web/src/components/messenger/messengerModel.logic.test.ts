@@ -1,19 +1,23 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  groupProcessItems,
   ME,
+  partitionLiveProcess,
   pipelineStepsForTopic,
   projectRoomMainFlow,
   quoteChainMessages,
   quoteChainRootSeq,
   resolveTaskModelDisplay,
+  resolveTopicState,
   roomLatestSeq,
   roomMessage,
   spaceTasks,
+  summarizeWorkStepGroup,
   type MxSpace,
   type MxTask,
 } from "./messengerModel";
-import type { ServerProvider } from "@t3tools/contracts";
+import type { BotProcessItem, ServerProvider } from "@t3tools/contracts";
 
 describe("roomMessage", () => {
   it("resolves a quote in its room when message sequences overlap", () => {
@@ -322,5 +326,173 @@ describe("quoteChainRootSeq / quoteChainMessages", () => {
     expect(quoteChainRootSeq(space, "c-1", 1)).toBe(1);
     expect(quoteChainMessages(space, "c-1", 1).map((m) => m.seq)).toEqual([1, 2, 3, 4]);
     expect(quoteChainMessages(space, "c-1", 5).map((m) => m.seq)).toEqual([5]);
+  });
+});
+
+describe("resolveTopicState", () => {
+  it("reports running and unarchived when a non-doer assistant is actively replying in a finished/archived task topic", () => {
+    const task: MxTask = {
+      id: "task-1",
+      title: "录制 E2E 演示",
+      requesterId: "lead",
+      doerId: "dev",
+      roomId: "c-1",
+      status: "done",
+      archived: true,
+      brief: "录制过程",
+      startedAt: 100,
+      endedAt: 200,
+      recordSeq: 1,
+    };
+    const space: MxSpace = {
+      assistants: [],
+      rooms: [
+        {
+          id: "c-1",
+          kind: "channel",
+          title: "全栈开发实践",
+          members: [ME, "lead", "dev"],
+          lastAt: 300,
+          unread: 0,
+        },
+      ],
+      messages: [
+        { seq: 1, roomId: "c-1", by: "lead", at: 100, text: "已派开发助手", kind: "answer" },
+        {
+          seq: 2,
+          roomId: "c-1",
+          by: "dev",
+          at: 200,
+          text: "环境就绪",
+          kind: "dispatch",
+          thread: 1,
+          task,
+        },
+        { seq: 3, roomId: "c-1", by: ME, at: 250, text: "用测试账号", kind: "text", thread: 1 },
+        {
+          seq: 4,
+          roomId: "c-1",
+          by: "lead",
+          at: 260,
+          text: "",
+          kind: "answer",
+          thread: 1,
+          state: "working",
+        },
+      ],
+      now: 300,
+    };
+
+    const state = resolveTopicState(space, "c-1", 1);
+    expect(state.status).toBe("running");
+    expect(state.live).toBe(true);
+    expect(state.archived).toBe(false);
+    expect(state.activeActorId).toBe("lead");
+  });
+
+  it("reports archived and done once all replies in a settled topic finish", () => {
+    const task: MxTask = {
+      id: "task-1",
+      title: "录制 E2E 演示",
+      requesterId: "lead",
+      doerId: "dev",
+      roomId: "c-1",
+      status: "done",
+      archived: true,
+      brief: "录制过程",
+      startedAt: 100,
+      endedAt: 200,
+      recordSeq: 1,
+    };
+    const space: MxSpace = {
+      assistants: [],
+      rooms: [
+        {
+          id: "c-1",
+          kind: "channel",
+          title: "全栈开发实践",
+          members: [ME, "lead", "dev"],
+          lastAt: 300,
+          unread: 0,
+        },
+      ],
+      messages: [
+        { seq: 1, roomId: "c-1", by: "lead", at: 100, text: "已派开发助手", kind: "answer" },
+        {
+          seq: 2,
+          roomId: "c-1",
+          by: "dev",
+          at: 200,
+          text: "已完成",
+          kind: "dispatch",
+          thread: 1,
+          task,
+        },
+      ],
+      now: 300,
+    };
+
+    const state = resolveTopicState(space, "c-1", 1);
+    expect(state.status).toBe("done");
+    expect(state.live).toBe(false);
+    expect(state.archived).toBe(true);
+  });
+});
+
+describe("groupProcessItems / partitionLiveProcess", () => {
+  it("groups consecutive tool steps while preserving chronological thoughts and intermediate messages", () => {
+    const items: BotProcessItem[] = [
+      { kind: "step", step: { k: "read", target: "docs/a.md" } },
+      { kind: "step", step: { k: "read", target: "docs/b.md" } },
+      { kind: "step", step: { k: "shell", target: "git status" } },
+      { kind: "thought", text: "Need to restructure chapters" },
+      { kind: "message", text: "已梳理完现有文档，准备重写。" },
+      { kind: "step", step: { k: "edit", target: "docs/a.md" } },
+    ];
+
+    const grouped = groupProcessItems(items);
+    expect(grouped).toHaveLength(4);
+    expect(grouped[0]).toMatchObject({
+      kind: "steps",
+      summary: "读了 2 个文件，执行了 1 条命令",
+      hasFailure: false,
+    });
+    expect(grouped[1]).toMatchObject({ kind: "thought", text: "Need to restructure chapters" });
+    expect(grouped[2]).toMatchObject({ kind: "message", text: "已梳理完现有文档，准备重写。" });
+    expect(grouped[3]).toMatchObject({ kind: "steps", summary: "改了 docs/a.md" });
+  });
+
+  it("folds history before the latest intermediate message and keeps latest message, thought, and active step exposed", () => {
+    const items: BotProcessItem[] = [
+      { kind: "step", step: { k: "read", target: "docs/practice.md" } },
+      { kind: "message", text: "第一段过程说明" },
+      { kind: "step", step: { k: "edit", target: "docs/practice.md" } },
+      { kind: "message", text: "第二段最新说明", streaming: true },
+      { kind: "thought", text: "正在验证 E2E 命令", active: true },
+      { kind: "step", step: { k: "shell", target: "pnpm test" }, active: true },
+    ];
+
+    const part = partitionLiveProcess(items);
+    expect(part.foldedStepCount).toBe(2);
+    expect(part.foldedMessageCount).toBe(1);
+    expect(part.foldedEntries).toHaveLength(3);
+    expect(part.activeMessage).toEqual({
+      kind: "message",
+      text: "第二段最新说明",
+      streaming: true,
+    });
+    expect(part.activeThought).toEqual({
+      kind: "thought",
+      text: "正在验证 E2E 命令",
+      active: true,
+    });
+    expect(part.activeStep).toEqual({ k: "shell", target: "pnpm test" });
+  });
+
+  it("summarizes single and multi-kind tool groups cleanly", () => {
+    expect(summarizeWorkStepGroup([{ k: "read", target: "README.md" }])).toBe("读了 README.md");
+    expect(summarizeWorkStepGroup([{ k: "edit" }, { k: "edit" }, { k: "test" }])).toBe(
+      "改了 2 个文件，运行了 1 次测试",
+    );
   });
 });

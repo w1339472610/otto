@@ -231,6 +231,7 @@ it("shows completed tasks in a dispatcher DM focus card just like assistant DMs"
     }),
   ]);
 
+  const onToggleInbox = vi.fn();
   await using screen = await render(
     <div className="mx-root" style={{ width: 900, height: 600 }}>
       <MessengerConversation
@@ -250,6 +251,7 @@ it("shows completed tasks in a dispatcher DM focus card just like assistant DMs"
         rightPanelShortcutLabel={null}
         botSpace={BOT_SPACE}
         providers={[]}
+        onToggleInbox={onToggleInbox}
         onToggleSettings={vi.fn()}
         onToggleMedia={vi.fn()}
         onToggleRightPanel={vi.fn()}
@@ -267,15 +269,11 @@ it("shows completed tasks in a dispatcher DM focus card just like assistant DMs"
   await expect.element(focusCard.getByText("当前无待办")).toBeVisible();
   expect(focusCard.element().classList.contains("dropdown-glass")).toBe(true);
   expect(focusCard.element().closest(".mx-head")).toBeNull();
-  const doneToggle = focusCard.getByRole("button", { name: /已收尾/ });
-  await expect.element(doneToggle).toBeVisible();
+  const inboxJump = focusCard.getByRole("button", { name: "收件箱 1 归档" });
+  await expect.element(inboxJump).toBeVisible();
 
-  await userEvent.click(doneToggle);
-  const taskButton = focusCard.getByRole("button", { name: /评审 Mermaid 点餐流程技术方案/ });
-  await expect.element(taskButton).toBeVisible();
-
-  await userEvent.click(taskButton);
-  expect(actions.openThread).toHaveBeenCalledExactlyOnceWith("dm-mira", 1);
+  await userEvent.click(inboxJump);
+  expect(onToggleInbox).toHaveBeenCalledExactlyOnceWith({ scope: "room" });
 });
 
 function makeLongSpace(count: number, room: MxRoom = ROOM): MxSpace {
@@ -883,4 +881,99 @@ it("houses timeline and media actions inside the focus card instead of the heade
   await userEvent.click(mediaBtn);
   expect(onToggleTimeline).toHaveBeenCalledTimes(1);
   expect(onToggleMedia).toHaveBeenCalledTimes(1);
+});
+
+it("displays channel-bound routines in the focus card and dispatches open and command actions", async () => {
+  const channelRoom: MxRoom = {
+    id: "ch-bax",
+    kind: "channel",
+    title: "bax 工作台",
+    members: ["me", "mira", "code"],
+    lastAt: 1,
+    unread: 0,
+  };
+  const space: MxSpace = {
+    ...makeSpace([]),
+    rooms: [ROOM, channelRoom],
+    messages: [],
+  };
+  const command = vi.fn(async () => null);
+  const onOpenRoutine = vi.fn();
+  const routine = {
+    id: "r-bax-daily",
+    assistantId: "mira",
+    name: "BAX 每日同步",
+    prompt: "同步 BAX 公会创建进展",
+    scheduleKind: "weekdays" as const,
+    time: "10:00",
+    quiet: true,
+    delivery: "channel" as const,
+    deliveryChannelId: "ch-bax",
+    syncFeishu: false,
+    enabled: true,
+    createdAt: "2026-04-01T00:00:00.000Z",
+    updatedAt: "2026-04-01T00:00:00.000Z",
+  };
+  const botSpace: BotSpaceConnection = {
+    snapshot: {
+      assistants: [],
+      channels: [],
+      bindings: [],
+      routines: [routine],
+    } as unknown as BotSpaceConnection["snapshot"],
+    error: null,
+    command,
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 900, height: 600 }}>
+      <MessengerConversation
+        space={space}
+        room={channelRoom}
+        sessions={[]}
+        now={space.now}
+        userName="你"
+        actions={makeActions()}
+        replyTo={null}
+        tasksOpen={false}
+        settingsOpen={false}
+        mediaOpen={false}
+        hasDrawer
+        rightPanelOpen={false}
+        showRightPanelToggle
+        rightPanelShortcutLabel={null}
+        botSpace={botSpace}
+        providers={[]}
+        onToggleSettings={vi.fn()}
+        onToggleMedia={vi.fn()}
+        onOpenRoutine={onOpenRoutine}
+        onToggleRightPanel={vi.fn()}
+        demo={false}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const toggle = screen.container.querySelector<HTMLButtonElement>("[data-focus-card-toggle]")!;
+  await userEvent.click(toggle);
+
+  const focusCard = page.getByRole("complementary", { name: "对话事项" });
+  await expect.element(focusCard.getByText("定时任务", { exact: true })).toBeVisible();
+  await expect.element(focusCard.getByText("BAX 每日同步", { exact: true })).toBeVisible();
+  await expect.element(focusCard.getByText("工作日 10:00", { exact: true })).toBeVisible();
+
+  const row = focusCard
+    .getByText("BAX 每日同步", { exact: true })
+    .element()
+    .closest(".mx-fc-row-wrap")!;
+  await userEvent.hover(row);
+  const pauseBtn = row.querySelector<HTMLButtonElement>("button[aria-label='暂停 BAX 每日同步']")!;
+  await userEvent.click(pauseBtn);
+  expect(command).toHaveBeenCalledWith({
+    type: "saveRoutine",
+    routine: { ...routine, enabled: false },
+  });
+
+  await userEvent.click(focusCard.getByText("BAX 每日同步", { exact: true }));
+  expect(onOpenRoutine).toHaveBeenCalledWith(routine);
 });

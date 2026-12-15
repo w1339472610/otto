@@ -18,7 +18,7 @@ import { useLayoutEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
-import { openScheduledTasksCenter } from "~/state/scheduledTasksCenter";
+import { useNavigate } from "@tanstack/react-router";
 import { useActiveScheduledTasksCount } from "../scheduledTasks/SidebarScheduledTasksButton";
 import { groupFocusTopics, type FocusTopicEntry } from "../messenger/ConversationFocusCard";
 import { AssistantFace, IdentityFace } from "../messenger/Faces";
@@ -81,6 +81,7 @@ export function MobileTasksTab(props: {
   const { space, now, actions } = props;
   const gt = useGT();
   const ui = useMessengerUiState();
+  const navigate = useNavigate();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const activeScheduledCount = useActiveScheduledTasksCount();
@@ -435,7 +436,7 @@ export function MobileTasksTab(props: {
             <button
               type="button"
               aria-label={gt`Scheduled tasks`}
-              onClick={openScheduledTasksCenter}
+              onClick={() => void navigate({ to: "/settings/scheduled-tasks" })}
               className="relative flex size-9 items-center justify-center rounded-full text-foreground transition-colors active:bg-foreground/[0.06]"
             >
               <Clock3Icon className="size-[19px]" strokeWidth={1.9} />

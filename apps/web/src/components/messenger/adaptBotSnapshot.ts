@@ -50,6 +50,9 @@ function adaptTask(task: BotTask, now: number): MxTask {
     startedAt: parseTime(task.createdAt, now),
     ...(task.endedAt === undefined ? {} : { endedAt: parseTime(task.endedAt, now) }),
     ...(task.archived === undefined ? {} : { archived: task.archived }),
+    ...(task.needsYou === undefined ? {} : { needsYou: task.needsYou }),
+    ...(task.needsYouReason === undefined ? {} : { needsYouReason: task.needsYouReason }),
+    ...(task.snoozedUntil === undefined ? {} : { snoozedUntil: parseTime(task.snoozedUntil, 0) }),
     ...(task.threadId !== null ? { sessionTitle: task.title } : {}),
     recordSeq: task.recordSeq,
     threadId: task.threadId,
@@ -177,6 +180,9 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
               ...(step.failed === undefined ? {} : { failed: step.failed }),
             })),
           }
+        : {}),
+      ...(card?.process !== undefined && card.process.length > 0
+        ? { process: [...card.process] }
         : {}),
       ...(card?.statusText === undefined ? {} : { statusText: card.statusText }),
       ...(card?.waiting === undefined ? {} : { waiting: card.waiting }),

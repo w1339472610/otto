@@ -168,7 +168,7 @@ it("filters while the person types, moves with the arrows, and inserts the highl
   await userEvent.keyboard("{Enter}");
   expect(send).toHaveBeenCalledExactlyOnceWith(
     channel.id,
-    "@话题[查天气] @会话[[",
+    "@主管 @话题[查天气] @会话[[",
     undefined,
     undefined,
   );
@@ -195,7 +195,7 @@ it("renders a session mention as an inline chip and deletes it atomically on Bac
   await userEvent.keyboard("请看一下{Enter}");
   expect(send).toHaveBeenCalledExactlyOnceWith(
     channel.id,
-    "@会话[修复登录 超时] 请看一下",
+    "@主管 @会话[修复登录 超时] 请看一下",
     undefined,
     undefined,
   );
@@ -240,7 +240,7 @@ it("opens a kind's tab from its 全部 N link and inserts the row clicked withou
         at: 0,
         text: "",
         kind: "dispatch",
-        task: { ...weather, id: `t-${index}`, title: `再看一次 ${index + 1}` },
+        task: { ...weather, id: `extra-${index}`, title: `再看一次 ${index + 1}` },
       })),
     ],
   };
@@ -297,7 +297,12 @@ it("sends what was typed when nothing matches", async () => {
   await userEvent.keyboard("@没有这个名字{Enter}");
 
   await expect.element(screen.getByRole("option")).not.toBeInTheDocument();
-  expect(send).toHaveBeenCalledExactlyOnceWith(channel.id, "@没有这个名字", undefined, undefined);
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    channel.id,
+    "@主管 @没有这个名字",
+    undefined,
+    undefined,
+  );
   await expect.element(input).toHaveTextContent("");
 });
 
@@ -357,7 +362,7 @@ it("inserts a quoted selection as an inline citation chip, edits it via popover,
 
   expect(send).toHaveBeenCalledExactlyOnceWith(
     channel.id,
-    "改成引用第二段话 帮我看看",
+    "@主管 改成引用第二段话 帮我看看",
     undefined,
     undefined,
   );
@@ -411,13 +416,54 @@ it("shows a single attachment entry point", async () => {
   await expect.element(screen.getByRole("button", { name: "表情" })).not.toBeInTheDocument();
 });
 
-it("updates the channel placeholder when an auto-reply assistant is enabled", async () => {
-  const { screen: offScreen } = await mount(channel);
-  await expect.element(offScreen.getByText("发消息到 大厅，@ 助手让它接活")).toBeVisible();
+it("shows the assistant selector in channels, defaults to chief, remembers per-channel selection, and hides it in DMs", async () => {
+  const selectorChannel: MxRoom = { ...channel, id: "c-selector" };
+  const send = vi.fn();
+  const { screen, input } = await mount(selectorChannel, send);
 
-  const autoRoom: MxRoom = { ...channel, autoReplyAssistantId: "dev" };
-  const { screen: onScreen } = await mount(autoRoom);
-  await expect.element(onScreen.getByText("发消息到 大厅，开发助手 会自动应答")).toBeVisible();
+  const trigger = screen.getByRole("button", { name: "选择应答助手" });
+  await expect.element(trigger).toBeVisible();
+  await expect.element(trigger).toHaveTextContent("主管");
+  await expect.element(screen.getByText("发消息到 大厅")).toBeVisible();
+
+  await userEvent.keyboard("帮忙写一个网页{Enter}");
+  expect(send).toHaveBeenLastCalledWith(
+    selectorChannel.id,
+    "@主管 帮忙写一个网页",
+    undefined,
+    undefined,
+  );
+
+  await userEvent.click(trigger);
+  const listbox = screen.getByRole("listbox", { name: "选择应答助手" });
+  await expect.element(listbox).toBeVisible();
+  await userEvent.click(listbox.getByRole("option", { name: /开发助手/ }));
+  await expect.element(trigger).toHaveTextContent("开发助手");
+  await expect.element(listbox).not.toBeInTheDocument();
+
+  await userEvent.click(input);
+  await userEvent.keyboard("再改一下配色{Enter}");
+  expect(send).toHaveBeenLastCalledWith(
+    selectorChannel.id,
+    "@开发助手 再改一下配色",
+    undefined,
+    undefined,
+  );
+
+  // Remembers the last selected assistant when returning to the same channel.
+  const { screen: remounted } = await mount(selectorChannel, send);
+  await expect
+    .element(remounted.getByRole("button", { name: "选择应答助手" }))
+    .toHaveTextContent("开发助手");
+
+  // Single-bot DM does not show the assistant selector and sends plain text without @mention.
+  const dmSend = vi.fn();
+  const { screen: dmScreen } = await mount(dm, dmSend);
+  await expect
+    .element(dmScreen.getByRole("button", { name: "选择应答助手" }))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("直接私信{Enter}");
+  expect(dmSend).toHaveBeenCalledExactlyOnceWith(dm.id, "直接私信", undefined, undefined);
 });
 
 it("overlays the conversation bottom without clipping the scroll area or covering the jump-to-bottom button", async () => {
@@ -493,10 +539,15 @@ it("restores recalled message text into the composer for editing and preserves e
   expect(restore!("撤回的内容")).toBe(true);
   await expect.element(input).toHaveTextContent("草稿撤回的内容");
   await userEvent.keyboard("{Enter}");
-  expect(send).toHaveBeenLastCalledWith(channel.id, "草稿\n\n撤回的内容", undefined, undefined);
+  expect(send).toHaveBeenLastCalledWith(
+    channel.id,
+    "@主管 草稿\n\n撤回的内容",
+    undefined,
+    undefined,
+  );
 });
 
-it("sends normally on Enter and steers on Mod+Enter when sessionBusy is true", async () => {
+it("steers by default on Enter and queues on Mod+Enter when sessionBusy is true", async () => {
   const send = vi.fn().mockResolvedValue(null);
   await using screen = await render(
     <div className="mx-root">
@@ -515,13 +566,13 @@ it("sends normally on Enter and steers on Mod+Enter when sessionBusy is true", a
 
   const input = screen.getByRole("combobox").first();
   await userEvent.click(input);
-  await userEvent.keyboard("排队发一条{Enter}");
-  expect(send).toHaveBeenCalledWith(channel.id, "排队发一条", 8, undefined);
+  await userEvent.keyboard("默认引导发一条{Enter}");
+  expect(send).toHaveBeenCalledWith(channel.id, "默认引导发一条", 8, undefined);
 
-  await userEvent.keyboard("插进会话发一条");
+  await userEvent.keyboard("排队发一条");
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
   if (send.mock.calls.length < 2) {
     await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
   }
-  expect(send).toHaveBeenLastCalledWith(channel.id, "插进会话发一条", 8, undefined, "steer");
+  expect(send).toHaveBeenLastCalledWith(channel.id, "排队发一条", 8, undefined, "queue");
 });

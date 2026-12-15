@@ -213,6 +213,37 @@ describe("Sidebar", () => {
       ).toBe(0);
     },
   );
+
+  it("clips wide sidebar content to the container without clipping the resize rail", async () => {
+    await page.viewport(1280, 800);
+    await using screen = await render(
+      <SidebarProvider defaultOpen>
+        <Sidebar
+          collapsible="offcanvas"
+          resizable={{
+            collapseOnResize: true,
+            minWidth: 200,
+            maxWidth: 600,
+          }}
+        >
+          <div style={{ minWidth: 400, height: 24 }}>Wide child</div>
+          <SidebarRail />
+        </Sidebar>
+      </SidebarProvider>,
+      { router: false /* no routes involved */ },
+    );
+
+    const container = screen.container.querySelector<HTMLElement>(
+      '[data-slot="sidebar-container"]',
+    )!;
+    const inner = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-inner"]')!;
+    const rail = screen.container.querySelector<HTMLElement>('[data-sidebar="rail"]')!;
+
+    const containerRect = container.getBoundingClientRect();
+    const innerRect = inner.getBoundingClientRect();
+    expect(innerRect.right).toBeLessThanOrEqual(containerRect.right);
+    expect(document.elementFromPoint(containerRect.right + 4, 100)).toBe(rail);
+  });
 });
 
 it("restores collapsed and expanded desktop state after remounting", async () => {

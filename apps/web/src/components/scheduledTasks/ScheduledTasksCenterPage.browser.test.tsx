@@ -19,10 +19,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { fakeTimers } from "../../../test/render";
-import { setScheduledTasksCenterOpen } from "~/state/scheduledTasksCenter";
-import { ScheduledTasksCenterDialog } from "./ScheduledTasksCenterDialog";
-import { MobileLeftDrawer } from "../mobile/MobileLeftDrawer";
-
+import { ScheduledTasksCenterPage } from "./ScheduledTasksCenterPage";
 const environmentId = EnvironmentId.make("laptop");
 const projectId = ProjectId.make("proj-1");
 
@@ -225,43 +222,67 @@ vi.mock("~/state/use-atom-command", () => ({
   useAtomCommand: () => vi.fn().mockResolvedValue({ _tag: "Success", value: {} }),
 }));
 
-describe("ScheduledTasksCenterDialog", () => {
-  it("renders desktop modal list, editor, and mobile drawer", async () => {
+describe("ScheduledTasksCenterPage", () => {
+  it("renders full-height two-pane page with sidebar filters and editor", async () => {
     using _darkMode = {
       [Symbol.dispose]: () => document.documentElement.classList.remove("dark"),
     };
     document.documentElement.classList.add("dark");
-    using _openState = {
-      [Symbol.dispose]: () => setScheduledTasksCenterOpen(false),
-    };
     using _clock = fakeTimers({ now: new Date("2026-09-02T09:00:00.000Z").getTime() });
     const registry = AtomRegistry.make();
-    setScheduledTasksCenterOpen(true);
 
-    await page.viewport(1024, 780);
+    await page.viewport(1200, 800);
     await using _screen = await render(
-      <RegistryContext.Provider value={registry}>
-        <ScheduledTasksCenterDialog />
-      </RegistryContext.Provider>,
+      <div className="flex h-dvh flex-col">
+        <RegistryContext.Provider value={registry}>
+          <ScheduledTasksCenterPage />
+        </RegistryContext.Provider>
+      </div>,
     );
+
+    const pageEl = document.querySelector<HTMLElement>('[data-testid="scheduled-tasks-page"]');
+    expect(pageEl).not.toBeNull();
+    const initialRect = pageEl!.getBoundingClientRect();
+    expect(initialRect.width).toBeGreaterThanOrEqual(800);
+    expect(initialRect.height).toBeGreaterThanOrEqual(550);
 
     await expect.element(page.getByText("工作日研发早报")).toBeVisible();
     await expect.element(page.getByText("CI 失败自动排查")).toBeVisible();
+    await expect.element(page.getByText("夜间依赖安全扫描")).toBeVisible();
     await expect.element(page.getByText(/45m ago/)).toBeVisible();
+
+    // Filter by specific assistant in left sidebar and verify fixed size does not change
+    const nav = page.getByRole("navigation", { name: "Filter scheduled tasks" });
+    await userEvent.click(nav.getByRole("button", { name: /Mira（主管助手）/ }));
+    await expect.element(page.getByText("工作日研发早报")).toBeVisible();
+    await expect.element(page.getByText("长跑任务停顿巡检")).not.toBeInTheDocument();
+    const filteredRect = pageEl!.getBoundingClientRect();
+    expect(Math.round(filteredRect.width)).toBe(Math.round(initialRect.width));
+    expect(Math.round(filteredRect.height)).toBe(Math.round(initialRect.height));
+
+    // Filter by paused status
+    await userEvent.click(nav.getByRole("button", { name: /Paused/ }));
+    await expect.element(page.getByText("夜间依赖安全扫描")).toBeVisible();
+    await expect.element(page.getByText("工作日研发早报")).not.toBeInTheDocument();
+    const pausedRect = pageEl!.getBoundingClientRect();
+    expect(Math.round(pausedRect.width)).toBe(Math.round(initialRect.width));
+    expect(Math.round(pausedRect.height)).toBe(Math.round(initialRect.height));
+
+    // Filter by channel
+    await userEvent.click(nav.getByRole("button", { name: /CI-构建监控/ }));
+    await expect.element(page.getByText("CI 失败自动排查")).toBeVisible();
+    await expect.element(page.getByText("工作日研发早报")).not.toBeInTheDocument();
+
+    // Return to All tasks and open editor; verify dimensions remain fixed
+    await userEvent.click(nav.getByRole("button", { name: /All tasks/ }));
+    await expect.element(page.getByText("工作日研发早报")).toBeVisible();
 
     await userEvent.click(page.getByRole("button", { name: "New task" }));
     await expect.element(page.getByText("Send result to")).toBeVisible();
+    const editorRect = pageEl!.getBoundingClientRect();
+    expect(Math.round(editorRect.width)).toBe(Math.round(initialRect.width));
+    expect(Math.round(editorRect.height)).toBe(Math.round(initialRect.height));
 
     await userEvent.click(page.getByRole("button", { name: "Back" }));
-    await page.viewport(390, 844);
-    await expect.element(page.getByText("工作日研发早报")).toBeVisible();
-
-    setScheduledTasksCenterOpen(false);
-    await using _drawer = await render(
-      <RegistryContext.Provider value={registry}>
-        <MobileLeftDrawer open onOpenChange={() => {}} />
-      </RegistryContext.Provider>,
-    );
-    await expect.element(page.getByText("Scheduled tasks")).toBeVisible();
   });
 });

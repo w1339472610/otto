@@ -42,8 +42,8 @@ import {
   assistantOf,
   oneLine,
   resolveTaskModelDisplay,
+  resolveTopicState,
   speakerName,
-  threadReplies,
   type MxActions,
   type MxMessage,
   type MxRoom,
@@ -74,26 +74,9 @@ export function ThreadPanel(props: {
   const [briefOpen, setBriefOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
-  const replies = threadReplies(space, root.seq, props.room.id);
-  const topicTasks = [
-    ...new Map(
-      replies
-        .map((reply) => reply.task)
-        .filter((item): item is NonNullable<MxMessage["task"]> => item !== undefined)
-        .map((item) => [item.id, item] as const),
-    ).values(),
-  ];
-  const task =
-    root.task ??
-    topicTasks.findLast(
-      (candidate) =>
-        candidate.status === "running" ||
-        candidate.status === "waiting" ||
-        candidate.status === "queued" ||
-        candidate.status === "waiting_dependency",
-    ) ??
-    topicTasks.findLast((candidate) => candidate.status === "failed") ??
-    topicTasks.at(-1);
+  const topicState = resolveTopicState(space, props.room.id, root.seq, { root });
+  const { replies, tasks: allTopicTasks, status: topicStatus, archived, live } = topicState;
+  const task = root.task ?? topicState.primaryTask;
   const taskModel =
     task?.modelSelection === undefined
       ? undefined
@@ -135,14 +118,6 @@ export function ThreadPanel(props: {
           props.room.members.includes(reply.by) && assistantOf(space, reply.by) !== undefined,
       )?.by ?? (props.room.members.includes(root.by) ? root.by : undefined),
     );
-  const working = replies.some((reply) => reply.state === "working" && reply.queued !== true);
-  const pending =
-    task !== undefined &&
-    (task.status === "running" ||
-      task.status === "queued" ||
-      task.status === "waiting_dependency" ||
-      task.status === "waiting");
-  const waiting = task?.status === "waiting";
   const origin =
     root.replyTo === undefined
       ? undefined
@@ -151,19 +126,11 @@ export function ThreadPanel(props: {
         );
   const name = doer?.name ?? replies.at(-1)?.by ?? "";
   const title = task?.title ?? (oneLine(root.text) || speakerName(space, root.by, props.userName));
-  const allTopicTasks = [
-    ...new Map(
-      [root.task, ...topicTasks]
-        .filter((item): item is NonNullable<MxMessage["task"]> => item !== undefined)
-        .map((item) => [item.id, item] as const),
-    ).values(),
-  ];
-  const archived =
-    allTopicTasks.length > 0 && allTopicTasks.every((item) => item.archived === true);
   const finished =
     allTopicTasks.length > 0 &&
+    !live &&
     allTopicTasks.every((item) => item.status === "done" || item.status === "failed");
-  const showArchiveButton = allTopicTasks.length > 0 && (finished || archived);
+  const showArchiveButton = allTopicTasks.length > 0 && !live && (finished || archived);
   const archiveLabel = archived ? "重新打开" : "收尾";
   const expanded = props.expanded === true;
   const expandLabel = expanded ? "还原宽度" : "展开面板";
@@ -202,16 +169,26 @@ export function ThreadPanel(props: {
   };
 
   let status: ReactNode = null;
-  if (working || (pending && !waiting)) {
+  if (live && topicStatus !== "waiting") {
     status = (
-      <span className="mx-thread-live" role="img" aria-label="进行中">
+      <span
+        className="mx-thread-live"
+        role="img"
+        aria-label={topicStatus !== undefined ? TASK_WORDS[topicStatus] : "进行中"}
+      >
         <Star />
       </span>
     );
-  } else if (task !== undefined) {
+  } else if (topicStatus === "waiting") {
     status = (
-      <span className="mx-state-pill" data-s={archived ? undefined : task.status}>
-        {archived ? "已收尾" : TASK_WORDS[task.status]}
+      <span className="mx-state-pill" data-s="waiting">
+        {TASK_WORDS.waiting}
+      </span>
+    );
+  } else if (task !== undefined && topicStatus !== undefined) {
+    status = (
+      <span className="mx-state-pill" data-s={archived ? undefined : topicStatus}>
+        {archived ? "已收尾" : TASK_WORDS[topicStatus]}
       </span>
     );
   }
@@ -456,14 +433,14 @@ export function ThreadPanel(props: {
                 onOpenThread={() => {}}
               />
             ) : null}
-            {(pending || replies.length > 0) && (
+            {(live || replies.length > 0) && (
               <div className="mx-new">
                 <span>新消息</span>
               </div>
             )}
             {replies.length === 0 && (
               <div className="mx-empty">
-                <span>{pending ? `${name} 正在做` : "还没有回复"}</span>
+                <span>{live ? `${name} 正在做` : "还没有回复"}</span>
               </div>
             )}
             <LoadEarlierMessages hiddenCount={hiddenCount} step={loadStep} onLoad={loadEarlier} />
@@ -507,7 +484,7 @@ export function ThreadPanel(props: {
         actions={actions}
         userName={props.userName}
         thread={root.seq}
-        sessionBusy={working || task?.status === "running"}
+        sessionBusy={topicState.workingReply !== undefined || task?.status === "running"}
         {...(topicRecipient === undefined ? {} : { topicRecipient: topicRecipient.name })}
         onQuoteRef={(quote) => {
           quoteRef.current = quote;

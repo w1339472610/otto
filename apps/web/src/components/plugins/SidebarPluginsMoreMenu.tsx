@@ -95,8 +95,12 @@ export function SidebarPluginsMoreMenu({
   const handleOpenPluginsHub = () => {
     setOpen(false);
     closeMobileSidebar();
-    void navigate({ to: "/plugins" });
+    void navigate({ to: "/settings/plugins" });
   };
+
+  if (overflowItems.length === 0) {
+    return null;
+  }
 
   return (
     <SidebarMenuItem className="shrink-0">
@@ -112,7 +116,7 @@ export function SidebarPluginsMoreMenu({
             <PopoverTrigger
               render={
                 <SidebarMenuButton aria-label={gt`Plugins & more`} size="icon">
-                  {menuPluginItems.length > 0 ? <EllipsisIcon /> : <PuzzleIcon />}
+                  <EllipsisIcon />
                 </SidebarMenuButton>
               }
             />

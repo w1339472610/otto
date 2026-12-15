@@ -3762,6 +3762,7 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     personaText: Schema.String,
+    botOrigin: Schema.optional(OrchestrationV2BotOrigin),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-session.detach"),

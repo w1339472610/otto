@@ -108,6 +108,8 @@ export const BotAssistant = Schema.Struct({
   maxConcurrency: Schema.optionalKey(Schema.Number),
   /** Whether Trima cross-session assistant memory (`notes_*`) is enabled. Omitted means true. */
   memoryEnabled: Schema.optionalKey(Schema.Boolean),
+  /** Optional model override for this assistant's cross-session memory tidy task; null/omitted follows the background model. */
+  memoryTidyModel: Schema.optionalKey(Schema.NullOr(BotModelSelection)),
   canDispatch: Schema.Boolean,
   /** Empty means a folder of its own under the T3 home. */
   workspaceRoot: Schema.String,
@@ -193,6 +195,26 @@ export const BotWorkStep = Schema.Struct({
 });
 export type BotWorkStep = typeof BotWorkStep.Type;
 
+/** Chronological process item synced from the underlying session turn (tool step, reasoning, or intermediate non-conclusion text). */
+export const BotProcessItem = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("step"),
+    step: BotWorkStep,
+    active: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("thought"),
+    text: Schema.String,
+    active: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("message"),
+    text: Schema.String,
+    streaming: Schema.optionalKey(Schema.Boolean),
+  }),
+]);
+export type BotProcessItem = typeof BotProcessItem.Type;
+
 /** Current plan step of a running task: 「第 N/M 步：…」。 */
 export const BotTaskStep = Schema.Struct({
   index: Schema.Number,
@@ -219,6 +241,8 @@ export const BotMessageCard = Schema.Struct({
   notes: Schema.Array(Schema.String),
   /** Steps taken during the turn; live while working, persisted on finish. */
   trail: Schema.optionalKey(Schema.Array(BotWorkStep)),
+  /** Chronological session process (tool steps, reasoning, intermediate non-conclusion text); live while working, persisted on finish without the final conclusion. */
+  process: Schema.optionalKey(Schema.Array(BotProcessItem)),
   /** Live status line while working (in-memory only, not persisted). */
   statusText: Schema.optionalKey(Schema.String),
   /** Stopped on an approval or question and waiting for the person (in-memory only). */
@@ -415,6 +439,10 @@ export const BotTask = Schema.Struct({
   /** Timestamp of the latest formal progress report sent via `chat_report`. */
   lastReportAt: Schema.optionalKey(IsoDateTime),
   archived: Schema.optionalKey(Schema.Boolean),
+  /** Explicitly flagged as needing the user's decision, confirmation, or intervention. */
+  needsYou: Schema.optionalKey(Schema.Boolean),
+  /** Short explanation shown when `needsYou` is true. */
+  needsYouReason: Schema.optionalKey(Schema.String),
   snoozedUntil: Schema.optionalKey(IsoDateTime),
   createdAt: IsoDateTime,
   endedAt: Schema.optionalKey(IsoDateTime),
@@ -682,7 +710,7 @@ export const BotCommand = Schema.Union([
     attachments: Schema.optionalKey(Schema.Array(ChatAttachment)),
     replyTo: Schema.optional(Schema.Number),
     thread: Schema.optionalKey(Schema.Number),
-    /** When the target session is busy: `queue` waits for the current turn, `steer` injects directly. */
+    /** When the target session is busy: `steer` (default) injects directly, `queue` waits for the current turn. */
     delivery: Schema.optionalKey(BotMessageDeliveryMode),
     /** Sent again after a dropped connection; a message with it is not posted twice. */
     clientRef: Schema.optionalKey(Schema.String),
@@ -718,6 +746,17 @@ export const BotCommand = Schema.Union([
     type: Schema.Literal("archiveTask"),
     taskId: Schema.String,
     archived: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("setTaskAttention"),
+    taskId: Schema.String,
+    needsYou: Schema.Boolean,
+    reason: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("snoozeTask"),
+    taskId: Schema.String,
+    snoozedUntil: Schema.NullOr(IsoDateTime),
   }),
   Schema.Struct({
     type: Schema.Literal("renameTask"),

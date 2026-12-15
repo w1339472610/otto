@@ -16,12 +16,14 @@ import {
   GitBranchIcon,
   PanelRightIcon,
   PlusIcon,
-  PuzzleIcon,
   RefreshCwIcon,
   ShieldAlertIcon,
   Trash2Icon,
 } from "lucide-react";
 import { useState } from "react";
+import { SettingsPageContainer, SettingsSection } from "~/components/settings/settingsLayout";
+import { useSearchableSetting } from "~/components/settings/settingsSearch";
+import { useCloseAppModal } from "~/components/sidebar/mainAppLocation";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
@@ -119,6 +121,8 @@ function PluginSettingsSection({
 export function PluginsHubView() {
   const gt = useGT();
   const navigate = useNavigate();
+  const closeAppModal = useCloseAppModal();
+  const setting = useSearchableSetting();
   const openRightPanel = useRightPanelStore((state) => state.openPlugin);
   const { environmentId, plugins, loading, refresh } = usePrimaryEnvironmentPlugins();
   const [visibility, setVisibility] = usePluginVisibility();
@@ -252,62 +256,44 @@ export function PluginsHubView() {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto scrollbar-gutter-both">
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-6">
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex items-start gap-2.5">
-            <PuzzleIcon className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
-            <div>
-              <h1 className="text-base font-semibold text-foreground">
-                <T>Plugins &amp; more</T>
-              </h1>
-              <p className="text-xs text-muted-foreground">
-                <T>
-                  Install plugins from Git or local folders, manage permissions, and choose what
-                  appears in your sidebar and footer bar.
-                </T>
-              </p>
-            </div>
+    <SettingsPageContainer>
+      <SettingsSection
+        {...setting("plugins-install")}
+        title={gt`Install plugin`}
+        headerAction={
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              size="xs"
+              variant={installKind === "git" ? "secondary" : "ghost"}
+              onClick={() => setInstallKind("git")}
+            >
+              <GitBranchIcon className="size-3.5" />
+              <span>
+                <T>Git repository</T>
+              </span>
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant={installKind === "local" ? "secondary" : "ghost"}
+              onClick={() => setInstallKind("local")}
+            >
+              <FolderIcon className="size-3.5" />
+              <span>
+                <T>Local folder</T>
+              </span>
+            </Button>
           </div>
-          <Button type="button" size="xs" variant="ghost" onClick={refresh} disabled={loading}>
-            <RefreshCwIcon className="size-3.5" />
-            <span>
-              <T>Refresh</T>
-            </span>
-          </Button>
-        </div>
-
-        <div className="rounded-xl border border-border bg-card/50 p-4">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <div className="text-xs font-medium text-foreground">
-              <T>Install plugin</T>
-            </div>
-            <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                size="xs"
-                variant={installKind === "git" ? "secondary" : "ghost"}
-                onClick={() => setInstallKind("git")}
-              >
-                <GitBranchIcon className="size-3.5" />
-                <span>
-                  <T>Git repository</T>
-                </span>
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant={installKind === "local" ? "secondary" : "ghost"}
-                onClick={() => setInstallKind("local")}
-              >
-                <FolderIcon className="size-3.5" />
-                <span>
-                  <T>Local folder</T>
-                </span>
-              </Button>
-            </div>
-          </div>
-
+        }
+      >
+        <div className="p-4">
+          <p className="mb-3 text-xs text-muted-foreground">
+            <T>
+              Install plugins from Git or local folders, manage permissions, and choose what appears
+              in your sidebar and footer bar.
+            </T>
+          </p>
           <form onSubmit={handleInstall} className="flex flex-col gap-2.5">
             {installKind === "git" ? (
               <>
@@ -366,12 +352,22 @@ export function PluginsHubView() {
             </div>
           </form>
         </div>
+      </SettingsSection>
 
+      <SettingsSection
+        {...setting("plugins-installed")}
+        title={gt`Installed plugins (${{ count: plugins.length }})`}
+        variant="plain"
+        headerAction={
+          <Button type="button" size="xs" variant="ghost" onClick={refresh} disabled={loading}>
+            <RefreshCwIcon className="size-3.5" />
+            <span>
+              <T>Refresh</T>
+            </span>
+          </Button>
+        }
+      >
         <div className="flex flex-col gap-3">
-          <div className="text-xs font-medium text-muted-foreground">
-            <T>Installed plugins</T> ({plugins.length})
-          </div>
-
           {plugins.map((plugin) => {
             const busy = busyId === plugin.id;
             const pages = plugin.manifest.contributes?.pages ?? [];
@@ -517,14 +513,15 @@ export function PluginsHubView() {
                         type="button"
                         size="xs"
                         variant="outline"
-                        onClick={() =>
+                        onClick={() => {
                           openRightPanel({
                             environmentId,
                             pluginId: plugin.id,
                             panelId: panel.id,
                             title: panel.title,
-                          })
-                        }
+                          });
+                          void closeAppModal();
+                        }}
                       >
                         <PanelRightIcon className="size-3" />
                         <span>{panel.title}</span>
@@ -598,7 +595,7 @@ export function PluginsHubView() {
             );
           })}
         </div>
-      </div>
-    </div>
+      </SettingsSection>
+    </SettingsPageContainer>
   );
 }

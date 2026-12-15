@@ -288,7 +288,7 @@ it("renders as a full-screen mobile drawer with back navigation and assistant cr
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
-it("keeps memory subpage rows horizontal and overflow-free on desktop and mobile", async () => {
+it("places memory item actions below text and keeps memory subpage overflow-free on desktop and mobile", async () => {
   const botSpace: BotSpaceConnection = {
     snapshot: makeSnapshot(),
     error: null,
@@ -324,8 +324,8 @@ it("keeps memory subpage rows horizontal and overflow-free on desktop and mobile
 
     const factText = screen.getByText("优先走 `vp test run` 验证").element();
     const editBtn = screen.getByRole("button", { name: "编辑第 1 条" }).element();
-    expect(editBtn.getBoundingClientRect().left).toBeGreaterThanOrEqual(
-      factText.getBoundingClientRect().right - 1,
+    expect(editBtn.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      factText.getBoundingClientRect().bottom - 1,
     );
 
     await userEvent.click(historyTab);

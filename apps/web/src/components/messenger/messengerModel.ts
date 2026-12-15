@@ -7,7 +7,9 @@ import type {
   BotDigestItemTier,
   BotMessageDeliveryMode,
   BotModelSelection,
+  BotProcessItem,
   BotTaskMode,
+  BotWorkStep,
   ChatAttachment,
   ChatImageAttachment,
   ServerProvider,
@@ -113,6 +115,12 @@ export interface MxTask {
   startedAt: number;
   endedAt?: number;
   archived?: boolean;
+  /** Explicitly flagged as needing the user's decision, confirmation, or intervention. */
+  needsYou?: boolean;
+  /** Short explanation shown when `needsYou` is true. */
+  needsYouReason?: string;
+  /** Snooze deadline in epoch ms; when in the future, item moves to the snoozed bucket. */
+  snoozedUntil?: number;
   /** The doer's own session, to open from the topic. */
   sessionTitle?: string;
   /** The `task` card seq in the channel that roots this task's topic. */
@@ -233,6 +241,8 @@ export interface MxMessage {
   notes?: string[];
   /** What it did, step by step: `[did it, what]`, the last one being under way. */
   trail?: Array<{ k: string; target?: string; failed?: boolean }>;
+  /** Chronological session process (tool steps, reasoning, intermediate non-conclusion text). */
+  process?: BotProcessItem[];
   /** Live status line while working, e.g. 「等你回答」 or 「第 2/4 步：…」. */
   statusText?: string;
   /** Stopped on an approval or question and waiting for the person. */
@@ -291,10 +301,13 @@ export interface MxActions {
   openQuoteChain?: (roomId: string, seq: number) => void;
   closePanel(): void;
   openTasks(): void;
+  openInbox?: (options?: { readonly scope?: "all" | "room" }) => void;
   replyTo(roomId: string, seq: number | null): void;
   toggleReaction(roomId: string, seq: number, word: string): void;
   answer(roomId: string, seq: number, label: string): void;
   archiveTask(taskId: string, archived: boolean): void;
+  setTaskAttention?: (taskId: string, needsYou: boolean, reason?: string) => void;
+  snoozeTask?: (taskId: string, snoozedUntil: string | null, label?: string) => void;
   actDigestItem?: (
     roomId: string,
     seq: number,
@@ -415,6 +428,221 @@ export function threadReplies(space: MxSpace, root: number, roomId?: string): Mx
       (message) => message.thread === root && (roomId === undefined || message.roomId === roomId),
     )
     .sort((left, right) => left.seq - right.seq);
+}
+
+export interface TopicState {
+  readonly replies: ReadonlyArray<MxMessage>;
+  readonly tasks: ReadonlyArray<MxTask>;
+  /** Unified status for the topic, combining live replies and task state. */
+  readonly status: MxTaskStatus | undefined;
+  /** True when all tasks are archived and no reply is currently active or waiting. */
+  readonly archived: boolean;
+  /** True when the topic is running, queued, waiting on a dependency, or waiting for user input. */
+  readonly live: boolean;
+  readonly workingReply: MxMessage | undefined;
+  readonly queuedReply: MxMessage | undefined;
+  readonly primaryTask: MxTask | undefined;
+  readonly activeActorId: string | undefined;
+}
+
+function messageHasWaitingSignal(message: MxMessage | undefined): boolean {
+  if (message === undefined) return false;
+  return (
+    message.waiting === true ||
+    (message.choice !== undefined && message.choice.answer === undefined)
+  );
+}
+
+/**
+ * Single source of truth for a topic's lifecycle status across main-flow cards, topic drawer,
+ * focus bar, sidebar, tasks drawer, and timeline.
+ */
+export function resolveTopicState(
+  space: MxSpace,
+  roomId: string,
+  recordSeq: number,
+  options?: {
+    readonly root?: MxMessage | undefined;
+    readonly replies?: ReadonlyArray<MxMessage> | undefined;
+    readonly tasks?: ReadonlyArray<MxTask> | undefined;
+  },
+): TopicState {
+  const root =
+    options?.root ??
+    space.messages.find(
+      (message) =>
+        message.roomId === roomId && message.seq === recordSeq && message.thread === undefined,
+    );
+  const replies = options?.replies ?? threadReplies(space, recordSeq, roomId);
+  const taskMap = new Map<string, MxTask>();
+  if (root?.task !== undefined) taskMap.set(root.task.id, root.task);
+  for (const reply of replies) {
+    if (reply.task !== undefined) taskMap.set(reply.task.id, reply.task);
+  }
+  if (options?.tasks !== undefined) {
+    for (const task of options.tasks) {
+      taskMap.set(task.id, task);
+    }
+  }
+  const tasks = [...taskMap.values()];
+
+  const workingReply = replies.findLast(
+    (reply) => reply.state === "working" && reply.queued !== true,
+  );
+  const queuedReply = replies.findLast(
+    (reply) => reply.state === "working" && reply.queued === true,
+  );
+  const hasWaitingReply =
+    messageHasWaitingSignal(root) || replies.some((reply) => messageHasWaitingSignal(reply));
+  const hasLiveReply = hasWaitingReply || workingReply !== undefined || queuedReply !== undefined;
+
+  const allTasksArchived = tasks.length > 0 && tasks.every((task) => task.archived === true);
+  const archived = allTasksArchived && !hasLiveReply;
+  const relevantTasks = archived ? tasks : tasks.filter((task) => task.archived !== true);
+
+  let status: MxTaskStatus | undefined;
+  if (archived) {
+    status = relevantTasks.some((task) => task.status === "failed") ? "failed" : "done";
+  } else if (hasWaitingReply || relevantTasks.some((task) => task.status === "waiting")) {
+    status = "waiting";
+  } else if (
+    workingReply !== undefined ||
+    relevantTasks.some((task) => task.status === "running")
+  ) {
+    status = "running";
+  } else if (queuedReply !== undefined || relevantTasks.some((task) => task.status === "queued")) {
+    status = "queued";
+  } else if (relevantTasks.some((task) => task.status === "waiting_dependency")) {
+    status = "waiting_dependency";
+  } else if (relevantTasks.some((task) => task.status === "failed")) {
+    status = "failed";
+  } else if (relevantTasks.length > 0) {
+    status = "done";
+  }
+
+  const live =
+    !archived &&
+    (status === "waiting" ||
+      status === "running" ||
+      status === "queued" ||
+      status === "waiting_dependency");
+
+  const primaryTask =
+    (status !== undefined ? relevantTasks.findLast((task) => task.status === status) : undefined) ??
+    relevantTasks.findLast(
+      (task) =>
+        task.status === "waiting" ||
+        task.status === "running" ||
+        task.status === "queued" ||
+        task.status === "waiting_dependency",
+    ) ??
+    relevantTasks.findLast((task) => task.status === "failed") ??
+    root?.task ??
+    relevantTasks.at(-1) ??
+    tasks.at(-1);
+
+  const activeActorId = workingReply?.by ?? queuedReply?.by ?? primaryTask?.doerId;
+
+  return {
+    replies,
+    tasks,
+    status,
+    archived,
+    live,
+    workingReply,
+    queuedReply,
+    primaryTask,
+    activeActorId,
+  };
+}
+
+export type InboxMatterStatus = "needs_you" | "in_progress" | "done" | "settled";
+export type InboxTabKey = InboxMatterStatus | "snoozed";
+
+export function resolveTaskSnoozeUntil(
+  task: Pick<MxTask, "id" | "archived" | "snoozedUntil">,
+  localSnoozedTasks?: Readonly<Record<string, { readonly until: number }>>,
+): number | undefined {
+  if (task.archived === true) return undefined;
+  const serverUntil = task.snoozedUntil;
+  const localUntil = localSnoozedTasks?.[task.id]?.until;
+  if (serverUntil !== undefined && localUntil !== undefined) {
+    return Math.max(serverUntil, localUntil);
+  }
+  return serverUntil ?? localUntil;
+}
+
+export function isTaskSnoozedAt(
+  task: Pick<MxTask, "id" | "archived" | "snoozedUntil">,
+  now: number,
+  localSnoozedTasks?: Readonly<Record<string, { readonly until: number }>>,
+): boolean {
+  const until = resolveTaskSnoozeUntil(task, localSnoozedTasks);
+  return until !== undefined && until > now;
+}
+
+export function resolveInboxMatterStatus(input: {
+  readonly status: MxTaskStatus | undefined;
+  readonly archived: boolean;
+  readonly tasks: ReadonlyArray<MxTask>;
+}): InboxMatterStatus {
+  if (input.archived) return "settled";
+  const openTasks = input.tasks.filter((task) => task.archived !== true);
+  const explicitNeedsYou = openTasks.some((task) => task.needsYou === true);
+  if (input.status === "waiting" || input.status === "failed" || explicitNeedsYou) {
+    return "needs_you";
+  }
+  if (
+    input.status === "running" ||
+    input.status === "queued" ||
+    input.status === "waiting_dependency"
+  ) {
+    return "in_progress";
+  }
+  return "done";
+}
+
+export function formatSnoozeUntilLabel(until: number, now: number): string {
+  const target = new Date(until);
+  const today = new Date(now);
+  const tomorrow = new Date(now + 86_400_000);
+  const time = hhmm(until);
+  if (target.toDateString() === today.toDateString()) return `今天 ${time}`;
+  if (target.toDateString() === tomorrow.toDateString()) return `明天 ${time}`;
+  return `${target.getMonth() + 1}月${target.getDate()}日 ${time}`;
+}
+
+export function countSpaceNeedsYouMatters(
+  space: MxSpace,
+  now: number,
+  localSnoozedTasks?: Readonly<Record<string, { readonly until: number }>>,
+): number {
+  const byTopic = new Map<string, { roomId: string; recordSeq: number; tasks: MxTask[] }>();
+  for (const { task, recordSeq } of spaceTasks(space)) {
+    const key = `${task.roomId}:${recordSeq}`;
+    let group = byTopic.get(key);
+    if (group === undefined) {
+      group = { roomId: task.roomId, recordSeq, tasks: [] };
+      byTopic.set(key, group);
+    }
+    group.tasks.push(task);
+  }
+  let count = 0;
+  for (const group of byTopic.values()) {
+    const topicState = resolveTopicState(space, group.roomId, group.recordSeq, {
+      tasks: group.tasks,
+    });
+    const matterStatus = resolveInboxMatterStatus({
+      status: topicState.status,
+      archived: topicState.archived,
+      tasks: topicState.tasks,
+    });
+    if (matterStatus !== "needs_you") continue;
+    const primary = topicState.primaryTask ?? group.tasks.at(-1);
+    if (primary !== undefined && isTaskSnoozedAt(primary, now, localSnoozedTasks)) continue;
+    count += 1;
+  }
+  return count;
 }
 
 function quotedParentSeqs(message: MxMessage): ReadonlyArray<number> {
@@ -633,6 +861,213 @@ export function tally(trail: Array<{ k: string }>): Array<{ label: string; count
     { label: "步骤", count: trail.length },
     ...[...counts].map(([label, count]) => ({ label, count })),
   ];
+}
+
+export type ProcessTimelineEntry =
+  | {
+      readonly key: string;
+      readonly kind: "steps";
+      readonly steps: ReadonlyArray<BotWorkStep>;
+      readonly summary: string;
+      readonly hasFailure: boolean;
+    }
+  | {
+      readonly key: string;
+      readonly kind: "thought";
+      readonly text: string;
+      readonly active?: boolean | undefined;
+    }
+  | {
+      readonly key: string;
+      readonly kind: "message";
+      readonly text: string;
+      readonly streaming?: boolean | undefined;
+    };
+
+/** Compact summary for a consecutive group of tool steps, e.g. 「读了 4 个文件，执行了 2 条命令」. */
+export function summarizeWorkStepGroup(steps: ReadonlyArray<BotWorkStep>): string {
+  if (steps.length === 0) return "";
+  if (steps.length === 1) return stepDid(steps[0]!);
+  const counts = new Map<string, number>();
+  for (const step of steps) {
+    counts.set(step.k, (counts.get(step.k) ?? 0) + 1);
+  }
+  const formatKind = (k: string, count: number): string => {
+    switch (k) {
+      case "read":
+        return `读了 ${count} 个文件`;
+      case "edit":
+        return `改了 ${count} 个文件`;
+      case "find":
+        return `搜索了 ${count} 次`;
+      case "shell":
+        return `执行了 ${count} 条命令`;
+      case "test":
+        return `运行了 ${count} 次测试`;
+      case "check":
+        return `检查了 ${count} 次`;
+      case "web":
+        return `查了 ${count} 次资料`;
+      case "git":
+        return `查看了 ${count} 次代码记录`;
+      case "commit":
+        return `提交了 ${count} 次代码`;
+      case "think":
+        return `思考了 ${count} 次`;
+      default:
+        return `执行了 ${count} 个步骤`;
+    }
+  };
+  const parts: string[] = [];
+  for (const [k, count] of counts) {
+    parts.push(formatKind(k, count));
+    if (parts.length >= 3) break;
+  }
+  return parts.join("，");
+}
+
+/** Groups consecutive tool steps into compact expandable blocks, preserving chronological order. */
+export function groupProcessItems(
+  items: ReadonlyArray<BotProcessItem>,
+): ReadonlyArray<ProcessTimelineEntry> {
+  const result: Array<ProcessTimelineEntry> = [];
+  let pendingSteps: Array<BotWorkStep> = [];
+  const seenKeys = new Map<string, number>();
+  const nextKey = (base: string) => {
+    const count = (seenKeys.get(base) ?? 0) + 1;
+    seenKeys.set(base, count);
+    return count === 1 ? base : `${base}#${count}`;
+  };
+
+  const flushSteps = () => {
+    if (pendingSteps.length === 0) return;
+    const summary = summarizeWorkStepGroup(pendingSteps);
+    result.push({
+      key: nextKey(`steps:${summary}`),
+      kind: "steps",
+      steps: pendingSteps,
+      summary,
+      hasFailure: pendingSteps.some((s) => s.failed === true),
+    });
+    pendingSteps = [];
+  };
+
+  for (const item of items) {
+    if (item.kind === "step") {
+      pendingSteps.push(item.step);
+    } else if (item.kind === "thought") {
+      flushSteps();
+      result.push({
+        key: nextKey(`thought:${item.text.slice(0, 40)}`),
+        kind: "thought",
+        text: item.text,
+        active: item.active,
+      });
+    } else {
+      flushSteps();
+      result.push({
+        key: nextKey(`msg:${item.text.slice(0, 40)}`),
+        kind: "message",
+        text: item.text,
+        streaming: item.streaming,
+      });
+    }
+  }
+  flushSteps();
+  return result;
+}
+
+export interface LiveProcessPartition {
+  readonly foldedEntries: ReadonlyArray<ProcessTimelineEntry>;
+  readonly foldedStepCount: number;
+  readonly foldedMessageCount: number;
+  readonly activeMessage: Extract<BotProcessItem, { kind: "message" }> | undefined;
+  readonly activeThought: Extract<BotProcessItem, { kind: "thought" }> | undefined;
+  readonly activeStep: BotWorkStep | undefined;
+}
+
+/** Splits live process items into folded history and the latest active message, thought, and step. */
+export function partitionLiveProcess(items: ReadonlyArray<BotProcessItem>): LiveProcessPartition {
+  if (items.length === 0) {
+    return {
+      foldedEntries: [],
+      foldedStepCount: 0,
+      foldedMessageCount: 0,
+      activeMessage: undefined,
+      activeThought: undefined,
+      activeStep: undefined,
+    };
+  }
+
+  let lastMessageIdx = -1;
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    if (items[i]?.kind === "message") {
+      lastMessageIdx = i;
+      break;
+    }
+  }
+
+  let foldedRaw: ReadonlyArray<BotProcessItem>;
+  let activeMessage: Extract<BotProcessItem, { kind: "message" }> | undefined;
+  let activeThought: Extract<BotProcessItem, { kind: "thought" }> | undefined;
+  let activeStep: BotWorkStep | undefined;
+
+  if (lastMessageIdx >= 0) {
+    foldedRaw = items.slice(0, lastMessageIdx);
+    activeMessage = items[lastMessageIdx] as Extract<BotProcessItem, { kind: "message" }>;
+    const tail = items.slice(lastMessageIdx + 1);
+    const tailCompletedSteps: Array<BotProcessItem> = [];
+    for (let i = 0; i < tail.length; i += 1) {
+      const item = tail[i]!;
+      if (item.kind === "thought") {
+        activeThought = item;
+      } else if (item.kind === "step") {
+        activeStep = item.step;
+        if (!item.active && i < tail.length - 1) {
+          tailCompletedSteps.push(item);
+        }
+      }
+    }
+    if (tailCompletedSteps.length > 0) {
+      foldedRaw = [...foldedRaw, ...tailCompletedSteps];
+    }
+  } else {
+    let lastThoughtIdx = -1;
+    let lastStepIdx = -1;
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const item = items[i]!;
+      if (lastThoughtIdx < 0 && item.kind === "thought") lastThoughtIdx = i;
+      if (lastStepIdx < 0 && item.kind === "step") lastStepIdx = i;
+      if (lastThoughtIdx >= 0 && lastStepIdx >= 0) break;
+    }
+    if (lastThoughtIdx >= 0) {
+      activeThought = items[lastThoughtIdx] as Extract<BotProcessItem, { kind: "thought" }>;
+    }
+    if (lastStepIdx >= 0) {
+      activeStep = (items[lastStepIdx] as Extract<BotProcessItem, { kind: "step" }>).step;
+    }
+    const cutoff = Math.min(
+      lastThoughtIdx >= 0 ? lastThoughtIdx : items.length,
+      lastStepIdx >= 0 ? lastStepIdx : items.length,
+    );
+    foldedRaw = items.slice(0, cutoff);
+  }
+
+  let foldedStepCount = 0;
+  let foldedMessageCount = 0;
+  for (const item of foldedRaw) {
+    if (item.kind === "step") foldedStepCount += 1;
+    else if (item.kind === "message") foldedMessageCount += 1;
+  }
+
+  return {
+    foldedEntries: groupProcessItems(foldedRaw),
+    foldedStepCount,
+    foldedMessageCount,
+    activeMessage,
+    activeThought,
+    activeStep,
+  };
 }
 
 /** A message's text in one line, for quotes and list previews. */

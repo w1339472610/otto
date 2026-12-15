@@ -398,6 +398,23 @@ export function deriveSpaceTasks(snapshot: BotSnapshot, query = ""): SpaceTaskGr
   const inProgress: SpaceTaskItem[] = [];
   const settled: SpaceTaskItem[] = [];
 
+  const topicLiveByKey = new Map<string, "waiting" | "running" | "queued">();
+  for (const message of snapshot.messages) {
+    if (message.thread === undefined) continue;
+    const key = `${message.channelId}:${message.thread}`;
+    const prev = topicLiveByKey.get(key);
+    if (
+      message.card?.waiting === true ||
+      (message.choice !== undefined && message.choice.answer === undefined)
+    ) {
+      topicLiveByKey.set(key, "waiting");
+    } else if (message.card?.state === "working" && message.card.queued !== true) {
+      if (prev !== "waiting") topicLiveByKey.set(key, "running");
+    } else if (message.card?.state === "working" && message.card.queued === true) {
+      if (prev === undefined) topicLiveByKey.set(key, "queued");
+    }
+  }
+
   for (const task of snapshot.tasks) {
     const doer = assistantById.get(task.doerId);
     const requester = assistantById.get(task.requesterId);
@@ -406,6 +423,19 @@ export function deriveSpaceTasks(snapshot: BotSnapshot, query = ""): SpaceTaskGr
     const routeLabel = requesterName === doerName ? doerName : `${requesterName} → ${doerName}`;
     const roomTitle = roomTitleOf(task.channelId);
     const detail = task.step?.label ?? task.brief ?? "";
+    const topicLive =
+      task.recordSeq !== undefined
+        ? topicLiveByKey.get(`${task.channelId}:${task.recordSeq}`)
+        : undefined;
+    const archived = task.archived === true && topicLive === undefined;
+    const effectiveStatus: BotTask["status"] =
+      topicLive === "waiting" || task.status === "waiting"
+        ? "waiting"
+        : topicLive === "running" || task.status === "running"
+          ? "running"
+          : topicLive === "queued" || task.status === "queued"
+            ? "queued"
+            : task.status;
     const item: SpaceTaskItem = {
       id: `task:${task.id}`,
       kind: "task",
@@ -421,8 +451,8 @@ export function deriveSpaceTasks(snapshot: BotSnapshot, query = ""): SpaceTaskGr
       doerShape: doer?.avatarShape ?? null,
       doerColor: doer?.avatarInk ?? null,
       doerEyes: doer?.avatarEyes ?? null,
-      status: task.status,
-      archived: task.archived === true,
+      status: effectiveStatus,
+      archived,
       stepIndex: task.step?.index ?? null,
       stepTotal: task.step?.total ?? null,
       stepLabel: task.step?.label ?? null,

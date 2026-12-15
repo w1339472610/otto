@@ -17,7 +17,6 @@ import {
 } from "../components/messenger/MessengerPage";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
-import { ScheduledTasksCenterDialog } from "../components/scheduledTasks/ScheduledTasksCenterDialog";
 import { getAppModalReturnHref, isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { MobileSessionsList } from "../components/mobile/MobileSessionsList";
 import { MobileTabDock } from "../components/mobile/MobileTabDock";
@@ -198,7 +197,6 @@ function ChatRouteLayout() {
         />
       ) : null}
       <GlobalVoiceInputIndicator hidden={modalOpen} />
-      <ScheduledTasksCenterDialog />
     </>
   );
 }

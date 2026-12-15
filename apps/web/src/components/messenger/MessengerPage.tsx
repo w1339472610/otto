@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigate } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
@@ -150,6 +151,7 @@ export function MessengerPage(props: {
 }) {
   const { search, background = false, hidden = false } = props;
   const gt = useGT();
+  const navigate = useNavigate();
   const isMock = search.mock === "1";
   const botSpace = useBotSpace(!isMock);
   const openThread = useOpenThread();
@@ -182,9 +184,11 @@ export function MessengerPage(props: {
     | null
   >(null);
   const [drawerExpanded, setDrawerExpanded] = useState(false);
+  const [inboxScope, setInboxScope] = useState<"all" | "room">("all");
   const narrowDrawerLayout = useMediaQuery("(max-width: 1100px)");
   const [deskWidth, setDeskWidth] = useState<number | null>(null);
   const [settingsAssistantId, setSettingsAssistantId] = useState<string | null>(null);
+  const [settingsInitialRoutineId, setSettingsInitialRoutineId] = useState<string | null>(null);
   const [prevSearchNavKey, setPrevSearchNavKey] = useState(
     () => `${search.channel ?? ""}\0${search.thread ?? ""}`,
   );
@@ -194,6 +198,7 @@ export function MessengerPage(props: {
     setSessionTarget(null);
     setDrawerExpanded(false);
     setSettingsAssistantId(null);
+    setSettingsInitialRoutineId(null);
   }
   const [toast, setToast] = useState<{ text: string; at: number } | null>(null);
   const timers = useRef<number[]>([]);
@@ -549,6 +554,11 @@ export function MessengerPage(props: {
       go(room === undefined ? {} : { channel: room.id });
     },
     openTasks() {
+      setInboxScope("all");
+      go(room === undefined ? { tasks: "1" } : { channel: room.id, tasks: "1" });
+    },
+    openInbox(options) {
+      setInboxScope(options?.scope ?? "all");
       go(room === undefined ? { tasks: "1" } : { channel: room.id, tasks: "1" });
     },
     openAssistantSettings(assistantId) {
@@ -649,6 +659,69 @@ export function MessengerPage(props: {
         return;
       }
       void botSpace.command({ type: "archiveTask", taskId, archived }).then((err) => {
+        if (err !== null) flash(err);
+      });
+    },
+    setTaskAttention(taskId, needsYou, reason) {
+      if (isMock) {
+        updateMockSpace((current) => ({
+          ...current,
+          messages: current.messages.map((message) => {
+            if (message.task?.id !== taskId) return message;
+            const {
+              needsYou: _oldNeedsYou,
+              needsYouReason: _oldReason,
+              snoozedUntil: _oldSnooze,
+              ...restTask
+            } = message.task;
+            return {
+              ...message,
+              task: {
+                ...restTask,
+                ...(needsYou
+                  ? {
+                      archived: false,
+                      needsYou: true,
+                      ...(reason !== undefined ? { needsYouReason: reason } : {}),
+                    }
+                  : {}),
+              },
+            };
+          }),
+        }));
+        return;
+      }
+      void botSpace
+        .command({
+          type: "setTaskAttention",
+          taskId,
+          needsYou,
+          ...(reason === undefined ? {} : { reason }),
+        })
+        .then((err) => {
+          if (err !== null) flash(err);
+        });
+    },
+    snoozeTask(taskId, snoozedUntil) {
+      const parsedUntil = snoozedUntil === null ? undefined : Date.parse(snoozedUntil);
+      if (isMock) {
+        updateMockSpace((current) => ({
+          ...current,
+          messages: current.messages.map((message) => {
+            if (message.task?.id !== taskId) return message;
+            const { snoozedUntil: _oldSnooze, ...restTask } = message.task;
+            return {
+              ...message,
+              task:
+                parsedUntil !== undefined && !Number.isNaN(parsedUntil)
+                  ? { ...restTask, snoozedUntil: parsedUntil }
+                  : restTask,
+            };
+          }),
+        }));
+        return;
+      }
+      void botSpace.command({ type: "snoozeTask", taskId, snoozedUntil }).then((err) => {
         if (err !== null) flash(err);
       });
     },
@@ -1272,14 +1345,48 @@ export function MessengerPage(props: {
                 botSpace={botSpace}
                 providers={providers}
                 {...(sidebarIsMobile ? { onBackToList: () => go({}, { replace: false }) } : {})}
-                onToggleSettings={() =>
-                  panel === "settings"
-                    ? actions.closePanel()
-                    : go(
-                        { channel: room.id, settings: "1" },
-                        sidebarIsMobile ? { replace: false } : undefined,
-                      )
-                }
+                onToggleInbox={(options) => {
+                  const targetScope = options?.scope ?? "all";
+                  if (
+                    panel === "tasks" &&
+                    (options?.scope === undefined || targetScope === inboxScope)
+                  ) {
+                    actions.closePanel();
+                  } else {
+                    setInboxScope(targetScope);
+                    go(
+                      { channel: room.id, tasks: "1" },
+                      sidebarIsMobile ? { replace: false } : undefined,
+                    );
+                  }
+                }}
+                onToggleSettings={() => {
+                  setSettingsInitialRoutineId(null);
+                  if (panel === "settings") {
+                    setSettingsAssistantId(null);
+                    actions.closePanel();
+                  } else {
+                    go(
+                      { channel: room.id, settings: "1" },
+                      sidebarIsMobile ? { replace: false } : undefined,
+                    );
+                  }
+                }}
+                onOpenRoutine={(routine) => {
+                  setSettingsAssistantId(routine.assistantId);
+                  setSettingsInitialRoutineId(routine.id);
+                  go(
+                    { channel: room.id, settings: "1" },
+                    sidebarIsMobile ? { replace: false } : undefined,
+                  );
+                }}
+                onOpenScheduledTask={(task) => {
+                  if (environmentId === null) return;
+                  void navigate({
+                    to: "/settings/scheduled-tasks",
+                    search: { environmentId, taskId: task.id },
+                  });
+                }}
                 onToggleMedia={() =>
                   panel === "media" ? actions.closePanel() : go({ channel: room.id, media: "1" })
                 }
@@ -1387,9 +1494,11 @@ export function MessengerPage(props: {
                   now={now}
                   userName="你"
                   roomId={room.id}
+                  initialScope={inboxScope}
                   openRecord={undefined}
                   providers={providers}
                   actions={actions}
+                  onSwitchTimeline={() => go({ channel: room.id, timeline: "1" })}
                 />
               )}
               {!showingSession && panel === "media" && (
@@ -1477,16 +1586,21 @@ export function MessengerPage(props: {
                   />
                 ) : (
                   <AssistantsDrawer
-                    key={settingsAssistantId ?? (room.kind === "dm" ? room.assistantId : "list")}
+                    key={`${settingsAssistantId ?? (room.kind === "dm" ? room.assistantId : "list")}:${settingsInitialRoutineId ?? ""}`}
                     space={space}
                     botSpace={botSpace}
                     providers={providers}
                     activeAssistantId={
                       settingsAssistantId ?? (room.kind === "dm" ? room.assistantId : undefined)
                     }
+                    initialRoutineId={settingsInitialRoutineId ?? undefined}
                     createAssistant={search.create === "assistant"}
                     onLeaveCreate={() => go({ channel: room.id, settings: "1" })}
-                    onClose={actions.closePanel}
+                    onClose={() => {
+                      setSettingsAssistantId(null);
+                      setSettingsInitialRoutineId(null);
+                      actions.closePanel();
+                    }}
                   />
                 ))}
               {resizableDrawer && !expandedDrawer && minWidth < maxWidth ? (

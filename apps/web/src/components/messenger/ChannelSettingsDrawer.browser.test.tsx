@@ -145,62 +145,11 @@ it("resets a custom channel avatar back to default", async () => {
   expect(onUpdateChannel).toHaveBeenCalledWith("c-growth", { avatar: null });
 });
 
-it("defaults channel auto-reply to off and lets the user enable, switch, and disable it", async () => {
-  const onUpdateChannel = vi.fn();
-
-  await using offScreen = await render(
+it("does not render the legacy channel auto-reply setting", async () => {
+  await using screen = await render(
     <ChannelSettingsDrawer
       space={space}
       room={room}
-      onUpdateMembers={vi.fn()}
-      onUpdateChannel={onUpdateChannel}
-      onClose={vi.fn()}
-    />,
-    { router: false },
-  );
-
-  const toggle = offScreen.getByRole("switch", { name: "开启主动应答" });
-  await expect.element(toggle).toHaveAttribute("aria-checked", "false");
-  await expect
-    .element(offScreen.getByRole("radiogroup", { name: "选择主动应答的助手" }))
-    .not.toBeInTheDocument();
-
-  await userEvent.click(toggle);
-  expect(onUpdateChannel).toHaveBeenCalledWith("c-growth", { autoReplyAssistantId: "lead" });
-
-  onUpdateChannel.mockClear();
-  const enabledRoom: MxRoom = { ...room, autoReplyAssistantId: "lead" };
-  await using onScreen = await render(
-    <ChannelSettingsDrawer
-      space={{ ...space, rooms: [enabledRoom] }}
-      room={enabledRoom}
-      onUpdateMembers={vi.fn()}
-      onUpdateChannel={onUpdateChannel}
-      onClose={vi.fn()}
-    />,
-    { router: false },
-  );
-
-  const enabledToggle = onScreen.getByRole("switch", { name: "开启主动应答" });
-  await expect.element(enabledToggle).toHaveAttribute("aria-checked", "true");
-  await expect
-    .element(onScreen.getByRole("radio", { name: "Mira Bot" }))
-    .toHaveAttribute("aria-checked", "true");
-
-  await userEvent.click(onScreen.getByRole("radio", { name: "产品研发" }));
-  expect(onUpdateChannel).toHaveBeenCalledWith("c-growth", { autoReplyAssistantId: "dev" });
-
-  await userEvent.click(enabledToggle);
-  expect(onUpdateChannel).toHaveBeenCalledWith("c-growth", { autoReplyAssistantId: null });
-});
-
-it("disables the auto-reply switch when the channel has no assistants", async () => {
-  const emptyRoom: MxRoom = { ...room, members: [ME] };
-
-  await using screen = await render(
-    <ChannelSettingsDrawer
-      space={{ ...space, rooms: [emptyRoom] }}
-      room={emptyRoom}
       onUpdateMembers={vi.fn()}
       onUpdateChannel={vi.fn()}
       onClose={vi.fn()}
@@ -208,7 +157,9 @@ it("disables the auto-reply switch when the channel has no assistants", async ()
     { router: false },
   );
 
-  await expect.element(screen.getByRole("switch", { name: "开启主动应答" })).toBeDisabled();
+  await expect
+    .element(screen.getByRole("switch", { name: "开启主动应答" }))
+    .not.toBeInTheDocument();
 });
 
 it("shows delete channel button for custom channels with confirmation, and hides it for lobby", async () => {

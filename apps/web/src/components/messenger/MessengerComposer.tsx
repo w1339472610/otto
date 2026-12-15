@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { splitBotMentions } from "@t3tools/shared/botMentions";
 import { useGT } from "gt-react";
-import { PaperclipIcon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, PaperclipIcon, XIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import type { ChatComposerHandle } from "~/components/chat/ChatComposer";
@@ -44,6 +44,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
 import { prepareImages, sortAttachmentFiles, toFileAttachment } from "./composerInput";
+import { AssistantFace } from "./Faces";
 import { MentionPicker } from "./MentionPicker";
 import {
   MessengerPromptEditor,
@@ -51,6 +52,7 @@ import {
   type MessengerPromptEditorHandle,
 } from "./MessengerPromptEditor";
 import { useFlash } from "./messengerContext";
+import { setChannelSelectedAssistant, useMessengerUiState } from "./messengerUiStore";
 import {
   assistantOf,
   oneLine,
@@ -158,13 +160,16 @@ export function MessengerComposer(props: {
   const [files, setFiles] = useState<ComposerFileAttachment[]>([]);
   const [sending, setSending] = useState(false);
   const [fileRefs, setFileRefs] = useState<ReadonlyArray<{ path: string; name: string }>>([]);
+  const [assistantPickerOpen, setAssistantPickerOpen] = useState(false);
   const trayRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<MessengerPromptEditorHandle>(null);
+  const assistantPickerRef = useRef<HTMLDivElement>(null);
   const draftRevision = useRef(0);
   const editorWrapRef = useRef<HTMLDivElement>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
   const knownAssistants = new Set(space.assistants.map((assistant) => assistant.name));
   const composerHandleRef = useComposerHandleContext();
+  const uiState = useMessengerUiState();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
   const environmentId = props.demo === true ? null : (props.environmentId ?? null);
@@ -183,13 +188,23 @@ export function MessengerComposer(props: {
     room.kind === "channel"
       ? space.assistants.filter((assistant) => room.members.includes(assistant.id))
       : space.assistants;
+  const chiefInChannel = channelAssistants.find((assistant) => assistant.canDispatch);
+  const rememberedAssistantId = uiState.selectedChannelAssistantIds[room.id];
+  const selectedChannelAssistant =
+    room.kind === "channel" && props.thread === undefined
+      ? ((rememberedAssistantId !== undefined
+          ? channelAssistants.find((assistant) => assistant.id === rememberedAssistantId)
+          : undefined) ??
+        chiefInChannel ??
+        channelAssistants[0])
+      : undefined;
   // DM main timeline stays 1v1; DM topics can `@` any space assistant, while channels stay within their members.
   const items: ReadonlyArray<MentionItem> = [
     ...(room.kind === "channel" || props.thread !== undefined
       ? assistantMentions(channelAssistants)
       : []),
     ...sessionMentions(props.sessions),
-    ...topicMentions(spaceTasks(space)),
+    ...topicMentions(spaceTasks(space), space),
     ...fileMentions(space, room),
   ];
   const scopes: ReadonlyArray<MentionScope> = ["all", ...mentionKinds(items)];
@@ -474,7 +489,7 @@ export function MessengerComposer(props: {
 
   const send = async (options?: {
     readonly afterDictation?: boolean;
-    readonly steer?: boolean;
+    readonly queue?: boolean;
   }) => {
     if (sending || uploadsPending) return;
     if (speech.blocksSubmission && options?.afterDictation !== true) {
@@ -489,13 +504,16 @@ export function MessengerComposer(props: {
       return;
     }
     const refsPrefix = fileRefs.map((ref) => `@文件[${ref.path}]`).join(" ");
-    const body =
-      refsPrefix.length === 0
-        ? trimmed
-        : trimmed.length === 0
-          ? refsPrefix
-          : `${refsPrefix} ${trimmed}`;
+    const hasManualAssistantMention = splitBotMentions(trimmed).some(
+      (part) => part.type === "name" && knownAssistants.has(part.name),
+    );
+    const mentionPrefix =
+      selectedChannelAssistant !== undefined && !hasManualAssistantMention
+        ? `@${selectedChannelAssistant.name}`
+        : "";
+    const body = [mentionPrefix, refsPrefix, trimmed].filter((part) => part.length > 0).join(" ");
     clearMention();
+    setAssistantPickerOpen(false);
     let carried: ReadonlyArray<MxOutgoingAttachment>;
     if (environmentId !== null) {
       const uploaded = getUploadedAttachments({ environmentId, images: staged });
@@ -524,7 +542,7 @@ export function MessengerComposer(props: {
           body,
           props.thread,
           carried.length > 0 ? carried : undefined,
-          ...(props.sessionBusy === true && options?.steer === true ? ["steer" as const] : []),
+          ...(props.sessionBusy === true && options?.queue === true ? ["queue" as const] : []),
         ),
       ).catch((error: unknown) =>
         error instanceof Error ? error.message : "发送失败，请稍后再试。",
@@ -606,26 +624,40 @@ export function MessengerComposer(props: {
     return false;
   };
 
-  const autoReplyAssistant =
-    room.kind === "channel" &&
-    room.autoReplyAssistantId !== undefined &&
-    room.members.includes(room.autoReplyAssistantId)
-      ? assistantOf(space, room.autoReplyAssistantId)
-      : undefined;
   const placeholder =
     props.thread !== undefined
       ? props.topicRecipient === undefined
         ? gt`Reply in this topic…`
         : gt`Keep going, ${{ assistant: props.topicRecipient }} will receive it…`
-      : room.kind === "channel"
-        ? autoReplyAssistant !== undefined
-          ? `发消息到 ${room.title}，${autoReplyAssistant.name} 会自动应答`
-          : `发消息到 ${room.title}，@ 助手让它接活`
-        : `发消息到 ${room.title}`;
+      : `发消息到 ${room.title}`;
   const canSubmit =
     !sending &&
     !uploadsPending &&
     (speech.blocksSubmission || text.trim() !== "" || staged.length > 0 || fileRefs.length > 0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the assistant popover on outside click or Escape
+  useEffect(() => {
+    if (!assistantPickerOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        assistantPickerRef.current !== null &&
+        !assistantPickerRef.current.contains(event.target as Node)
+      ) {
+        setAssistantPickerOpen(false);
+      }
+    };
+    const onKeyDownGlobal = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setAssistantPickerOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDownGlobal);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDownGlobal);
+    };
+  }, [assistantPickerOpen]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes composer tray DOM size to keep --mx-composer-height synced on the parent container
   useEffect(() => {
@@ -805,7 +837,7 @@ export function MessengerComposer(props: {
                 onTextChange={handleTextChange}
                 onMentionChange={(next) => syncMention(next, false)}
                 onKeyDown={onKeyDown}
-                onSend={(steer) => void send(steer ? { steer: true } : undefined)}
+                onSend={(queue) => void send(queue ? { queue: true } : undefined)}
                 onPasteFiles={(pasted) => void takeFiles(pasted)}
                 onDropFiles={(dropped) => void takeFiles(dropped)}
                 onFocus={() => {
@@ -840,6 +872,73 @@ export function MessengerComposer(props: {
               >
                 <PaperclipIcon className="translate-y-px" />
               </Button>
+              {selectedChannelAssistant !== undefined && (
+                <div className="mx-composer-assistant-wrap" ref={assistantPickerRef}>
+                  <button
+                    type="button"
+                    className="mx-composer-assistant-btn"
+                    aria-label="选择应答助手"
+                    aria-haspopup="listbox"
+                    aria-expanded={assistantPickerOpen}
+                    data-open={assistantPickerOpen || undefined}
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={() => setAssistantPickerOpen((current) => !current)}
+                  >
+                    <AssistantFace assistant={selectedChannelAssistant} size={18} />
+                    <span className="mx-composer-assistant-name">
+                      {selectedChannelAssistant.name}
+                    </span>
+                    <ChevronDownIcon className="mx-composer-assistant-chevron" aria-hidden="true" />
+                  </button>
+                  {assistantPickerOpen && (
+                    <div
+                      className="mx-composer-assistant-pop"
+                      role="listbox"
+                      aria-label="选择应答助手"
+                      onMouseDown={(event) => event.preventDefault()}
+                    >
+                      <div className="mx-composer-assistant-head">
+                        <span>应答助手</span>
+                        <span>频道内 {channelAssistants.length} 位</span>
+                      </div>
+                      <div className="mx-composer-assistant-list">
+                        {channelAssistants.map((assistant) => {
+                          const selected = assistant.id === selectedChannelAssistant.id;
+                          return (
+                            <button
+                              key={assistant.id}
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              className="mx-composer-assistant-opt"
+                              data-selected={selected || undefined}
+                              onClick={() => {
+                                setChannelSelectedAssistant(room.id, assistant.id);
+                                setAssistantPickerOpen(false);
+                                editorRef.current?.focus();
+                              }}
+                            >
+                              <AssistantFace assistant={assistant} size={22} />
+                              <span className="mx-composer-assistant-opt-info">
+                                <span className="mx-composer-assistant-opt-name">
+                                  {assistant.name}
+                                </span>
+                                {assistant.canDispatch && (
+                                  <span className="mx-composer-assistant-opt-badge">默认</span>
+                                )}
+                              </span>
+                              <CheckIcon
+                                className="mx-composer-assistant-opt-check"
+                                aria-hidden="true"
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="ms-auto flex items-center gap-1">
                 {speech.state.phase !== "idle" ? (
                   <ComposerSpeechRecordingPill
@@ -889,11 +988,11 @@ export function MessengerComposer(props: {
                   )}
                   aria-label="发送"
                   {...(props.sessionBusy === true
-                    ? { "data-tip": gt`Send (⌘↵ / Ctrl+↵ to steer)`, "data-tip-pos": "below" }
+                    ? { "data-tip": gt`Send (⌘↵ / Ctrl+↵ to queue)`, "data-tip-pos": "below" }
                     : {})}
                   disabled={!canSubmit}
                   onClick={(event) =>
-                    void send(event.metaKey || event.ctrlKey ? { steer: true } : undefined)
+                    void send(event.metaKey || event.ctrlKey ? { queue: true } : undefined)
                   }
                 >
                   {stageBackdropVariant ? (

@@ -597,7 +597,7 @@ export function MessengerPromptEditor({
   readonly onTextChange: (text: string, mention: ActiveEditorMention | null) => void;
   readonly onMentionChange: (mention: ActiveEditorMention | null) => void;
   readonly onKeyDown: (event: KeyboardEvent, mention: ActiveEditorMention | null) => boolean;
-  readonly onSend: (steer?: boolean) => void;
+  readonly onSend: (queue?: boolean) => void;
   readonly onPasteFiles: (files: ReadonlyArray<File>) => void;
   readonly onDropFiles: (files: ReadonlyArray<File>) => void;
   readonly onFocus: () => void;

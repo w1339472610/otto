@@ -249,6 +249,11 @@ const make = Effect.fn("PluginService.make")(function* () {
     const nextPlugins = { ...file.plugins };
     let changed = false;
     const now = nowIsoString();
+    for (const [pluginId, record] of Object.entries(nextPlugins)) {
+      if (record.source.kind !== "bundled" || BUNDLED_PLUGIN_MAP.has(pluginId)) continue;
+      delete nextPlugins[pluginId];
+      changed = true;
+    }
     for (const bundled of BUNDLED_PLUGINS) {
       if (!nextPlugins[bundled.manifest.id]) {
         const digest = computeCapabilitiesDigest(bundled.manifest);

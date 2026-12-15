@@ -12,6 +12,7 @@ import * as PluginService from "./PluginService.ts";
 
 function runWithTestPluginService<A, E>(
   run: (service: PluginService.PluginServiceShape) => Effect.Effect<A, E>,
+  prepare?: (stateDir: string) => Promise<void>,
 ) {
   return Effect.acquireUseRelease(
     Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "trima-plugins-test-"))),
@@ -23,6 +24,7 @@ function runWithTestPluginService<A, E>(
         Layer.provide(NodeServices.layer),
       );
       return Effect.gen(function* () {
+        if (prepare) yield* Effect.promise(() => prepare(tempDir));
         const service = yield* PluginService.PluginService;
         return yield* run(service);
       }).pipe(Effect.scoped, Effect.provide(testLayer));
@@ -32,95 +34,32 @@ function runWithTestPluginService<A, E>(
 }
 
 describe("PluginService", () => {
-  it.effect("lists bundled plugins and executes quick-notes declarative UI & actions", () =>
-    runWithTestPluginService((service) =>
-      Effect.gen(function* () {
-        const listed = yield* service.list();
-        expect(listed.plugins.map((p) => p.id).toSorted()).toEqual([
-          "trima.quick-notes",
-          "trima.workspace-overview",
-        ]);
-
-        const added = yield* service.invokeAction({
-          pluginId: "trima.quick-notes",
-          targetKind: "sidebarSection",
-          targetId: "notes",
-          actionId: "notes.add",
-          payload: { value: "Ship plugin system" },
-        });
-        expect(added.ok).toBe(true);
-        expect(added.snapshot?.badge).toBe(1);
-
-        const pinned = yield* service.invokeAction({
-          pluginId: "trima.quick-notes",
-          targetKind: "sidebarSection",
-          targetId: "notes",
-          actionId: "notes.pinThread",
-          payload: { threadId: "t-1", title: "Review PR #42" },
-        });
-        expect(pinned.snapshot?.badge).toBe(2);
-
-        const snapshot = yield* service.getUiSnapshot({
-          pluginId: "trima.quick-notes",
-          targetKind: "sidebarSection",
-          targetId: "notes",
-        });
-        expect(snapshot.badge).toBe(2);
-      }),
-    ),
-  );
-
-  it.effect("exposes and executes plugin agent tools and webhooks", () =>
-    runWithTestPluginService((service) =>
-      Effect.gen(function* () {
-        const tools = yield* service.listAgentTools();
-        expect(tools.map((t) => t.tool.name)).toContain("quick_notes_add");
-        expect(tools.map((t) => t.tool.name)).toContain("quick_notes_list");
-
-        const toolResult = yield* service.invokeAgentTool({
-          pluginId: "trima.quick-notes",
-          toolName: "quick_notes_add",
-          args: { text: "Added by agent" },
-        });
-        expect((toolResult as { ok: boolean }).ok).toBe(true);
-
-        const webhookRes = yield* service.handleWebhook({
-          pluginId: "trima.quick-notes",
-          path: "ingest",
-          method: "POST",
-          body: { text: "Added by webhook" },
-        });
-        expect(webhookRes.status).toBe(200);
-
-        const listResult = (yield* service.invokeAgentTool({
-          pluginId: "trima.quick-notes",
-          toolName: "quick_notes_list",
-          args: {},
-        })) as { notes: Array<{ text: string }> };
-        expect(listResult.notes.map((n) => n.text)).toEqual(["Added by webhook", "Added by agent"]);
-      }),
-    ),
-  );
-
-  it.effect("persists plugin settings and serves sandboxed HTML assets safely", () =>
-    runWithTestPluginService((service) =>
-      Effect.gen(function* () {
-        const updated = yield* service.setSetting({
-          pluginId: "trima.quick-notes",
-          key: "placeholder",
-          value: "Write a thought...",
-        });
-        expect(updated.values.placeholder).toBe("Write a thought...");
-
-        const asset = yield* service.readAsset("trima.workspace-overview", "overview.html");
-        expect(asset.contentType).toContain("text/html");
-        expect(asset.csp).toContain("connect-src 'none'");
-
-        const escaped = yield* service
-          .readAsset("trima.workspace-overview", "../secret.txt")
-          .pipe(Effect.flip);
-        expect(escaped.reason).toBe("invalid-source");
-      }),
+  it.effect("removes retired bundled plugins from the registry", () =>
+    runWithTestPluginService(
+      (service) =>
+        Effect.gen(function* () {
+          const listed = yield* service.list();
+          expect(listed.plugins).toEqual([]);
+        }),
+      async (stateDir) => {
+        const pluginsDir = NodePath.join(stateDir, "plugins");
+        await NodeFSP.mkdir(pluginsDir, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(pluginsDir, "registry.json"),
+          JSON.stringify({
+            version: 1,
+            plugins: {
+              "trima.quick-notes": {
+                id: "trima.quick-notes",
+                source: { kind: "bundled" },
+                enabled: true,
+                installedAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+              },
+            },
+          }),
+        );
+      },
     ),
   );
 

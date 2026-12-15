@@ -2,6 +2,7 @@ import {
   ME,
   TASK_WORDS,
   oneLine,
+  resolveTopicState,
   threadReplies,
   type MxMessage,
   type MxSpace,
@@ -98,30 +99,29 @@ function quotedSeqsOf(message: MxMessage | undefined): ReadonlyArray<number> {
 }
 
 function resolveTaskStatus(
+  space: MxSpace,
+  roomId: string,
+  recordSeq: number,
   task: MxTask,
   dispatchMessage: MxMessage,
   replies: ReadonlyArray<MxMessage>,
   reports: ReadonlyArray<MxMessage>,
-): TimelineTopicStatus {
-  if (task.archived === true) return "done";
-  if (
-    task.status === "waiting" ||
-    messageHasWaitingSignal(dispatchMessage) ||
-    replies.some(messageHasWaitingSignal) ||
-    reports.some(messageHasWaitingSignal)
-  ) {
-    return "waiting";
+): { readonly status: TimelineTopicStatus; readonly isArchived: boolean } {
+  const topicState = resolveTopicState(space, roomId, recordSeq, {
+    root: dispatchMessage,
+    replies,
+    tasks: [task],
+  });
+  if (topicState.archived) {
+    return { status: "done", isArchived: true };
   }
-  if (
-    task.status === "running" ||
-    task.status === "queued" ||
-    task.status === "waiting_dependency" ||
-    dispatchMessage.state === "working" ||
-    replies.some((reply) => reply.state === "working")
-  ) {
-    return "progress";
+  if (topicState.status === "waiting" || reports.some(messageHasWaitingSignal)) {
+    return { status: "waiting", isArchived: false };
   }
-  return "done";
+  if (topicState.live || dispatchMessage.state === "working") {
+    return { status: "progress", isArchived: false };
+  }
+  return { status: "done", isArchived: false };
 }
 
 function collectOrderedActors(
@@ -248,7 +248,15 @@ export function buildChannelTimeline(space: MxSpace, roomId: string): ReadonlyAr
     }
 
     const steps = [...stepMap.values()].toSorted((left, right) => right.seq - left.seq);
-    const status = resolveTaskStatus(task, dispatchMsg, replies, reports);
+    const { status, isArchived } = resolveTaskStatus(
+      space,
+      roomId,
+      recordSeq,
+      task,
+      dispatchMsg,
+      replies,
+      reports,
+    );
     const latestStep = steps[0]!;
     const originSeq = requestMsg !== undefined ? Math.min(requestMsg.seq, recordSeq) : recordSeq;
 
@@ -287,7 +295,7 @@ export function buildChannelTimeline(space: MxSpace, roomId: string): ReadonlyAr
       latestAt: latestStep.at,
       status,
       isFailed: task.status === "failed",
-      isArchived: task.archived === true,
+      isArchived,
       title: truncateText(task.title || oneLine(dispatchMsg.text) || `话题 #${recordSeq}`, 60),
       summary: truncateText(summary, 200),
       actors,

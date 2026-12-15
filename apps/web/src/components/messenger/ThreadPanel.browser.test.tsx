@@ -90,7 +90,7 @@ it("places task title, model, folder, and handoff inside the brief card and supp
   };
 
   await using screen = await render(
-    <div className="mx-root" style={{ width: 420, height: 600 }}>
+    <div className="mx-root" style={{ width: 640, height: 600 }}>
       <ThreadPanel
         space={space}
         room={ROOM}
@@ -347,10 +347,79 @@ it("stitches a multi-message quote chain in QuoteChainPanel and sends main-flow 
   await userEvent.keyboard("把测试结果也贴出来{Enter}");
   expect(send).toHaveBeenCalledWith(
     ROOM.id,
-    "把测试结果也贴出来",
+    "@主管 把测试结果也贴出来",
     undefined,
     undefined,
     undefined,
     step2.seq,
   );
+});
+
+it("hides the reopen/archive action while an assistant is actively replying in a finished/archived task topic", async () => {
+  const actions = makeActions();
+  const root: MxMessage = {
+    seq: 10,
+    roomId: ROOM.id,
+    by: "lead",
+    at: 1_000,
+    text: "已派开发助手录制演示。",
+    kind: "answer",
+  };
+  const taskMessage: MxMessage = {
+    seq: 11,
+    roomId: ROOM.id,
+    by: "coder",
+    at: 2_000,
+    text: "环境就绪，请补登账号。",
+    kind: "dispatch",
+    thread: 10,
+    task: {
+      id: "t-archived-live",
+      title: "录制 E2E 操作演示",
+      requesterId: "lead",
+      doerId: "coder",
+      roomId: ROOM.id,
+      status: "done",
+      archived: true,
+      brief: "录制操作演示",
+      startedAt: 1_000,
+      endedAt: 2_000,
+      recordSeq: 10,
+    },
+  };
+  const liveLeadReply: MxMessage = {
+    seq: 12,
+    roomId: ROOM.id,
+    by: "lead",
+    at: 3_000,
+    text: "",
+    kind: "answer",
+    thread: 10,
+    state: "working",
+  };
+  const space: MxSpace = {
+    now: 4_000,
+    assistants: [LEAD, CODER],
+    rooms: [ROOM],
+    messages: [root, taskMessage, liveLeadReply],
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 420, height: 600 }}>
+      <ThreadPanel
+        space={space}
+        room={ROOM}
+        sessions={[]}
+        root={root}
+        now={4_000}
+        userName="你"
+        actions={actions}
+      />
+    </div>,
+    { router: false },
+  );
+
+  await expect.element(screen.getByRole("img", { name: "进行中" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "重新打开" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "收尾" }).query()).toBeNull();
 });

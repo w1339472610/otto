@@ -105,6 +105,17 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     fallbackSelection?.instanceId,
     fallbackSelection?.model,
   );
+  const mixedBackground = useScopedSettingsMixed(["backgroundModelSelection"]);
+  const backgroundSelection = settings.backgroundModelSelection ?? selection;
+  const backgroundEntry = entries.find(
+    (entry) => entry.instanceId === backgroundSelection?.instanceId,
+  );
+  const backgroundModelOptions = getCustomModelOptionsByInstance(
+    settings,
+    providers,
+    backgroundSelection?.instanceId,
+    backgroundSelection?.model,
+  );
   const mixedPermissions = useScopedSettingsMixed(["defaultRuntimeMode"]);
   const PermissionIcon = runtimeModeConfig[settings.defaultRuntimeMode].icon;
   const mixedWorkspace = useScopedSettingsMixed(["defaultThreadEnvMode"]);
@@ -348,6 +359,87 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     />
   ) : null;
 
+  const backgroundRow = !isProjectScope ? (
+    <SettingsRow
+      serverScoped
+      settingKeys={["backgroundModelSelection"]}
+      mixed={mixedBackground}
+      {...searchableSetting("background-model")}
+      description={gt`Default model for background tasks (such as memory tidying and routines) when no task-specific model is set.`}
+      resetAction={
+        mixedBackground || settings.backgroundModelSelection !== null ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset background model to default`}
+            onClick={() => updateSettings({ backgroundModelSelection: null })}
+          />
+        ) : null
+      }
+      control={
+        backgroundSelection ? (
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+            <ProviderModelPicker
+              environmentId={representative?.environmentId ?? null}
+              activeInstanceId={backgroundSelection.instanceId}
+              model={backgroundSelection.model}
+              lockedProvider={null}
+              instanceEntries={entries}
+              modelOptionsByInstance={backgroundModelOptions}
+              triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+              triggerAriaLabel={gt`Background model`}
+              {...(mixedBackground
+                ? { triggerLabel: gt({ context: "values differ across targets" })`Mixed` }
+                : settings.backgroundModelSelection === null
+                  ? { triggerLabel: gt({ context: "no background model" })`None` }
+                  : {})}
+              getModelDisabledReason={modelDisabledReason}
+              onInstanceModelChange={(instanceId, model) => {
+                const reason = modelDisabledReason(instanceId, model);
+                if (reason) {
+                  toastManager.add({
+                    type: "error",
+                    title: gt`Background model not saved`,
+                    description: reason,
+                  });
+                  return;
+                }
+                updateSettings({
+                  backgroundModelSelection: pickModelSelection(
+                    mixedBackground ? null : settings.backgroundModelSelection,
+                    instanceId,
+                    model,
+                  ),
+                });
+              }}
+            />
+            {settings.backgroundModelSelection !== null && backgroundEntry && !mixedBackground ? (
+              <TraitsPicker
+                provider={backgroundEntry.driverKind}
+                models={backgroundEntry.models}
+                model={backgroundSelection.model}
+                modelOptions={backgroundSelection.options ?? []}
+                allowPromptInjectedEffort={false}
+                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                onModelOptionsChange={(options) =>
+                  updateSettings({
+                    backgroundModelSelection: createModelSelection(
+                      backgroundSelection.instanceId,
+                      backgroundSelection.model,
+                      options,
+                    ),
+                  })
+                }
+              />
+            ) : null}
+          </div>
+        ) : (
+          <span className="text-sm text-muted-foreground">
+            <T>No providers available</T>
+          </span>
+        )
+      }
+    />
+  ) : null;
+
   return (
     <SettingsSection
       id={category === "source-control" ? "source-control-defaults" : "project-defaults"}
@@ -363,6 +455,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
         <>
           {modelRow}
           {fallbackRow}
+          {backgroundRow}
           <SettingsRow
             serverScoped
             settingKeys={["defaultRuntimeMode"]}

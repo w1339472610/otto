@@ -113,7 +113,7 @@ const [group] = buildSidebarProjectSnapshots({
 it("shows Boring sidebar device preferences read-only while a project is selected", async () => {
   await ensureClientSettingsHydrated();
   await persistClientSettingsPatch(
-    { boringSidebarEnabled: true, boringSidebarMultilineRows: false, connectedAppsEnabled: true },
+    { boringSidebarEnabled: true, boringSidebarMultilineRows: false },
     async () => {},
   );
   await using screen = await render(
@@ -123,11 +123,10 @@ it("shows Boring sidebar device preferences read-only while a project is selecte
     { router: "/settings/labs" },
   );
 
-  for (const name of [
-    "Boring sidebar (group by project)",
-    "Two-line folder rows",
-    "Connected apps",
-  ]) {
+  for (const name of ["Boring sidebar (group by project)", "Two-line folder rows"]) {
     expect(screen.getByRole("switch", { name }).element().closest("[inert]")).not.toBeNull();
   }
+  await expect
+    .element(screen.getByRole("switch", { name: "Connected apps" }))
+    .not.toBeInTheDocument();
 });

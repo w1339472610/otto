@@ -55,7 +55,7 @@ export function SidebarNavigationSettings() {
             type="button"
             size="xs"
             variant="outline"
-            onClick={() => void navigate({ to: "/plugins" })}
+            onClick={() => void navigate({ to: "/settings/plugins", replace: true })}
           >
             <PuzzleIcon className="size-3.5" />
             <span>

@@ -51,6 +51,7 @@ import {
 import { ProjectService } from "../project/ProjectService.ts";
 import { DocumentText } from "../provider/DocumentText.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import {
   Bot,
   layer as botLayer,
@@ -308,11 +309,11 @@ it("tells a dispatcher who it can hand work to, by name and id", () => {
   expect(botSystemInstructions(false)).toContain("用户能直接看到");
   expect(botSystemInstructions(false)).not.toContain("当成协作的理由");
   expect(botSystemInstructions(false)).not.toContain("默认；协作模式下");
-  expect(botSystemInstructions(true)).toContain("`mode` 默认选 `handoff`");
+  expect(botSystemInstructions(true)).toContain("直接在回复正文里 `@助手名` 说明下一步要求");
   expect(botSystemInstructions(true)).toContain("会自动作为新消息发回主线汇报");
   expect(botSystemInstructions(true)).toContain("memory_add");
-  expect(Buffer.byteLength(botSystemInstructions(false), "utf8")).toBeLessThan(4_000);
-  expect(Buffer.byteLength(botSystemInstructions(true), "utf8")).toBeLessThan(4_000);
+  expect(Buffer.byteLength(botSystemInstructions(false), "utf8")).toBeLessThan(4_500);
+  expect(Buffer.byteLength(botSystemInstructions(true), "utf8")).toBeLessThan(4_500);
   expect(persona({ assistant: dev, assistants: [lead, dev], channelName: "大厅" })).toContain(
     "Trima 助手记忆：已开启（当前为空",
   );
@@ -557,6 +558,30 @@ it("names what a message attached wherever its words are repeated to an assistan
   expect(formatMarkdownMirrorLine(shot, "你").line).toBe(
     "- 00:00 **你** [附件:截图1.png]: 这里报错了 <!-- #5 -->",
   );
+});
+
+it("keeps multiline quoted messages inside a single blockquote line", () => {
+  const multilineQuoted = carrying(
+    286,
+    [],
+    "小游戏网页已经派给开发助手了。\n\n目前要求是：单文件 game.html。\n\n刚才我检查了一下，还没生成。",
+  );
+  const message = carrying(306, [], "@电脑管家 你好");
+  const prompt = messageTurnPrompt({
+    assistant: dev,
+    assistants: [lead, dev],
+    channelName: "主管",
+    channelKind: "dm",
+    earlier: [],
+    message,
+    quoted: multilineQuoted,
+  });
+  const [quoteLine, blankLine, bodyLine] = prompt.split("\n");
+  expect(quoteLine).toBe(
+    "> 引用 用户 #286：小游戏网页已经派给开发助手了。 目前要求是：单文件 game.html。 刚才我检查了一下，还没生成。",
+  );
+  expect(blankLine).toBe("");
+  expect(bodyLine).toBe("@电脑管家 你好");
 });
 
 it("carries each upload of a turn once and swaps in the thread's copies", () => {
@@ -1204,13 +1229,14 @@ it.effect.each(["ordinary", "task"] as const)(
           thread = task.recordSeq;
         }
 
-        const send = (text: string, clientRef?: string) =>
+        const send = (text: string, clientRef?: string, delivery: "queue" | "steer" = "queue") =>
           bot.command({
             type: "postMessage",
             channelId: "general",
             thread,
             text,
             ...(clientRef === undefined ? {} : { clientRef }),
+            delivery,
           });
         yield* send(kind === "ordinary" ? "@dev 第一条追问" : "第一条追问");
         const first = yield* Queue.take(sends);
@@ -1222,9 +1248,9 @@ it.effect.each(["ordinary", "task"] as const)(
         const firstCard = firstLive.messages.find(
           (message) => message.thread === thread && message.card?.startedAt !== undefined,
         )!;
-        yield* send("第二条追问", "second");
-        yield* send("第二条追问", "second");
-        const pending = yield* send("第三条追问");
+        yield* send("第二条追问", "second", "queue");
+        yield* send("第二条追问", "second", "queue");
+        const pending = yield* send("第三条追问", undefined, "queue");
         const queued = pending.messages.filter(
           (message) => message.thread === thread && message.card?.queued === true,
         );
@@ -1384,6 +1410,7 @@ it.effect(
           channelId: "general",
           thread,
           text: "先排队再插队",
+          delivery: "queue",
         });
         const queuedCard = queuedSnap.messages.find(
           (message) => message.thread === thread && message.card?.queued === true,
@@ -2067,6 +2094,109 @@ it.effect("tidies assistant memory silently without posting a DM message", () =>
       expect(snap.messages.filter((message) => message.channelId === "dm-lead")).toEqual([]);
     }).pipe(Effect.provide(layer));
   });
+});
+
+it.effect("uses the assistant or global background model for memory tidying", () => {
+  const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+  const globalBackgroundSelection = {
+    instanceId: ProviderInstanceId.make("replay"),
+    model: "global-background",
+  };
+  const tidySelection = {
+    instanceId: ProviderInstanceId.make("replay"),
+    model: "assistant-tidy",
+  };
+  const launched = new Map<ThreadId, ModelSelection | undefined>();
+  const tidyLaunchHolder: { queue: Queue.Queue<ThreadId> | null } = { queue: null };
+  const tidyRaw =
+    "# Memory\n\nOne line per fact, newest first.\n\n" +
+    ["旧经验 1", "旧经验 2", "旧经验 3", "旧经验 4"]
+      .map((text) => `- 2026-12-10 Lesson: ${text}`)
+      .join("\n") +
+    "\n";
+  const layer = makeBotTestLayer(events, {
+    onLaunch: ({ modelSelection, threadId }) => {
+      launched.set(threadId, modelSelection);
+      if (threadId.includes("bot:memory-tidy:lead:") && tidyLaunchHolder.queue !== null) {
+        Queue.offerUnsafe(tidyLaunchHolder.queue, threadId);
+      }
+    },
+    getThreadRecords: () =>
+      Effect.succeed({
+        turnItems: [],
+      } as unknown as OrchestrationV2ThreadProjection),
+  });
+  return Effect.gen(function* () {
+    const tidyLaunches = yield* Queue.unbounded<ThreadId>();
+    tidyLaunchHolder.queue = tidyLaunches;
+    const bot = yield* Bot;
+    yield* bot.command({ type: "saveNotes", assistantId: "lead", raw: tidyRaw });
+    const leadAssistant = (yield* bot.snapshot).assistants.find(
+      (assistant) => assistant.id === "lead",
+    )!;
+    yield* bot.command({
+      type: "saveAssistant",
+      assistant: { ...leadAssistant, memoryTidyModel: tidySelection },
+    });
+    yield* bot.command({ type: "tidyMemory", assistantId: "lead" });
+    yield* Effect.yieldNow;
+    const tidyThread = yield* Queue.take(tidyLaunches);
+    expect(launched.get(tidyThread)).toEqual(tidySelection);
+  }).pipe(
+    Effect.provide(
+      layer.pipe(
+        Layer.provideMerge(
+          ServerSettings.layerTest({ backgroundModelSelection: globalBackgroundSelection }),
+        ),
+      ),
+    ),
+  );
+});
+
+it.effect("uses the global background model for memory tidying by default", () => {
+  const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+  const globalBackgroundSelection = {
+    instanceId: ProviderInstanceId.make("replay"),
+    model: "global-background",
+  };
+  const launched = new Map<ThreadId, ModelSelection | undefined>();
+  const tidyLaunchHolder: { queue: Queue.Queue<ThreadId> | null } = { queue: null };
+  const tidyRaw =
+    "# Memory\n\nOne line per fact, newest first.\n\n" +
+    ["旧经验 1", "旧经验 2", "旧经验 3", "旧经验 4"]
+      .map((text) => `- 2026-12-10 Lesson: ${text}`)
+      .join("\n") +
+    "\n";
+  const layer = makeBotTestLayer(events, {
+    onLaunch: ({ modelSelection, threadId }) => {
+      launched.set(threadId, modelSelection);
+      if (threadId.includes("bot:memory-tidy:lead:") && tidyLaunchHolder.queue !== null) {
+        Queue.offerUnsafe(tidyLaunchHolder.queue, threadId);
+      }
+    },
+    getThreadRecords: () =>
+      Effect.succeed({
+        turnItems: [],
+      } as unknown as OrchestrationV2ThreadProjection),
+  });
+  return Effect.gen(function* () {
+    const tidyLaunches = yield* Queue.unbounded<ThreadId>();
+    tidyLaunchHolder.queue = tidyLaunches;
+    const bot = yield* Bot;
+    yield* bot.command({ type: "saveNotes", assistantId: "lead", raw: tidyRaw });
+    yield* bot.command({ type: "tidyMemory", assistantId: "lead" });
+    yield* Effect.yieldNow;
+    const tidyThread = yield* Queue.take(tidyLaunches);
+    expect(launched.get(tidyThread)).toEqual(globalBackgroundSelection);
+  }).pipe(
+    Effect.provide(
+      layer.pipe(
+        Layer.provideMerge(
+          ServerSettings.layerTest({ backgroundModelSelection: globalBackgroundSelection }),
+        ),
+      ),
+    ),
+  );
 });
 
 it("resolves cross-channel task-report replyTo to the target channel's recordSeq", () => {
@@ -3740,7 +3870,7 @@ it.effect(
   },
 );
 
-it.effect(
+it.live(
   "coalesces parallel task completions into one supervisor wake-up and drops [silent] wake cards",
   () => {
     const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
@@ -3849,8 +3979,8 @@ it.effect(
         ),
       );
       yield* Effect.yieldNow;
-      yield* TestClock.adjust("300 millis");
-
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- the behavior under test is the 250ms wall-clock coalescing window.
+      yield* Effect.sleep("300 millis");
       yield* Stream.runHead(
         bot.streamChanges.pipe(
           Stream.filter(
@@ -4372,27 +4502,16 @@ it.effect(
       expect(taskB.dependsOn).toEqual([taskA.id]);
       expect(taskB.threadId).toBeNull();
 
-      // 3. Nested dispatch from inside taskA: handoff is refused for non-dispatching doer, collaborate succeeds.
-      const refusedNested = yield* bot.startTask(taskA.threadId!, {
-        assistant: "qa",
-        title: "越权移交",
-        brief: "尝试移交",
-        say: "移交",
-        mode: "handoff",
-      });
-      expect(refusedNested).toContain("需要派活权限");
-
-      const nestedOk = yield* bot.startTask(taskA.threadId!, {
+      // 3. Inside an existing matter/task topic, chat_start_task is refused in favor of @mention handoff.
+      const refusedInTask = yield* bot.startTask(taskA.threadId!, {
         assistant: "qa",
         title: "查测试账号",
         brief: "提供一个 OAuth 测试账号",
         say: "请测试协助提供账号",
         mode: "collaborate",
       });
-      expect(nestedOk).toContain("嵌套协作任务");
-      const snapNested = yield* bot.snapshot;
-      const childTask = snapNested.tasks.find((t) => t.title === "查测试账号")!;
-      expect(childTask.parentTaskId).toBe(taskA.id);
+      expect(refusedInTask).toContain("不要通过 chat_start_task 新建事项");
+      expect(refusedInTask).toContain("@目标助手");
 
       // Interim report from taskA wakes requester while running.
       const reportRes = yield* bot.reportTask(taskA.threadId!, "已接单，正在实现回调校验");
@@ -4701,6 +4820,7 @@ it.effect(
         (b) => b.channelId === lobby.id && b.assistantId === supervisor.id,
       )!;
       const leadThread = leadBinding1.threadId;
+      botOriginsByThread.delete(leadThread);
       expect(leadBinding1.lastSeenSeq).toBe(msg1.seq);
       expect(leadBinding1.personaFingerprint).toBeTruthy();
 
@@ -4719,9 +4839,7 @@ it.effect(
       expect(firstPrompts).toHaveLength(1);
       expect(firstPrompts[0]).not.toContain(`你是「${supervisor.name}」`);
       expect(firstPrompts[0]).not.toContain("<quoted_room_history>");
-      expect(botOriginsByThread.get(leadThread)?.personaText).toContain(
-        `你是「${supervisor.name}」`,
-      );
+      expect(botOriginsByThread.get(leadThread)?.personaText).toBeUndefined();
 
       // Turn 2: immediate follow-up with no intervening messages injects neither persona nor room history.
       yield* bot.command({
@@ -4820,6 +4938,16 @@ it.effect(
       expect(personaOriginUpdates.at(-1)).toMatchObject({
         type: "thread.bot-origin.set",
         threadId: leadThread,
+        botOrigin: {
+          channelId: lobby.id,
+          assistantId: supervisor.id,
+          kind: "channel",
+        },
+      });
+      expect(botOriginsByThread.get(leadThread)).toMatchObject({
+        channelId: lobby.id,
+        assistantId: supervisor.id,
+        kind: "channel",
       });
       expect(botOriginsByThread.get(leadThread)?.personaText).toContain("负责变更后的结论审核");
     }).pipe(
@@ -4829,7 +4957,14 @@ it.effect(
             if (command.type === "thread.bot-origin.set") {
               personaOriginUpdates.push(command);
               const origin = botOriginsByThread.get(command.threadId);
-              if (origin !== undefined) {
+              if (origin === undefined) {
+                if (command.botOrigin !== undefined) {
+                  botOriginsByThread.set(command.threadId, {
+                    ...command.botOrigin,
+                    personaText: command.personaText,
+                  });
+                }
+              } else {
                 botOriginsByThread.set(command.threadId, {
                   ...origin,
                   personaText: command.personaText,
@@ -5370,6 +5505,7 @@ it.effect(
         channelId: channel.id,
         thread: task.recordSeq,
         text: "@outsider 你也来看看",
+        delivery: "queue",
       });
       expect(
         outsiderAttempt.messages.some(
@@ -5768,6 +5904,305 @@ it.effect(
               message: { attachments: [] },
               delivery: "started",
               run,
+            } as unknown as ThreadManagementSendResult);
+          },
+          getThreadRecords: (threadId) => {
+            const ans = answersByThread.get(threadId);
+            return Effect.succeed({
+              turnItems: ans === undefined ? [] : [said(1, ans)],
+            } as unknown as OrchestrationV2ThreadProjection);
+          },
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "hands off work inside a matter via @mention without creating a new task and refuses chat_start_task from inside the matter",
+  () => {
+    const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+    const answersByThread = new Map<string, string>();
+    const promptsByThread = new Map<string, string[]>();
+
+    return Effect.gen(function* () {
+      const bot = yield* Bot;
+      const withDm = yield* bot.command({ type: "openDm", assistantId: "lead" });
+      const leadDm = withDm.channels.find((c) => c.kind === "dm" && c.assistantId === "lead")!;
+
+      yield* bot.command({
+        type: "saveAssistant",
+        assistant: {
+          id: "qa",
+          name: "测试助手",
+          job: "质量测试",
+          tagline: "负责验证与回归",
+          canDispatch: false,
+          workspaceRoot: "",
+          modelSelection: null,
+          runtimeMode: "full-access",
+        },
+      });
+
+      // 1. User talks to lead in DM; lead dispatches a handoff task to dev.
+      const afterPost = yield* bot.command({
+        type: "postMessage",
+        channelId: leadDm.id,
+        text: "做一个新年快乐网页",
+      });
+      const leadBinding = afterPost.bindings.find(
+        (b) => b.channelId === leadDm.id && b.assistantId === "lead",
+      )!;
+      answersByThread.set(leadBinding.threadId, "已安排开发助手处理。");
+
+      yield* bot.startTask(leadBinding.threadId, {
+        assistant: "dev",
+        title: "制作新年快乐网页",
+        brief: "做一个新年快乐网页，完成后请 @测试助手 验证",
+        say: "交给开发助手",
+        mode: "handoff",
+      });
+
+      const afterDispatch = yield* bot.snapshot;
+      const task = afterDispatch.tasks.find((t) => t.title === "制作新年快乐网页")!;
+      const taskThreadId = task.threadId!;
+
+      // Complete lead's dispatch turn.
+      yield* Queue.offer(events.get(ThreadId.make(leadBinding.threadId))!, {
+        sequence: 1,
+        commandId: null,
+        event: {
+          id: EventId.make("lead-dispatch-done"),
+          occurredAt: at,
+          threadId: ThreadId.make(leadBinding.threadId),
+          type: "run.updated",
+          payload: makeBotRun(
+            ThreadId.make(leadBinding.threadId),
+            MessageId.make("unused"),
+            "completed",
+          ),
+        },
+      });
+
+      // 2. Inside the matter, dev calling chat_start_task is refused.
+      const refusedFromDoer = yield* bot.startTask(taskThreadId, {
+        assistant: "qa",
+        title: "不要新建事项",
+        brief: "验证网页",
+        say: "交给测试",
+        mode: "handoff",
+      });
+      expect(refusedFromDoer).toContain("不要通过 chat_start_task 新建事项");
+
+      // 3. Dev completes its turn and @mentions 测试助手 to push the matter forward.
+      answersByThread.set(taskThreadId, "网页已写好，@测试助手 请帮忙验证一下页面效果。");
+      yield* Queue.offer(events.get(ThreadId.make(taskThreadId))!, {
+        sequence: 1,
+        commandId: null,
+        event: {
+          id: EventId.make("dev-done-1"),
+          occurredAt: at,
+          threadId: ThreadId.make(taskThreadId),
+          type: "run.updated",
+          payload: makeBotRun(ThreadId.make(taskThreadId), MessageId.make("unused"), "completed"),
+        },
+      });
+
+      const waitSnapshot = (predicate: (s: typeof afterPost) => boolean) =>
+        Stream.concat(Stream.fromEffect(bot.snapshot), bot.streamChanges).pipe(
+          Stream.filter(predicate),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+
+      // QA should automatically get a topic binding inside the SAME matter without creating a new task.
+      const afterQaStarted = yield* waitSnapshot((s) =>
+        s.bindings.some(
+          (b) => b.channelId === leadDm.id && b.assistantId === "qa" && b.thread === task.recordSeq,
+        ),
+      );
+      expect(afterQaStarted.tasks).toHaveLength(1);
+      expect(afterQaStarted.tasks[0]!.archived).not.toBe(true);
+      const qaTopicBinding = afterQaStarted.bindings.find(
+        (b) => b.channelId === leadDm.id && b.assistantId === "qa" && b.thread === task.recordSeq,
+      )!;
+      expect(qaTopicBinding.threadId).not.toBe(taskThreadId);
+
+      // 4. Guest bot (qa) calling chat_start_task from inside the matter is also refused.
+      const refusedFromGuest = yield* bot.startTask(qaTopicBinding.threadId, {
+        assistant: "dev",
+        title: "不要新建事项2",
+        brief: "修复按钮",
+        say: "交给开发",
+      });
+      expect(refusedFromGuest).toContain("不要通过 chat_start_task 新建事项");
+
+      // 5. QA finishes its turn and @mentions 开发助手 back inside the same matter.
+      answersByThread.set(qaTopicBinding.threadId, "验证发现按钮偏移，@开发助手 请修复一下。");
+      yield* Queue.offer(events.get(ThreadId.make(qaTopicBinding.threadId))!, {
+        sequence: 1,
+        commandId: null,
+        event: {
+          id: EventId.make("qa-done-1"),
+          occurredAt: at,
+          threadId: ThreadId.make(qaTopicBinding.threadId),
+          type: "run.updated",
+          payload: makeBotRun(
+            ThreadId.make(qaTopicBinding.threadId),
+            MessageId.make("unused"),
+            "completed",
+          ),
+        },
+      });
+
+      // Dev should be woken in its existing taskThreadId with QA's @mention prompt.
+      yield* waitSnapshot(() => (promptsByThread.get(taskThreadId)?.length ?? 0) >= 2);
+      const devFollowUpPrompt = promptsByThread.get(taskThreadId)!.at(-1)!;
+      expect(devFollowUpPrompt).toContain("测试助手在任务「制作新年快乐网页」的话题里 @ 了你");
+      expect(devFollowUpPrompt).toContain("验证发现按钮偏移");
+
+      // Still only the single original task exists.
+      const finalSnap = yield* bot.snapshot;
+      expect(finalSnap.tasks).toHaveLength(1);
+    }).pipe(
+      Effect.provide(
+        makeBotTestLayer(events, {
+          onLaunch: ({ threadId, prompt }) => {
+            if (prompt !== undefined) {
+              const list = promptsByThread.get(threadId) ?? [];
+              list.push(prompt);
+              promptsByThread.set(threadId, list);
+            }
+          },
+          sendToThread: ({ threadId, messageId, text }) => {
+            const list = promptsByThread.get(threadId) ?? [];
+            list.push(text);
+            promptsByThread.set(threadId, list);
+            return Effect.succeed({
+              message: { attachments: [] },
+              delivery: "started",
+              run: makeBotRun(threadId, messageId, "running"),
+            } as unknown as ThreadManagementSendResult);
+          },
+          getThreadRecords: (threadId) => {
+            const ans = answersByThread.get(threadId);
+            return Effect.succeed({
+              turnItems: ans === undefined ? [] : [said(1, ans)],
+            } as unknown as OrchestrationV2ThreadProjection);
+          },
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "mentioning a guest assistant in a topic puts the topic root in background history instead of quoting it above the user's words",
+  () => {
+    const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+    const promptsByThread = new Map<string, string[]>();
+    const answersByThread = new Map<string, string>();
+
+    return Effect.gen(function* () {
+      const bot = yield* Bot;
+      const initial = yield* bot.snapshot;
+      const waitSnapshot = (predicate: (s: typeof initial) => boolean) =>
+        Stream.concat(Stream.fromEffect(bot.snapshot), bot.streamChanges).pipe(
+          Stream.filter(predicate),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+      const lobby = initial.channels.find((c) => c.kind === "channel")!;
+      const supervisor = initial.assistants.find((a) => a.canDispatch)!;
+      const guest = initial.assistants.find((a) => !a.canDispatch)!;
+
+      // Create a multiline root message in the main timeline.
+      const rootSnap = yield* bot.command({
+        type: "postMessage",
+        channelId: lobby.id,
+        text: `@${supervisor.name} 小游戏网页已经派给开发助手了。\n\n目前要求是：单文件 game.html。\n\n刚才我检查了一下，还没生成。`,
+      });
+      const rootSeq = rootSnap.messages.findLast((m) => m.by === "user")!.seq;
+
+      // Inside that topic, @mention a guest assistant without explicitly quoting the root message.
+      yield* bot.command({
+        type: "postMessage",
+        channelId: lobby.id,
+        thread: rootSeq,
+        text: `@${guest.name} 你好`,
+      });
+      const afterFirst = yield* waitSnapshot((s) => {
+        const binding = s.bindings.find(
+          (b) => b.channelId === lobby.id && b.assistantId === guest.id && b.thread === rootSeq,
+        );
+        return binding !== undefined && (promptsByThread.get(binding.threadId)?.length ?? 0) >= 1;
+      });
+      const guestBinding = afterFirst.bindings.find(
+        (b) => b.channelId === lobby.id && b.assistantId === guest.id && b.thread === rootSeq,
+      )!;
+      const firstPrompt = promptsByThread.get(guestBinding.threadId)![0]!;
+      expect(firstPrompt.startsWith(`@${guest.name} 你好`)).toBe(true);
+      expect(firstPrompt).not.toContain("> 引用");
+      expect(firstPrompt).toContain("<quoted_room_history>");
+      expect(firstPrompt).toContain(`#${rootSeq}`);
+      expect(firstPrompt).toContain("目前要求是：单文件 game.html。");
+
+      // Complete turn 1 for guest assistant.
+      answersByThread.set(guestBinding.threadId, "你好，请问需要帮什么忙？");
+      yield* Queue.offer(events.get(ThreadId.make(guestBinding.threadId))!, {
+        sequence: 1,
+        commandId: null,
+        event: {
+          id: EventId.make("guest-topic-done-1"),
+          occurredAt: at,
+          threadId: ThreadId.make(guestBinding.threadId),
+          type: "run.updated",
+          payload: makeBotRun(
+            ThreadId.make(guestBinding.threadId),
+            MessageId.make("unused"),
+            "completed",
+          ),
+        },
+      });
+      yield* waitSnapshot((s) =>
+        s.messages.some(
+          (m) =>
+            m.thread === rootSeq &&
+            m.by === guest.id &&
+            m.text.includes("你好，请问需要帮什么忙？"),
+        ),
+      );
+
+      // Turn 2 in the same topic: root message is not repeated as a quote or history.
+      yield* bot.command({
+        type: "postMessage",
+        channelId: lobby.id,
+        thread: rootSeq,
+        text: `@${guest.name} 看看当前磁盘空间`,
+      });
+      yield* waitSnapshot(() => (promptsByThread.get(guestBinding.threadId)?.length ?? 0) >= 2);
+      const secondPrompt = promptsByThread.get(guestBinding.threadId)![1]!;
+      expect(secondPrompt.startsWith(`@${guest.name} 看看当前磁盘空间`)).toBe(true);
+      expect(secondPrompt).not.toContain("> 引用");
+      expect(secondPrompt).not.toContain("目前要求是：单文件 game.html。");
+    }).pipe(
+      Effect.provide(
+        makeBotTestLayer(events, {
+          onLaunch: ({ threadId, prompt }) => {
+            if (prompt !== undefined) {
+              const list = promptsByThread.get(threadId) ?? [];
+              list.push(prompt);
+              promptsByThread.set(threadId, list);
+            }
+          },
+          sendToThread: ({ threadId, messageId, text }) => {
+            const list = promptsByThread.get(threadId) ?? [];
+            list.push(text);
+            promptsByThread.set(threadId, list);
+            return Effect.succeed({
+              message: { attachments: [] },
+              delivery: "started",
+              run: makeBotRun(threadId, messageId, "running"),
             } as unknown as ThreadManagementSendResult);
           },
           getThreadRecords: (threadId) => {

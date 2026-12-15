@@ -1,15 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { Clock3Icon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { environmentAtomList, environmentIdsKey } from "~/state/environmentAtomList";
 import { useEnvironments } from "~/state/environments";
-import {
-  toggleScheduledTasksCenter,
-  useScheduledTasksCenterOpen,
-} from "~/state/scheduledTasksCenter";
 import { serverEnvironment } from "~/state/server";
 import { useBotSpace } from "../messenger/useBotSpace";
 import { SidebarMenuItem } from "../ui/sidebar";
@@ -45,7 +42,9 @@ export function useActiveScheduledTasksCount(): number {
 
 export function SidebarScheduledTasksButton() {
   const gt = useGT();
-  const open = useScheduledTasksCenterOpen();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const navigate = useNavigate();
+  const open = pathname === "/settings/scheduled-tasks";
   const activeCount = useActiveScheduledTasksCount();
   const label =
     activeCount > 0 ? gt`Scheduled tasks (${{ count: activeCount }} active)` : gt`Scheduled tasks`;
@@ -59,7 +58,7 @@ export function SidebarScheduledTasksButton() {
               type="button"
               aria-label={label}
               aria-pressed={open}
-              onClick={toggleScheduledTasksCenter}
+              onClick={() => void navigate({ to: "/settings/scheduled-tasks" })}
               className={cn(
                 "relative inline-flex h-8 items-center justify-center gap-1.5 rounded-full outline-hidden ring-ring transition-all focus-visible:ring-2 focus-visible:ring-inset cursor-pointer",
                 activeCount > 0 ? "px-2.5" : "size-8",

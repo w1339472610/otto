@@ -48,7 +48,7 @@ export function proactiveSummary(config: BotProactiveConfig | undefined): string
   return parts.length > 0 ? parts.join(" · ") : "已开启";
 }
 
-function formatRoutineSchedule(routine: BotRoutine): string {
+export function formatRoutineSchedule(routine: BotRoutine): string {
   if (routine.scheduleKind === "once") {
     const when =
       routine.runAt !== undefined ? routine.runAt.slice(0, 16).replace("T", " ") : "指定时间";
@@ -332,7 +332,9 @@ export function ProactiveSubpage(props: {
               <div className="mx-botset-pro-row">
                 <div className="mx-botset-pro-info">
                   <div className="mx-botset-pro-title">后台默认模型</div>
-                  <div className="mx-botset-pro-desc">例行巡检未指定模型时使用，推荐轻量快模型</div>
+                  <div className="mx-botset-pro-desc">
+                    覆盖全局设置中的「后台模型」，未设置时跟随全局后台模型
+                  </div>
                 </div>
                 <select
                   aria-label="后台默认模型提供商"

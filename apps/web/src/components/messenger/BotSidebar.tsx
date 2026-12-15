@@ -6,7 +6,6 @@ import { SidebarChromeFooter } from "../sidebar/SidebarChrome";
 import { PluginSidebarSections } from "../plugins/PluginSidebarSections";
 import { useSidebarMobile } from "../ui/sidebar";
 import { adaptBotSnapshot } from "./adaptBotSnapshot";
-import { ConnectedAppsLauncher } from "./ConnectedAppsLauncher";
 import { DeleteChannelDialog } from "./DeleteChannelDialog";
 import { isLobbyRoom } from "./Faces";
 import { MessengerList } from "./MessengerList";
@@ -336,9 +335,7 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
         />
       )}
       <PluginSidebarSections isBotMode placement="bottom" />
-      <SidebarChromeFooter
-        extraUtility={hidden ? null : <ConnectedAppsLauncher isMock={isMock} />}
-      />
+      <SidebarChromeFooter />
       <DeleteChannelDialog
         open={deletingChannel !== null}
         channelName={deletingChannel?.title ?? ""}

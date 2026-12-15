@@ -679,10 +679,23 @@ it("places hover actions beside the outer edge of bubbles in wide streams", asyn
 
 it("keeps narrow thread header clean and puts open-session action in the hover bar", async () => {
   const actions = makeActions();
+  const devAssistant: MxAssistant = {
+    id: "dev",
+    name: "开发助手",
+    tagline: "开发",
+    canDispatch: false,
+    ink: "#f97316",
+    shape: "orb",
+  };
+  const threadSpace: MxSpace = {
+    ...space,
+    assistants: [assistant, devAssistant],
+  };
   const threadMessage: MxMessage = {
     seq: 18,
     roomId: "dm-lead",
-    by: "lead",
+    thread: 10,
+    by: "dev",
     at: 2_000,
     text: "在极窄抽屉里，头部名称与时间保持简洁，打开会话收进右上角悬浮操作栏。",
     kind: "answer",
@@ -695,7 +708,7 @@ it("keeps narrow thread header clean and puts open-session action in the hover b
           <div className="mx-scroll">
             <div className="mx-scroll-inner">
               <MessageItem
-                space={space}
+                space={threadSpace}
                 message={threadMessage}
                 now={2_000}
                 userName="你"
@@ -737,6 +750,135 @@ it("keeps narrow thread header clean and puts open-session action in the hover b
   );
   await userEvent.click(openBtn);
   expect(actions.openSession).toHaveBeenCalledWith("task-1");
+});
+
+it("opens each bot's own topic session inside a task thread instead of always opening the root task session", async () => {
+  const actions = makeActions();
+  const devAssistant: MxAssistant = {
+    id: "dev",
+    name: "开发助手",
+    tagline: "开发",
+    canDispatch: false,
+    ink: "#f97316",
+    shape: "orb",
+  };
+  const qaAssistant: MxAssistant = {
+    id: "qa",
+    name: "测试助手",
+    tagline: "测试",
+    canDispatch: false,
+    ink: "#10b981",
+    shape: "orb",
+  };
+  const rootTask = {
+    id: "task-1",
+    roomId: "dm-lead",
+    title: "制作新年快乐网页",
+    requesterId: "lead",
+    doerId: "dev",
+    brief: "制作新年快乐网页",
+    startedAt: 1_500,
+    status: "done" as const,
+    sessionTitle: "制作新年快乐网页",
+  };
+  const devReply: MxMessage = {
+    seq: 20,
+    roomId: "dm-lead",
+    thread: 10,
+    by: "dev",
+    at: 2_000,
+    text: "网页已完成。",
+    kind: "answer",
+  };
+  const leadReply: MxMessage = {
+    seq: 21,
+    roomId: "dm-lead",
+    thread: 10,
+    by: "lead",
+    at: 2_100,
+    text: "主管在这里补充一下。",
+    kind: "answer",
+  };
+  const qaReplyNoTopicBinding: MxMessage = {
+    seq: 22,
+    roomId: "dm-lead",
+    thread: 10,
+    by: "qa",
+    at: 2_200,
+    text: "测试助手尚未建立话题绑定。",
+    kind: "answer",
+  };
+  const threadSpace: MxSpace = {
+    ...space,
+    assistants: [assistant, devAssistant, qaAssistant],
+    messages: [devReply, leadReply, qaReplyNoTopicBinding],
+    bindings: [
+      { roomId: "dm-lead", assistantId: "lead", threadId: "bot:dm-lead:lead" },
+      { roomId: "dm-lead", assistantId: "lead", thread: 10, threadId: "bot:dm-lead:lead:t10" },
+      { roomId: "dm-lead", assistantId: "qa", threadId: "bot:dm-lead:qa" },
+    ],
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 680 }}>
+      <div
+        className="mx-scroll-inner"
+        style={{ display: "flex", flexDirection: "column", gap: 36 }}
+      >
+        <MessageItem
+          space={threadSpace}
+          message={devReply}
+          now={2_500}
+          userName="你"
+          actions={actions}
+          inThread
+          rootTask={rootTask}
+          onOpenThread={vi.fn()}
+        />
+        <MessageItem
+          space={threadSpace}
+          message={leadReply}
+          now={2_500}
+          userName="你"
+          actions={actions}
+          inThread
+          rootTask={rootTask}
+          onOpenThread={vi.fn()}
+        />
+        <MessageItem
+          space={threadSpace}
+          message={qaReplyNoTopicBinding}
+          now={2_500}
+          userName="你"
+          actions={actions}
+          inThread
+          rootTask={rootTask}
+          onOpenThread={vi.fn()}
+        />
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  // Task doer opens the root task session.
+  const devMsg = screen.container.querySelector('[data-chat-msg="20"]')!;
+  const devOpenBtn = devMsg.querySelector('button[aria-label="打开会话"]') as HTMLElement;
+  await userEvent.hover(screen.getByText("网页已完成。"));
+  await userEvent.click(devOpenBtn);
+  expect(actions.openSession).toHaveBeenCalledExactlyOnceWith("task-1");
+  expect(actions.openThreadSession).not.toHaveBeenCalled();
+
+  // Guest bot (lead) opens its own topic binding session, not the root task session or DM main session.
+  const leadMsg = screen.container.querySelector('[data-chat-msg="21"]')!;
+  const leadOpenBtn = leadMsg.querySelector('button[aria-label="打开会话"]') as HTMLElement;
+  await userEvent.hover(screen.getByText("主管在这里补充一下。"));
+  await userEvent.click(leadOpenBtn);
+  expect(actions.openSession).toHaveBeenCalledTimes(1);
+  expect(actions.openThreadSession).toHaveBeenCalledExactlyOnceWith("bot:dm-lead:lead:t10", "主管");
+
+  // Guest bot without a topic binding does not fall back to the main-channel binding or root task session.
+  const qaMsg = screen.container.querySelector('[data-chat-msg="22"]')!;
+  expect(qaMsg.querySelector('button[aria-label="打开会话"]')).toBeNull();
 });
 
 it("renders aggregated stall digest messages as a single interactive card", async () => {
@@ -1576,6 +1718,88 @@ it("docks dispatched assistant thread entry inside a working live bubble and sup
   expect(stopTurn).toHaveBeenCalledWith(room.id, liveLead.seq);
 });
 
+it("shows active reply status instead of done on the docked topic card when another assistant is replying", async () => {
+  const lead = { ...assistant, id: "lead", name: "主管" };
+  const dev = { ...assistant, id: "dev", name: "开发助手" };
+  const room = {
+    id: "c-topic-sync",
+    kind: "channel" as const,
+    title: "全栈开发实践",
+    members: [ME, lead.id, dev.id],
+    autoReplyAssistantId: lead.id,
+    lastAt: 5_000,
+    unread: 0,
+  };
+  const root: MxMessage = {
+    seq: 1,
+    roomId: room.id,
+    by: lead.id,
+    at: 1_000,
+    text: "已派开发助手录制演示。",
+    kind: "answer",
+  };
+  const doneTaskMsg: MxMessage = {
+    seq: 2,
+    roomId: room.id,
+    by: dev.id,
+    at: 2_000,
+    text: "环境就绪，请补登账号。",
+    kind: "dispatch",
+    thread: 1,
+    task: {
+      id: "t-done-topic",
+      title: "录制 E2E 演示",
+      requesterId: lead.id,
+      doerId: dev.id,
+      roomId: room.id,
+      status: "done",
+      archived: true,
+      brief: "录制操作演示",
+      startedAt: 1_000,
+      endedAt: 2_000,
+      recordSeq: 1,
+    },
+  };
+  const workingReply: MxMessage = {
+    seq: 3,
+    roomId: room.id,
+    by: lead.id,
+    at: 3_000,
+    text: "",
+    kind: "answer",
+    thread: 1,
+    state: "working",
+  };
+  const topicSpace: MxSpace = {
+    assistants: [lead, dev],
+    rooms: [room],
+    messages: [root, doneTaskMsg, workingReply],
+    now: 4_000,
+  };
+
+  await using screen = await render(
+    <div className="mx-root">
+      <div className="mx-scroll-inner">
+        <MessageItem
+          space={topicSpace}
+          message={root}
+          now={4_000}
+          userName="你"
+          actions={makeActions()}
+          onOpenThread={vi.fn()}
+        />
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const entry = screen.container.querySelector<HTMLElement>(".mx-thread");
+  expect(entry).not.toBeNull();
+  expect(entry!.dataset.working).toBe("true");
+  expect(entry!.textContent).toContain("主管 工作中");
+  expect(entry!.textContent).not.toContain("已完成");
+});
+
 it("renders semantic live action icons matching each assistant behavior", async () => {
   const cases: ReadonlyArray<{
     readonly seq: number;
@@ -1655,4 +1879,115 @@ it("renders semantic live action icons matching each assistant behavior", async 
     );
     expect(bubble.querySelector(".mx-live-text")?.textContent).toBe(item.expectedText);
   });
+});
+
+it("syncs live process text into the working bubble and folds earlier history behind a toggle", async () => {
+  const liveMsg: MxMessage = {
+    seq: 901,
+    roomId: space.rooms[0]!.id,
+    by: assistant.id,
+    at: 1_000,
+    startedAt: 1_000,
+    text: "",
+    kind: "answer",
+    state: "working",
+    trail: [
+      { k: "read", target: "docs/practice.md" },
+      { k: "edit", target: "docs/practice.md" },
+      { k: "shell", target: "pnpm test" },
+    ],
+    process: [
+      { kind: "step", step: { k: "read", target: "docs/practice.md" } },
+      { kind: "message", text: "第一段：已梳理完仓库结构。" },
+      { kind: "step", step: { k: "edit", target: "docs/practice.md" } },
+      { kind: "message", text: "第二段：正在校验 E2E 命令。", streaming: true },
+      { kind: "thought", text: "检查脚本退出码", active: true },
+      { kind: "step", step: { k: "shell", target: "pnpm test" }, active: true },
+    ],
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 680 }}>
+      <style>{appStyles}</style>
+      <div className="mx-scroll-inner">
+        <MessageItem
+          space={{ ...space, messages: [liveMsg] }}
+          message={liveMsg}
+          now={5_000}
+          userName="你"
+          actions={makeActions()}
+          onOpenThread={vi.fn()}
+        />
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const bubble = screen.container.querySelector<HTMLElement>('.mx-bubble[data-kind="live"]')!;
+  expect(bubble.dataset.filled).toBe("true");
+  expect(bubble.querySelector(".mx-proc-live-msg")?.textContent).toContain(
+    "第二段：正在校验 E2E 命令。",
+  );
+  expect(bubble.querySelector(".mx-proc-thought-live")?.textContent).toContain("检查脚本退出码");
+
+  const foldHead = bubble.querySelector<HTMLButtonElement>(".mx-proc-fold-head")!;
+  expect(foldHead.textContent).toContain("已执行 2 步 · 1 条过程记录");
+  expect(bubble.querySelector(".mx-proc-fold-body")).toBeNull();
+
+  await userEvent.click(foldHead);
+  expect(bubble.querySelector(".mx-proc-fold-body")?.textContent).toContain(
+    "第一段：已梳理完仓库结构。",
+  );
+});
+
+it("keeps only the final conclusion visible on settled answers and reveals historical process on click", async () => {
+  const doneMsg: MxMessage = {
+    seq: 902,
+    roomId: space.rooms[0]!.id,
+    by: assistant.id,
+    at: 1_000,
+    text: "最终结论：已完成教学版实践文档重写。",
+    kind: "answer",
+    state: "done",
+    tookMs: 65_000,
+    trail: [
+      { k: "read", target: "docs/practice.md" },
+      { k: "edit", target: "docs/practice.md" },
+    ],
+    process: [
+      { kind: "thought", text: "先检查目录结构" },
+      { kind: "step", step: { k: "read", target: "docs/practice.md" } },
+      { kind: "step", step: { k: "read", target: "package.json" } },
+      { kind: "message", text: "中间说明：已完成前两章重写。" },
+    ],
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 680 }}>
+      <style>{appStyles}</style>
+      <div className="mx-scroll-inner">
+        <MessageItem
+          space={{ ...space, messages: [doneMsg] }}
+          message={doneMsg}
+          now={70_000}
+          userName="你"
+          actions={makeActions()}
+          onOpenThread={vi.fn()}
+        />
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const bubble = screen.container.querySelector<HTMLElement>(".mx-bubble")!;
+  expect(bubble.textContent).toContain("最终结论：已完成教学版实践文档重写。");
+  expect(bubble.textContent).not.toContain("中间说明：已完成前两章重写。");
+
+  const workHead = bubble.querySelector<HTMLButtonElement>(".mx-work-head")!;
+  await userEvent.click(workHead);
+  expect(bubble.querySelector(".mx-work-body")?.textContent).toContain("先检查目录结构");
+  expect(bubble.querySelector(".mx-work-body")?.textContent).toContain("读了 2 个文件");
+  expect(bubble.querySelector(".mx-work-body")?.textContent).toContain(
+    "中间说明：已完成前两章重写。",
+  );
 });
