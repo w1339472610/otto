@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 
 import { getAppModalReturnSearchStr, isAppModalPage } from "../sidebar/mainAppLocation";
 import { SidebarChromeFooter } from "../sidebar/SidebarChrome";
+import { PluginSidebarSections } from "../plugins/PluginSidebarSections";
 import { useSidebarMobile } from "../ui/sidebar";
 import { adaptBotSnapshot } from "./adaptBotSnapshot";
 import { DeleteChannelDialog } from "./DeleteChannelDialog";
@@ -314,6 +315,7 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
 
   return (
     <div className="mx-bot-sidebar flex min-h-0 flex-1 flex-col">
+      <PluginSidebarSections isBotMode placement="top" />
       {space === null ? (
         <div className="flex flex-1 items-center justify-center px-4 text-xs text-muted-foreground">
           {botSpace.error !== null ? `连接失败：${botSpace.error}` : "正在连接空间…"}
@@ -332,6 +334,7 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
           onDeleteRoom={handleDeleteRoom}
         />
       )}
+      <PluginSidebarSections isBotMode placement="bottom" />
       <SidebarChromeFooter />
       <DeleteChannelDialog
         open={deletingChannel !== null}

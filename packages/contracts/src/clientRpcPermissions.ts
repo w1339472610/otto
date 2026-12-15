@@ -114,6 +114,15 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
+  // Installing or enabling plugins runs code on this environment, as a terminal does.
+  [WS_METHODS.pluginsInstall]: AuthTerminalOperateScope,
+  [WS_METHODS.pluginsUpdate]: AuthTerminalOperateScope,
+  [WS_METHODS.pluginsUninstall]: AuthTerminalOperateScope,
+  [WS_METHODS.pluginsSetEnabled]: AuthTerminalOperateScope,
+  [WS_METHODS.pluginsConsent]: AuthTerminalOperateScope,
+  [WS_METHODS.pluginsInvokeAction]: AuthOrchestrationOperateScope,
+  [WS_METHODS.pluginsCall]: AuthOrchestrationOperateScope,
+  [WS_METHODS.pluginsSetSetting]: AuthSettingsWriteScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

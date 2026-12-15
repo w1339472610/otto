@@ -14,6 +14,7 @@ import type {
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense, useLayoutEffect } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
+import { PluginSurfaceContent } from "../plugins/PluginPageView";
 import SideThreadPane from "./SideThreadPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
@@ -290,6 +291,17 @@ export function RightPanelSurfaceContent(props: {
           panelRef={threadRef}
           surface={surface}
           visible={visible && props.activeSurfaceId === surface.id}
+        />
+      );
+    case "plugin":
+      return (
+        <PluginSurfaceContent
+          key={surface.id}
+          environmentId={surface.environmentId as EnvironmentId}
+          pluginId={surface.pluginId}
+          targetKind="rightPanel"
+          targetId={surface.panelId}
+          compact
         />
       );
     case "device":

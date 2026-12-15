@@ -1,4 +1,5 @@
 import * as Mime from "effect/http/Mime";
+import * as PluginService from "./plugins/PluginService.ts";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -517,6 +518,100 @@ export const withRootRequestSpans = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
       ),
     ),
   );
+
+const PLUGIN_ASSET_ROUTE_PREFIX = "/api/plugins";
+
+export const layerPluginAssetRoute = Layer.unwrap(
+  Effect.gen(function* () {
+    const plugins = yield* PluginService.PluginService;
+    return HttpRouter.add(
+      "GET",
+      `${PLUGIN_ASSET_ROUTE_PREFIX}/*`,
+      Effect.gen(function* () {
+        yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const url = requestUrl(request);
+        if (Option.isNone(url)) {
+          return HttpServerResponse.text("Bad Request", { status: 400 });
+        }
+        const suffix = url.value.pathname.slice(`${PLUGIN_ASSET_ROUTE_PREFIX}/`.length);
+        const match = /^([^/]+)\/assets\/(.+)$/.exec(suffix);
+        if (!match?.[1] || !match[2]) {
+          return HttpServerResponse.text("Not Found", { status: 404 });
+        }
+        const pluginId = decodeURIComponent(match[1]);
+        const relativePath = decodeURIComponent(match[2]);
+        return yield* plugins.readAsset(pluginId, relativePath).pipe(
+          Effect.map((asset) =>
+            HttpServerResponse.uint8Array(asset.body, {
+              contentType: asset.contentType,
+              headers: {
+                "cache-control": "private, no-store",
+                "x-content-type-options": "nosniff",
+                "content-security-policy": asset.csp,
+              },
+            }),
+          ),
+          Effect.catch((error) =>
+            Effect.succeed(
+              HttpServerResponse.text(error.message, {
+                status: error.reason === "not-found" ? 404 : 400,
+              }),
+            ),
+          ),
+        );
+      }),
+    );
+  }),
+);
+
+export const layerPluginWebhookRoute = Layer.unwrap(
+  Effect.gen(function* () {
+    const plugins = yield* PluginService.PluginService;
+    return HttpRouter.add(
+      "POST",
+      `${PLUGIN_ASSET_ROUTE_PREFIX}/*`,
+      Effect.gen(function* () {
+        yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const url = requestUrl(request);
+        if (Option.isNone(url)) {
+          return HttpServerResponse.text("Bad Request", { status: 400 });
+        }
+        const suffix = url.value.pathname.slice(`${PLUGIN_ASSET_ROUTE_PREFIX}/`.length);
+        const match = /^([^/]+)\/webhooks\/(.+)$/.exec(suffix);
+        if (!match?.[1] || !match[2]) {
+          return HttpServerResponse.text("Not Found", { status: 404 });
+        }
+        const pluginId = decodeURIComponent(match[1]);
+        const webhookPath = decodeURIComponent(match[2]);
+        const body = yield* request.json.pipe(Effect.orElseSucceed(() => ({})));
+        return yield* plugins
+          .handleWebhook({
+            pluginId,
+            path: webhookPath,
+            method: "POST",
+            body,
+          })
+          .pipe(
+            Effect.map((response) =>
+              HttpServerResponse.jsonUnsafe(response.body, {
+                status: response.status,
+              }),
+            ),
+            Effect.catch((error) =>
+              Effect.succeed(
+                HttpServerResponse.jsonUnsafe(
+                  { error: error.message },
+                  { status: error.reason === "not-found" ? 404 : 400 },
+                ),
+              ),
+            ),
+          );
+      }),
+    );
+  }),
+);
 
 export const layerAssetRoute = HttpRouter.add(
   "GET",

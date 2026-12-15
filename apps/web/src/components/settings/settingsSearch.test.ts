@@ -160,6 +160,12 @@ describe("searchSettings", () => {
     });
   });
 
+  it("finds the Plugins settings page", () => {
+    expect(searchSettings("plugins")[0]).toMatchObject({
+      to: "/settings/plugins",
+    });
+  });
+
   it("matches normalized title substrings", () => {
     expect(searchSettings("  WORD   WRAP  ", ITEMS).map((item) => item.id)).toEqual(["word-wrap"]);
     expect(searchSettings("glass").map((item) => item.id)).toEqual(["setting-glass-opacity"]);
