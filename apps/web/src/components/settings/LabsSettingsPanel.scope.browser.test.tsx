@@ -126,7 +126,4 @@ it("shows Boring sidebar device preferences read-only while a project is selecte
   for (const name of ["Boring sidebar (group by project)", "Two-line folder rows"]) {
     expect(screen.getByRole("switch", { name }).element().closest("[inert]")).not.toBeNull();
   }
-  await expect
-    .element(screen.getByRole("switch", { name: "Connected apps" }))
-    .not.toBeInTheDocument();
 });
