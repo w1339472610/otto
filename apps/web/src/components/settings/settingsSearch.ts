@@ -632,6 +632,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta mcp server gateway sign in oauth token claude codex connector proxy")],
   },
   {
+    id: "connected-apps-beta",
+    title: msg("Connected apps"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta mcp servers connectors tools assistants sidebar chip")],
+  },
+  {
     id: "simlock-hosts",
     title: msg("Simlock device hosts (alpha)"),
     to: "/settings/labs",
