@@ -1,8 +1,4 @@
 import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
-import {
-  partitionUtilityBarItems,
-  resolvePluginFooterItems,
-} from "@t3tools/client-runtime/plugins/visibility";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo, useRef, useState } from "react";
@@ -50,12 +46,6 @@ import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { SidebarScheduledTasksButton } from "../scheduledTasks/SidebarScheduledTasksButton";
-import { PluginIcon } from "../plugins/PluginIcon";
-import {
-  SidebarPluginsMoreMenu,
-  useRunPluginFooterAction,
-} from "../plugins/SidebarPluginsMoreMenu";
-import { usePluginVisibility, usePrimaryEnvironmentPlugins } from "../../hooks/usePluginVisibility";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -436,21 +426,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
-  const { environmentId: primaryEnvironmentId, plugins } = usePrimaryEnvironmentPlugins();
-  const [pluginVisibility] = usePluginVisibility();
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
     }
   };
-  const runPluginFooterAction = useRunPluginFooterAction(closeMobileSidebar);
-  const pinnedPluginItems = resolvePluginFooterItems(plugins, pluginVisibility, isBotMode).filter(
-    (entry) => entry.pinned,
-  );
-  const { visible: visiblePluginItems, overflow: overflowPluginItems } = partitionUtilityBarItems(
-    pinnedPluginItems,
-    2,
-  );
   const handlePullRequestsClick = () => {
     closeMobileSidebar();
     void navigate({
@@ -516,23 +496,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
               icon={<ChartNoAxesColumnIcon />}
               label={gt`Usage`}
               onClick={handleUsageClick}
-            />
-          ) : null}
-          {primaryEnvironmentId
-            ? visiblePluginItems.map((entry) => (
-                <SidebarUtilityItem
-                  key={entry.key}
-                  icon={<PluginIcon name={entry.item.icon ?? entry.plugin.manifest.icon} />}
-                  label={entry.item.title}
-                  onClick={() => runPluginFooterAction(primaryEnvironmentId, entry)}
-                />
-              ))
-            : null}
-          {overflowPluginItems.length > 0 ? (
-            <SidebarPluginsMoreMenu
-              isBotMode={isBotMode}
-              overflowItems={overflowPluginItems}
-              closeMobileSidebar={closeMobileSidebar}
             />
           ) : null}
         </>

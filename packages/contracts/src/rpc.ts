@@ -18,23 +18,6 @@ import {
   McpAppUpdateModelContextInput,
 } from "./mcpApps.ts";
 import {
-  InstalledPlugin,
-  PluginRequestError,
-  PluginUiSnapshot,
-  PluginsCallInput,
-  PluginsCallResult,
-  PluginsConsentInput,
-  PluginsGetSettingsResult,
-  PluginsGetUiSnapshotInput,
-  PluginsInstallInput,
-  PluginsInvokeActionInput,
-  PluginsInvokeActionResult,
-  PluginsListResult,
-  PluginsPluginIdInput,
-  PluginsSetEnabledInput,
-  PluginsSetSettingInput,
-} from "./plugins.ts";
-import {
   PeerLink,
   PeerLinkClientPairingInput,
   PeerLinkLinkPairingInput,
@@ -566,18 +549,6 @@ export const WS_METHODS = {
   mcpAppsToolInfo: "mcpApps.toolInfo",
   mcpAppsReadResource: "mcpApps.readResource",
   mcpAppsUpdateModelContext: "mcpApps.updateModelContext",
-
-  pluginsList: "plugins.list",
-  pluginsInstall: "plugins.install",
-  pluginsUpdate: "plugins.update",
-  pluginsUninstall: "plugins.uninstall",
-  pluginsSetEnabled: "plugins.setEnabled",
-  pluginsConsent: "plugins.consent",
-  pluginsGetUiSnapshot: "plugins.getUiSnapshot",
-  pluginsInvokeAction: "plugins.invokeAction",
-  pluginsCall: "plugins.call",
-  pluginsGetSettings: "plugins.getSettings",
-  pluginsSetSetting: "plugins.setSetting",
 
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
@@ -1953,70 +1924,6 @@ const WsMcpAppsReadResourceRpc = Rpc.make(WS_METHODS.mcpAppsReadResource, {
   error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
 });
 
-const WsPluginsListRpc = Rpc.make(WS_METHODS.pluginsList, {
-  success: PluginsListResult,
-  error: Schema.Union([PluginRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsPluginsInstallRpc = Rpc.make(WS_METHODS.pluginsInstall, {
-  payload: PluginsInstallInput,
-  success: InstalledPlugin,
-  error: Schema.Union([PluginRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsPluginsUpdateRpc = Rpc.make(WS_METHODS.pluginsUpdate, {
-  payload: PluginsPluginIdInput,
-  success: InstalledPlugin,
-  error: Schema.Union([PluginRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsPluginsUninstallRpc = Rpc.make(WS_METHODS.pluginsUninstall, {
-  payload: PluginsPluginIdInput,
-  error: Schema.Union([PluginRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsPluginsSetEnabledRpc = Rpc.make(WS_METHODS.pluginsSetEnabled, {
-  payload: PluginsSetEnabledInput,
-  success: InstalledPlugin,
-  error: Schema.Union([PluginRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsPluginsConsentRpc = Rpc.make(WS_METHODS.pluginsConsent, {
-  payload: PluginsConsentInput,
-  success: InstalledPlugin,
-  error: Schema.Union([PluginRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsPluginsGetUiSnapshotRpc = Rpc.make(WS_METHODS.pluginsGetUiSnapshot, {
-  payload: PluginsGetUiSnapshotInput,
-  success: PluginUiSnapshot,
-  error: Schema.Union([PluginRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsPluginsInvokeActionRpc = Rpc.make(WS_METHODS.pluginsInvokeAction, {
-  payload: PluginsInvokeActionInput,
-  success: PluginsInvokeActionResult,
-  error: Schema.Union([PluginRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsPluginsCallRpc = Rpc.make(WS_METHODS.pluginsCall, {
-  payload: PluginsCallInput,
-  success: PluginsCallResult,
-  error: Schema.Union([PluginRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsPluginsGetSettingsRpc = Rpc.make(WS_METHODS.pluginsGetSettings, {
-  payload: PluginsPluginIdInput,
-  success: PluginsGetSettingsResult,
-  error: Schema.Union([PluginRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsPluginsSetSettingRpc = Rpc.make(WS_METHODS.pluginsSetSetting, {
-  payload: PluginsSetSettingInput,
-  success: PluginsGetSettingsResult,
-  error: Schema.Union([PluginRequestError, EnvironmentAuthorizationError]),
-});
-
 const WsProviderUploadFeedbackRpc = Rpc.make(WS_METHODS.providerUploadFeedback, {
   payload: ProviderUploadFeedbackInput,
   success: ProviderUploadFeedbackResult,
@@ -2941,17 +2848,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpAppsToolInfoRpc,
   WsMcpAppsReadResourceRpc,
   WsMcpAppsUpdateModelContextRpc,
-  WsPluginsListRpc,
-  WsPluginsInstallRpc,
-  WsPluginsUpdateRpc,
-  WsPluginsUninstallRpc,
-  WsPluginsSetEnabledRpc,
-  WsPluginsConsentRpc,
-  WsPluginsGetUiSnapshotRpc,
-  WsPluginsInvokeActionRpc,
-  WsPluginsCallRpc,
-  WsPluginsGetSettingsRpc,
-  WsPluginsSetSettingRpc,
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,

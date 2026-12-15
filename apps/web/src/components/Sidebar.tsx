@@ -266,11 +266,6 @@ import {
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter } from "./sidebar/SidebarChrome";
-import { PluginSidebarSections } from "./plugins/PluginSidebarSections";
-import { resolvePluginSidebarRowActions } from "@t3tools/client-runtime/plugins/visibility";
-import { useEnvironmentPlugins } from "../hooks/usePluginVisibility";
-import { pluginEnvironment } from "../state/plugins";
-import { useAtomCommand } from "../state/use-atom-command";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -1073,10 +1068,6 @@ export default function Sidebar({
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const { plugins: primaryPlugins } = useEnvironmentPlugins(primaryEnvironmentId);
-  const invokePluginAction = useAtomCommand(pluginEnvironment.invokeAction, {
-    reportFailure: false,
-  });
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
@@ -2887,88 +2878,60 @@ export default function Sidebar({
                 projectRef.projectId === thread.projectId,
             ),
           ) ?? null;
-        const pluginRowActions = resolvePluginSidebarRowActions(primaryPlugins, "thread", false);
-        const baseMenuItems = buildThreadActionMenuItems({
-          canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
-          canTriage: threadTriagePermitted(threadRef.environmentId),
-          branch: thread.branch ?? null,
-          // An archived project is not a filter choice.
-          projectFilter:
-            threadProjectGroup && !threadProjectGroup.archived
-              ? {
-                  label: threadProjectGroup.displayName,
-                  isActive: projectScopeKeys.includes(threadProjectGroup.projectKey),
-                }
-              : null,
-          isPinned,
-          isSettled,
-          autoSettleEnabled: thread.autoSettleDisabledAt == null,
-          isSnoozed,
-          canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
-          isRegeneratingTitle,
-          isRunning: !threadRuntimeCanArchive(thread.runtime),
-          hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
-          canShareWithGuest: appAtomRegistry.get(canShareWithGuestAtom(threadRef.environmentId)),
-          canMoveWorkspace:
-            thread.lineage.relationshipToParent !== "subagent" &&
-            threadCanStartHandoff(thread.handoff) &&
-            readCanMoveThreadWorkspace(threadRef.environmentId),
-          canContinueElsewhere:
-            threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
-          canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-          canRename: !fromSearch,
-          supports: {
-            settlement: configLoaded,
-            autoSettleOptOut: supportsAutoSettleOptOut,
-            snooze: configLoaded,
-            pinning: configLoaded,
-            titleRegeneration: configLoaded,
-          },
-          snoozePresets,
-        });
-        const menuItems =
-          pluginRowActions.length > 0
-            ? [
-                ...baseMenuItems,
-                ...pluginRowActions.map((entry, idx) => ({
-                  id: `plugin-row-action:${entry.key}`,
-                  label: entry.action.title,
-                  ...(idx === 0 ? { separatorBefore: true } : {}),
-                })),
-              ]
-            : baseMenuItems;
         const clicked = await settlePromise(() =>
-          api.contextMenu.show(menuItems, position, source),
+          api.contextMenu.show(
+            buildThreadActionMenuItems({
+              canOperate: readEnvironmentScope(
+                threadRef.environmentId,
+                AuthOrchestrationOperateScope,
+              ),
+              canTriage: threadTriagePermitted(threadRef.environmentId),
+              branch: thread.branch ?? null,
+              // An archived project is not a filter choice.
+              projectFilter:
+                threadProjectGroup && !threadProjectGroup.archived
+                  ? {
+                      label: threadProjectGroup.displayName,
+                      isActive: projectScopeKeys.includes(threadProjectGroup.projectKey),
+                    }
+                  : null,
+              isPinned,
+              isSettled,
+              autoSettleEnabled: thread.autoSettleDisabledAt == null,
+              isSnoozed,
+              canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
+              isRegeneratingTitle,
+              isRunning: !threadRuntimeCanArchive(thread.runtime),
+              hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
+              canShareWithGuest: appAtomRegistry.get(
+                canShareWithGuestAtom(threadRef.environmentId),
+              ),
+              canMoveWorkspace:
+                thread.lineage.relationshipToParent !== "subagent" &&
+                threadCanStartHandoff(thread.handoff) &&
+                readCanMoveThreadWorkspace(threadRef.environmentId),
+              canContinueElsewhere:
+                threadCanStartHandoff(thread.handoff) &&
+                readCanMoveThreads(threadRef.environmentId),
+              canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+              canRename: !fromSearch,
+              supports: {
+                settlement: configLoaded,
+                autoSettleOptOut: supportsAutoSettleOptOut,
+                snooze: configLoaded,
+                pinning: configLoaded,
+                titleRegeneration: configLoaded,
+              },
+              snoozePresets,
+            }),
+            position,
+            source,
+          ),
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
-        if (clicked.value.startsWith("plugin-row-action:")) {
-          const actionKey = clicked.value.slice("plugin-row-action:".length);
-          const matched = pluginRowActions.find((entry) => entry.key === actionKey);
-          if (matched) {
-            await invokePluginAction({
-              environmentId: thread.environmentId,
-              input: {
-                pluginId: matched.plugin.id,
-                actionId: matched.action.actionId,
-                payload: {
-                  threadId: thread.id,
-                  projectId: thread.projectId,
-                  title: thread.title,
-                },
-              },
-            });
-            window.dispatchEvent(
-              new CustomEvent("t3:plugin-invalidate", {
-                detail: { pluginId: matched.plugin.id },
-              }),
-            );
-          }
-          return;
-        }
-        const threadActionId = clicked.value as Parameters<typeof threadActionRequiresOperate>[0];
         if (
-          threadActionRequiresOperate(threadActionId) &&
-          !checkThreadOperations([thread], isThreadTriageAction(threadActionId))
+          threadActionRequiresOperate(clicked.value) &&
+          !checkThreadOperations([thread], isThreadTriageAction(clicked.value))
         )
           return;
         if (clicked.value?.startsWith("snooze:")) {
@@ -3310,7 +3273,6 @@ export default function Sidebar({
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   return (
     <SidebarFolderDrop>
-      <PluginSidebarSections isBotMode={false} placement="top" />
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
@@ -4099,7 +4061,6 @@ export default function Sidebar({
           ) : null}
         </SidebarGroup>
       </SidebarContent>
-      <PluginSidebarSections isBotMode={false} placement="bottom" />
       <SidebarChromeFooter />
     </SidebarFolderDrop>
   );

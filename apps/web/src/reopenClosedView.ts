@@ -165,14 +165,6 @@ export async function reopenClosedView(
       break;
     case "workflow-run":
       return false;
-    case "plugin":
-      panels.openPlugin({
-        environmentId: surface.environmentId as EnvironmentId,
-        pluginId: surface.pluginId,
-        panelId: surface.panelId,
-        title: surface.title,
-      });
-      break;
     default:
       panels.open(ref, surface.kind);
   }

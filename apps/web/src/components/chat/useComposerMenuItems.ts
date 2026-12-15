@@ -1,6 +1,4 @@
 import { useGT, useMessages } from "gt-react";
-import { resolvePluginSlashCommands } from "@t3tools/client-runtime/plugins/visibility";
-import { useEnvironmentPlugins } from "../../hooks/usePluginVisibility";
 import {
   legacyThreadPullRequestKey,
   threadPullRequestKeyOf,
@@ -111,7 +109,6 @@ export function useComposerMenuItems({
   };
 }) {
   const gt = useGT();
-  const { plugins } = useEnvironmentPlugins(environmentId);
   const messages = useMessages();
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
@@ -339,26 +336,8 @@ export function useComposerMenuItems({
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
           (item.command.name !== "clear" || !freshSessionAvailable),
       );
-      const pluginSlashCommandItems = resolvePluginSlashCommands(plugins, false).map((entry) => ({
-        id: `plugin-slash-command:${entry.key}`,
-        type: "plugin-slash-command" as const,
-        pluginId: entry.plugin.id,
-        pluginName: entry.plugin.manifest.name,
-        command: entry.slashCommand.command,
-        actionId: entry.slashCommand.actionId,
-        ...((entry.slashCommand.icon ?? entry.plugin.manifest.icon)
-          ? { icon: entry.slashCommand.icon ?? entry.plugin.manifest.icon }
-          : {}),
-        label: `/${entry.slashCommand.command}`,
-        description: entry.slashCommand.description ?? entry.slashCommand.title,
-      }));
       const slashCommandItems = slashCommandItemsForPromptPosition(
-        [
-          ...builtInSlashCommandItems,
-          ...visibleProviderSlashCommandItems,
-          ...pluginSlashCommandItems,
-          ...skillItems,
-        ],
+        [...builtInSlashCommandItems, ...visibleProviderSlashCommandItems, ...skillItems],
         composerTrigger.rangeStart === 0,
       );
       return searchSlashCommandItems(slashCommandItems, query);

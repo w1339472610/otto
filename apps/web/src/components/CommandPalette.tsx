@@ -138,12 +138,6 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
-import { resolvePluginCommands } from "@t3tools/client-runtime/plugins/visibility";
-import { PuzzleIcon } from "lucide-react";
-import { useEnvironmentPlugins } from "../hooks/usePluginVisibility";
-import { pluginEnvironment } from "../state/plugins";
-import { PluginIcon } from "./plugins/PluginIcon";
-import { useIsBotMode } from "./sidebar/mainAppLocation";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
@@ -553,11 +547,6 @@ function OpenCommandPaletteDialog(props: {
   });
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const isBotMode = useIsBotMode();
-  const { plugins: primaryPlugins } = useEnvironmentPlugins(primaryEnvironmentId);
-  const invokePluginAction = useAtomCommand(pluginEnvironment.invokeAction, {
-    reportFailure: false,
-  });
   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
@@ -1929,76 +1918,6 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/usage" });
     },
   });
-
-  actionItems.push({
-    kind: "action",
-    value: "action:plugins",
-    searchTerms: ["plugins", "extensions", "addons", "more", "install", "git", "sidebar"],
-    title: gt`Open plugins & more`,
-    icon: <PuzzleIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      await navigate({ to: "/settings/plugins" });
-    },
-  });
-
-  if (primaryEnvironmentId) {
-    for (const entry of resolvePluginCommands(primaryPlugins, isBotMode)) {
-      actionItems.push({
-        kind: "action",
-        value: `action:plugin:${entry.key}`,
-        searchTerms: [
-          entry.command.title,
-          entry.plugin.manifest.name,
-          entry.plugin.id,
-          ...(entry.command.description ? [entry.command.description] : []),
-          "plugin",
-        ],
-        title: entry.command.title,
-        ...(entry.command.description ? { description: entry.command.description } : {}),
-        icon: (
-          <PluginIcon
-            name={entry.command.icon ?? entry.plugin.manifest.icon}
-            className={ITEM_ICON_CLASS}
-          />
-        ),
-        run: async () => {
-          const { action } = entry.command;
-          if (action.type === "openPage") {
-            await navigate({
-              to: "/plugins/$environmentId/$pluginId/$pageId",
-              params: {
-                environmentId: primaryEnvironmentId,
-                pluginId: entry.plugin.id,
-                pageId: action.pageId,
-              },
-            });
-            return;
-          }
-          if (action.type === "openRightPanel") {
-            useRightPanelStore.getState().openPlugin({
-              environmentId: primaryEnvironmentId,
-              pluginId: entry.plugin.id,
-              panelId: action.panelId,
-              title: entry.command.title,
-            });
-            return;
-          }
-          await invokePluginAction({
-            environmentId: primaryEnvironmentId,
-            input: {
-              pluginId: entry.plugin.id,
-              actionId: action.actionId,
-            },
-          });
-          window.dispatchEvent(
-            new CustomEvent("t3:plugin-invalidate", {
-              detail: { pluginId: entry.plugin.id },
-            }),
-          );
-        },
-      });
-    }
-  }
 
   for (const direction of [1, -1] as const) {
     const title =

@@ -28,7 +28,6 @@ export type SettingsPath =
   | "/settings/keybindings"
   | "/settings/snap-shot"
   | "/settings/agent-dock"
-  | "/settings/plugins"
   | "/settings/providers"
   | "/settings/threads"
   | "/settings/browser"
@@ -108,7 +107,6 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/agent-dock": msg("Agent Dock"),
-  "/settings/plugins": msg("Plugins"),
   "/settings/providers": msg("Providers"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
@@ -153,7 +151,6 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/voice",
       "/settings/snap-shot",
       "/settings/agent-dock",
-      "/settings/plugins",
     ],
   },
   {
@@ -1669,30 +1666,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "agent-dock-new-messages",
     searchTerms: ["agent dock", "unread", "new messages", "waiting"],
   },
-  {
-    id: "plugins-install",
-    title: msg("Install plugin"),
-    to: "/settings/plugins",
-    targetId: "plugins-install",
-    searchTerms: ["plugins", "extensions", "addons", "install", "git", "local", "插件", "扩展"],
-  },
-  {
-    id: "plugins-installed",
-    title: msg("Installed plugins"),
-    to: "/settings/plugins",
-    targetId: "plugins-installed",
-    searchTerms: [
-      "plugins",
-      "extensions",
-      "addons",
-      "manage",
-      "enable",
-      "disable",
-      "permissions",
-      "插件",
-      "扩展",
-    ],
-  },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
 
 export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];
@@ -1709,7 +1682,6 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/diffs": null,
   "/settings/snap-shot": null,
   "/settings/agent-dock": null,
-  "/settings/plugins": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
   "/settings/threads": null,

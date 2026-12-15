@@ -7,7 +7,6 @@ import {
 import {
   type EnvironmentId,
   type EnvironmentMachineKind,
-  type PluginIconName,
   type ProjectEntry,
   type ProviderDriverKind,
   type ProviderInstanceId,
@@ -37,7 +36,6 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ComposerBanner } from "./ComposerBanner";
-import { PluginIcon } from "../plugins/PluginIcon";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 
 export type ComposerCommandItem =
@@ -62,17 +60,6 @@ export type ComposerCommandItem =
       type: "provider-slash-command";
       provider: ProviderDriverKind;
       command: ServerProviderSlashCommand;
-      label: string;
-      description: string;
-    }
-  | {
-      id: string;
-      type: "plugin-slash-command";
-      pluginId: string;
-      pluginName: string;
-      command: string;
-      actionId: string;
-      icon?: PluginIconName | undefined;
       label: string;
       description: string;
     }
@@ -350,9 +337,6 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           kind={props.item.pathKind}
           theme={props.resolvedTheme}
         />
-      ) : null}
-      {props.item.type === "plugin-slash-command" ? (
-        <PluginIcon name={props.item.icon} className="size-4 shrink-0 text-secondary-label" />
       ) : null}
       {props.item.type === "thread" ? (
         <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
