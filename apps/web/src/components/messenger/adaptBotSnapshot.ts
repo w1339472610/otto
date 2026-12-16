@@ -365,6 +365,9 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
       : {}),
     bindings,
     ...(docs !== undefined ? { docs } : {}),
+    ...(snapshot.topicSubscriptions !== undefined
+      ? { topicSubscriptions: snapshot.topicSubscriptions }
+      : {}),
     now,
   };
 }

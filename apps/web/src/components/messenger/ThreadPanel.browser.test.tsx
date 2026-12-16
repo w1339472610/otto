@@ -57,7 +57,7 @@ function makeActions(): MxActions {
   };
 }
 
-it("places task title, model, folder, and handoff inside the brief card and supports expand & rename", async () => {
+it("attaches an inline avatar-relay pill below the dispatch message and supports expand & rename", async () => {
   const actions = makeActions();
   const root: MxMessage = {
     seq: 1,
@@ -73,6 +73,7 @@ it("places task title, model, folder, and handoff inside the brief card and supp
       doerId: "coder",
       roomId: ROOM.id,
       status: "running",
+      mode: "handoff",
       brief: "使用 GLM-5.4 做一个简单的单页网页 demo。",
       startedAt: 1_000,
       modelSelection: {
@@ -106,39 +107,120 @@ it("places task title, model, folder, and handoff inside the brief card and supp
 
   await expect.element(screen.getByRole("heading", { name: "话题" })).toBeVisible();
   await expect.element(screen.getByText("# trima 开发")).toBeVisible();
+  expect(document.querySelector(".mx-brief")).toBeNull();
+  await expect.element(screen.getByText("请帮我做一个 demo")).toBeVisible();
 
-  const toggle = screen.getByRole("button", { name: /GLM-5\.4 简单网页 demo/ });
+  const toggle = screen.getByRole("button", { name: /转交给开发助手.*GLM-5\.4 简单网页 demo/ });
   await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
   await expect.element(screen.getByText("codex / GLM-5.4")).not.toBeInTheDocument();
   await expect.element(screen.getByText("t3-mira-bot")).not.toBeInTheDocument();
-  await expect.element(screen.getByText(/主管.*交给.*开发助手/)).toBeVisible();
 
-  const titleEl = document.querySelector(".mx-brief-title");
-  const handoffEl = document.querySelector(".mx-brief-handoff");
-  expect(titleEl).not.toBeNull();
-  expect(handoffEl).not.toBeNull();
-  const titleRect = titleEl!.getBoundingClientRect();
-  const handoffRect = handoffEl!.getBoundingClientRect();
-  expect(
-    Math.abs(titleRect.top + titleRect.height / 2 - (handoffRect.top + handoffRect.height / 2)),
-  ).toBeLessThan(4);
-  expect(handoffRect.left).toBeGreaterThanOrEqual(titleRect.right - 1);
-  expect(handoffEl!.querySelectorAll(".mx-face")).toHaveLength(2);
+  const pairEl = document.querySelector(".mx-relay-pair");
+  expect(pairEl).not.toBeNull();
+  expect(pairEl!.querySelectorAll(".mx-face")).toHaveLength(2);
 
   await userEvent.click(toggle);
   await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect.element(screen.getByText("Handoff 移交")).toBeVisible();
   await expect.element(screen.getByText("codex / GLM-5.4")).toBeVisible();
   await expect.element(screen.getByText("t3-mira-bot")).toBeVisible();
   await expect.element(screen.getByText("主管的说明：")).toBeVisible();
   await expect.element(screen.getByText(/使用 GLM-5\.4 做一个简单的单页网页 demo。/)).toBeVisible();
 
-  await userEvent.click(screen.getByRole("button", { name: "更多" }));
+  await userEvent.click(screen.getByRole("button", { name: "更多" }).first());
   await userEvent.click(page.getByRole("menuitem", { name: "重命名" }));
   const input = screen.getByRole("textbox", { name: "重命名话题" });
   await expect.element(input).toHaveValue("GLM-5.4 简单网页 demo");
   await userEvent.clear(input);
   await userEvent.type(input, "新版网页 demo{Enter}");
   expect(actions.renameTask).toHaveBeenCalledExactlyOnceWith("task-1", "新版网页 demo");
+});
+
+it("attaches separate relay pills for handoff and collaborate dispatches in the same topic", async () => {
+  const actions = makeActions();
+  const origin: MxMessage = {
+    seq: 1,
+    roomId: ROOM.id,
+    by: ME,
+    at: 1_000,
+    text: "派活写个小游戏网页",
+    kind: "text",
+  };
+  const root: MxMessage = {
+    seq: 2,
+    roomId: ROOM.id,
+    replyTo: 1,
+    by: "lead",
+    at: 1_100,
+    text: "开发助手：先做一版贪吃蛇网页。",
+    kind: "dispatch",
+    task: {
+      id: "task-snake",
+      title: "制作小游戏网页",
+      requesterId: "lead",
+      doerId: "coder",
+      roomId: ROOM.id,
+      status: "done",
+      mode: "handoff",
+      brief: "单文件贪吃蛇网页，支持键盘和触屏。",
+      startedAt: 1_100,
+      endedAt: 1_500,
+    },
+  };
+  const followUpDispatch: MxMessage = {
+    seq: 3,
+    roomId: ROOM.id,
+    thread: 2,
+    by: "lead",
+    at: 2_000,
+    text: "开发助手：再一起把网页改成 2048，完成后回传我。",
+    kind: "dispatch",
+    task: {
+      id: "task-2048",
+      title: "小游戏网页改为 2048",
+      requesterId: "lead",
+      doerId: "coder",
+      roomId: ROOM.id,
+      status: "running",
+      mode: "collaborate",
+      brief: "改成单文件 2048 并保留最高分。",
+      startedAt: 2_000,
+    },
+  };
+  const space: MxSpace = {
+    now: 2_500,
+    assistants: [LEAD, CODER],
+    rooms: [ROOM],
+    messages: [origin, root, followUpDispatch],
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 460, height: 640 }}>
+      <ThreadPanel
+        space={space}
+        room={ROOM}
+        sessions={[]}
+        root={root}
+        now={2_500}
+        userName="你"
+        actions={actions}
+      />
+    </div>,
+    { router: false },
+  );
+
+  await expect.element(screen.getByText("派活写个小游戏网页").first()).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /转交给开发助手.*制作小游戏网页/ }))
+    .toBeVisible();
+  const collabToggle = screen.getByRole("button", {
+    name: /拉开发助手协作.*小游戏网页改为 2048/,
+  });
+  await expect.element(collabToggle).toBeVisible();
+
+  await userEvent.click(collabToggle);
+  await expect.element(screen.getByText("协作模式")).toBeVisible();
+  await expect.element(screen.getByText("改成单文件 2048 并保留最高分。")).toBeVisible();
 });
 
 it("renders human-started topics directly without a brief card", async () => {
@@ -518,4 +600,63 @@ it("hides the reopen/archive action while an assistant is actively replying in a
   await expect.element(screen.getByRole("img", { name: "进行中" })).toBeVisible();
   expect(screen.getByRole("button", { name: "重新打开" }).query()).toBeNull();
   expect(screen.getByRole("button", { name: "收尾" }).query()).toBeNull();
+});
+
+it("renders Feishu-aligned origin subtitle, composite avatar, and subscribe toggle", async () => {
+  const setTopicSubscription = vi.fn();
+  const actions: MxActions = {
+    ...makeActions(),
+    setTopicSubscription,
+  };
+  const dmRoom: MxRoom = {
+    id: "dm-lead",
+    kind: "dm",
+    title: "主管",
+    assistantId: "lead",
+    members: [ME, "lead"],
+    lastAt: 2_000,
+    unread: 0,
+  };
+  const root: MxMessage = {
+    seq: 5,
+    roomId: dmRoom.id,
+    by: "lead",
+    at: 1_000,
+    text: "【每日简报】待拍板事项",
+    kind: "answer",
+  };
+  const space: MxSpace = {
+    now: 2_000,
+    assistants: [LEAD],
+    rooms: [dmRoom],
+    messages: [root],
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 640, height: 600 }}>
+      <ThreadPanel
+        space={space}
+        room={dmRoom}
+        sessions={[]}
+        root={root}
+        now={2_000}
+        userName="吴春霖"
+        actions={actions}
+      />
+    </div>,
+    { router: false },
+  );
+
+  expect(document.querySelector(".mx-thread-avatar-main")).not.toBeNull();
+  expect(document.querySelector(".mx-thread-avatar-badge .mx-face")).not.toBeNull();
+
+  const originBtn = screen.getByRole("button", { name: "主管和吴春霖的会话" });
+  await expect.element(originBtn).toBeVisible();
+  await userEvent.click(originBtn);
+  expect(actions.openRoom).toHaveBeenCalledWith(dmRoom.id);
+
+  const subBtn = screen.getByRole("button", { name: "订阅话题" });
+  await expect.element(subBtn).toHaveAttribute("aria-pressed", "false");
+  await userEvent.click(subBtn);
+  expect(setTopicSubscription).toHaveBeenCalledWith(dmRoom.id, root.seq, true);
 });

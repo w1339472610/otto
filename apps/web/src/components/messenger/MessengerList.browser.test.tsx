@@ -8,6 +8,7 @@ import { ME, type MxAssistant, type MxRoom, type MxSpace } from "./messengerMode
 import {
   dismissUndoToast,
   getMessengerUiState,
+  setGroupRailOpen,
   solveRoom,
   togglePinRoom,
   unsolveRoom,
@@ -179,7 +180,14 @@ it("creates a channel with the default assistant and picked assistants from the 
   await expect.element(dialog).not.toBeInTheDocument();
 });
 
-it("omits the inbox tab from the left sidebar scope tabs", async () => {
+it("hides the filter group rail by default and reveals scope groups when expanded", async () => {
+  setGroupRailOpen(false);
+  using _resetRail = {
+    [Symbol.dispose]: () => {
+      setGroupRailOpen(false);
+    },
+  };
+
   await using screen = await render(
     <MessengerList
       space={space}
@@ -195,9 +203,26 @@ it("omits the inbox tab from the left sidebar scope tabs", async () => {
     { router: false },
   );
 
+  // Collapsed by default: the left group rail is inert/hidden and the top-left trigger is shown.
+  expect(screen.getByRole("tab", { name: "消息" }).query()).toBeNull();
+  const expandBtn = screen.getByRole("button", { name: "展开分组" });
+  await expect.element(expandBtn).toBeVisible();
+
+  await userEvent.click(expandBtn);
+
   expect(screen.getByRole("tab", { name: "收件箱" }).query()).toBeNull();
-  await expect.element(screen.getByRole("tab", { name: "全部" })).toBeVisible();
-  await expect.element(screen.getByRole("tab", { name: "助手" })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: "消息" })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: /未读/ })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: /助手/ })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: /已完成/ })).toBeVisible();
+
+  // Switch to 助手, collapse the rail, and verify the header reflects the active filter with a reset button.
+  await userEvent.click(screen.getByRole("tab", { name: /助手/ }));
+  await userEvent.click(screen.getByRole("button", { name: "收起分组" }));
+
+  await expect.element(screen.getByRole("button", { name: "展开分组" })).toHaveTextContent("助手");
+  await userEvent.click(screen.getByRole("button", { name: "返回全部消息" }));
+  await expect.element(screen.getByRole("button", { name: "展开分组" })).toHaveTextContent("消息");
 });
 
 it("positions the new button tooltip below and hides it while the menu is open", async () => {
@@ -304,4 +329,30 @@ it("shows [有人@我] prefix and mention badge when a room has unread user ment
   const quietRow = screen.getByRole("button", { name: /普通频道/ }).element();
   expect(quietRow.hasAttribute("data-mention-me")).toBe(false);
   expect(quietRow.querySelector(".mx-v2-mention-me")).toBeNull();
+});
+
+it("toggles the inline search field from the single-row header", async () => {
+  await using screen = await render(
+    <MessengerList
+      space={space}
+      now={0}
+      roomId={room.id}
+      onOpenRoom={vi.fn()}
+      onOpenThread={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onCreateChannel={vi.fn()}
+      onCreateAssistant={vi.fn()}
+      onDeleteRoom={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  expect(screen.getByRole("searchbox", { name: "搜索" }).query()).toBeNull();
+
+  await userEvent.click(screen.getByRole("button", { name: "搜索会话" }));
+  const searchInput = screen.getByRole("searchbox", { name: "搜索" });
+  await expect.element(searchInput).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "关闭搜索" }));
+  expect(screen.getByRole("searchbox", { name: "搜索" }).query()).toBeNull();
 });

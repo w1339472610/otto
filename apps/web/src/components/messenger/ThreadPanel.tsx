@@ -2,12 +2,12 @@ import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
 import { splitBotMentions } from "@t3tools/shared/botMentions";
 import {
   ArrowDownIcon,
+  BookmarkCheckIcon,
+  BookmarkPlusIcon,
   ChevronLeftIcon,
-  ChevronRightIcon,
   CircleCheckIcon,
-  CpuIcon,
-  FolderIcon,
   Maximize2Icon,
+  MessageSquareTextIcon,
   Minimize2Icon,
   MoreHorizontalIcon,
   RotateCcwIcon,
@@ -27,22 +27,20 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "~/components/ui/menu";
-import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
-import { IdentityFace } from "./Faces";
+import { AssistantFace, RoomFace } from "./Faces";
 import { LoadEarlierMessages } from "./LoadEarlierMessages";
 import { MessageItem, Star, TASK_WORDS } from "./MessageItem";
 import { MessengerComposer } from "./MessengerComposer";
 import { useAutoScroll, useVisibleMessages } from "./messengerHooks";
 import { useFlash } from "./messengerContext";
 import { BotSelectionToolbar } from "./BotSelectionToolbar";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
 import {
   ME,
   assistantOf,
+  isTopicSubscribed,
   oneLine,
-  resolveTaskModelDisplay,
   resolveTopicState,
   speakerName,
   type MxActions,
@@ -73,16 +71,11 @@ export function ThreadPanel(props: {
 }) {
   const { space, root, now, actions } = props;
   const flash = useFlash();
-  const [briefOpen, setBriefOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const topicState = resolveTopicState(space, props.room.id, root.seq, { root });
   const { replies, tasks: allTopicTasks, status: topicStatus, archived, live } = topicState;
   const task = root.task ?? topicState.primaryTask;
-  const taskModel =
-    task?.modelSelection === undefined
-      ? undefined
-      : resolveTaskModelDisplay(task.modelSelection, props.providers);
   const {
     attach: scrollRef,
     isAway,
@@ -184,6 +177,20 @@ export function ThreadPanel(props: {
   const archiveLabel = archived ? "重新打开" : "收尾";
   const expanded = props.expanded === true;
   const expandLabel = expanded ? "还原宽度" : "展开面板";
+  const subscribed = isTopicSubscribed(space, props.room.id, root.seq, { root, replies });
+  const subscribeLabel = subscribed ? "取消订阅话题" : "订阅话题";
+  const dmAssistant =
+    props.room.kind === "dm" ? assistantOf(space, props.room.assistantId) : undefined;
+  const originLabel =
+    props.room.kind === "channel"
+      ? `# ${props.room.title}`
+      : `${dmAssistant?.name ?? props.room.title}和${props.userName || "你"}的会话`;
+  const toggleSubscribe = () => {
+    if (actions.setTopicSubscription === undefined) return;
+    const nextSubscribed = !subscribed;
+    actions.setTopicSubscription(props.room.id, root.seq, nextSubscribed);
+    flash(nextSubscribed ? "已订阅话题" : "已取消订阅");
+  };
   const toggleArchive = () => {
     if (allTopicTasks.length === 0) return;
     const nextArchived = !archived;
@@ -254,14 +261,51 @@ export function ThreadPanel(props: {
         >
           <ChevronLeftIcon />
         </button>
-        <div className="mx-thread-head-main">
-          <h2 className="mx-thread-heading">话题</h2>
-          <span className="mx-thread-room">
-            {props.room.kind === "channel" ? `# ${props.room.title}` : props.room.title}
-          </span>
+        <div className="mx-thread-head-left">
+          <div className="mx-thread-avatar" aria-hidden="true">
+            <span className="mx-thread-avatar-main">
+              <MessageSquareTextIcon />
+            </span>
+            <span className="mx-thread-avatar-badge">
+              {props.room.kind === "dm" ? (
+                <AssistantFace assistant={dmAssistant} size={16} />
+              ) : (
+                <RoomFace room={props.room} assistants={space.assistants} size={16} />
+              )}
+            </span>
+          </div>
+          <div className="mx-thread-head-main">
+            <div className="mx-thread-title-row">
+              <h2 className="mx-thread-heading">话题</h2>
+              {status}
+            </div>
+            <div className="mx-thread-origin">
+              <span className="mx-thread-origin-prefix">来自：</span>
+              <button
+                type="button"
+                className="mx-thread-room mx-thread-origin-link"
+                onClick={() => actions.openRoom(props.room.id)}
+              >
+                {originLabel}
+              </button>
+            </div>
+          </div>
         </div>
         <div className="mx-thread-head-acts">
-          {status}
+          {actions.setTopicSubscription !== undefined && (
+            <button
+              type="button"
+              className="mx-icon-btn mx-thread-sub-btn"
+              aria-label={subscribeLabel}
+              aria-pressed={subscribed}
+              data-tip={subscribeLabel}
+              data-tip-pos="below"
+              data-on={subscribed || undefined}
+              onClick={toggleSubscribe}
+            >
+              {subscribed ? <BookmarkCheckIcon /> : <BookmarkPlusIcon />}
+            </button>
+          )}
           {showArchiveButton && (
             <button
               type="button"
@@ -347,109 +391,27 @@ export function ThreadPanel(props: {
           </button>
         </div>
       </div>
-      {task !== undefined && (
+      {renaming && task !== undefined && (
         <div className="mx-brief-wrap">
-          <div className="mx-brief" data-open={briefOpen || undefined}>
-            {renaming ? (
-              <input
-                type="text"
-                className="mx-thread-rename-input"
-                aria-label="重命名话题"
-                value={draftTitle}
-                autoFocus
-                onChange={(event) => setDraftTitle(event.target.value)}
-                onBlur={commitRename}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    commitRename();
-                  } else if (event.key === "Escape") {
-                    event.preventDefault();
-                    setRenaming(false);
-                  }
-                }}
-              />
-            ) : (
-              <button
-                type="button"
-                aria-expanded={briefOpen}
-                onClick={() => setBriefOpen((value) => !value)}
-              >
-                <span className="mx-brief-row">
-                  <SharedTooltipTrigger render={<span className="mx-brief-title" />} label={title}>
-                    {title}
-                  </SharedTooltipTrigger>
-                  <span className="mx-brief-handoff">
-                    <span className="mx-brief-actor">
-                      <span className="mx-brief-actor-face" aria-hidden>
-                        <IdentityFace
-                          id={requester?.id ?? ME}
-                          size={18}
-                          assistants={space.assistants}
-                          userName={props.userName}
-                        />
-                      </span>
-                      <strong>{requester?.name ?? "你"}</strong>
-                    </span>
-                    <span className="mx-brief-handoff-verb">交给</span>
-                    <span className="mx-brief-actor">
-                      <span className="mx-brief-actor-face" aria-hidden>
-                        <IdentityFace
-                          id={task.doerId}
-                          size={18}
-                          assistants={space.assistants}
-                          userName={props.userName}
-                        />
-                      </span>
-                      <strong>{doer?.name ?? "助手"}</strong>
-                    </span>
-                  </span>
-                  <span className="mx-chev">
-                    <ChevronRightIcon />
-                  </span>
-                </span>
-              </button>
-            )}
-            {briefOpen && (
-              <div className="mx-brief-body">
-                {(taskModel !== undefined || task.workspaceRoot !== undefined) && (
-                  <div className="mx-brief-meta">
-                    {taskModel !== undefined && (
-                      <SharedTooltipTrigger
-                        render={<span className="mx-brief-pill" />}
-                        label={taskModel.rawLabel}
-                      >
-                        {taskModel.provider !== undefined ? (
-                          <ProviderInstanceIcon
-                            driverKind={taskModel.provider.driver}
-                            displayName={taskModel.providerLabel}
-                            accentColor={taskModel.provider.accentColor}
-                            acpRegistryIconUrl={taskModel.provider.iconUrl}
-                            className="mx-brief-model-ic"
-                            iconClassName="size-3"
-                            indicatorBackground="var(--mx-panel)"
-                          />
-                        ) : (
-                          <CpuIcon />
-                        )}
-                        <span className="mx-brief-pill-text">{taskModel.fullLabel}</span>
-                      </SharedTooltipTrigger>
-                    )}
-                    {task.workspaceRoot !== undefined && (
-                      <SharedTooltipTrigger
-                        render={<span className="mx-brief-pill" />}
-                        label={task.workspaceRoot}
-                      >
-                        <FolderIcon />
-                        <span className="mx-brief-pill-text">{folderName(task.workspaceRoot)}</span>
-                      </SharedTooltipTrigger>
-                    )}
-                  </div>
-                )}
-                <div className="mx-brief-said">{requester?.name ?? "你"}的说明：</div>
-                {task.brief}
-              </div>
-            )}
+          <div className="mx-brief">
+            <input
+              type="text"
+              className="mx-thread-rename-input"
+              aria-label="重命名话题"
+              value={draftTitle}
+              autoFocus
+              onChange={(event) => setDraftTitle(event.target.value)}
+              onBlur={commitRename}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  commitRename();
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  setRenaming(false);
+                }
+              }}
+            />
           </div>
         </div>
       )}
@@ -460,6 +422,7 @@ export function ThreadPanel(props: {
               <MessageItem
                 space={space}
                 environmentId={props.environmentId}
+                providers={props.providers}
                 sessions={props.sessions}
                 message={origin}
                 now={now}
@@ -469,36 +432,58 @@ export function ThreadPanel(props: {
                 onExpandBody={pauseFollowing}
                 onOpenThread={(seq) => actions.openThread(props.room.id, seq)}
               />
-            ) : task === undefined ? (
+            ) : (
               <MessageItem
                 space={space}
                 environmentId={props.environmentId}
+                providers={props.providers}
                 sessions={props.sessions}
                 message={root}
                 now={now}
                 userName={props.userName}
                 actions={actions}
                 inThread
+                rootTask={task}
                 onExpandBody={pauseFollowing}
                 onOpenThread={() => {}}
               />
-            ) : null}
-            {(live || replies.length > 0) && (
+            )}
+            {(live ||
+              replies.length > 0 ||
+              (origin !== undefined && root.kind === "dispatch" && root.task !== undefined)) && (
               <div className="mx-new">
                 <span>新消息</span>
               </div>
             )}
-            {replies.length === 0 && (
-              <div className="mx-empty">
-                <span>{live ? `${name} 正在做` : "还没有回复"}</span>
-              </div>
+            {origin !== undefined && root.kind === "dispatch" && root.task !== undefined && (
+              <MessageItem
+                space={space}
+                environmentId={props.environmentId}
+                providers={props.providers}
+                sessions={props.sessions}
+                message={root}
+                now={now}
+                userName={props.userName}
+                actions={actions}
+                inThread
+                rootTask={task}
+                onExpandBody={pauseFollowing}
+                onOpenThread={() => {}}
+              />
             )}
+            {replies.length === 0 &&
+              !(origin !== undefined && root.kind === "dispatch" && root.task !== undefined) && (
+                <div className="mx-empty">
+                  <span>{live ? `${name} 正在做` : "还没有回复"}</span>
+                </div>
+              )}
             <LoadEarlierMessages hiddenCount={hiddenCount} step={loadStep} onLoad={loadEarlier} />
             {visibleReplies.map((reply) => (
               <MessageItem
                 key={reply.seq}
                 space={space}
                 environmentId={props.environmentId}
+                providers={props.providers}
                 sessions={props.sessions}
                 message={reply}
                 now={now}
@@ -548,8 +533,4 @@ export function ThreadPanel(props: {
       <BotSelectionToolbar viewport={scrollElement} onQuote={(text) => quoteRef.current(text)} />
     </aside>
   );
-}
-
-function folderName(path: string): string {
-  return path.split(/[\\/]/).findLast((part) => part !== "") ?? path;
 }

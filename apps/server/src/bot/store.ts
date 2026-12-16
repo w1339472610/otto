@@ -32,6 +32,7 @@ export interface BotMetaState {
   readonly inbox: ReadonlyArray<BotInboxItem>;
   readonly proactive?: BotProactiveConfig;
   readonly routines?: ReadonlyArray<BotRoutine>;
+  readonly topicSubscriptions?: Readonly<Record<string, boolean>>;
 }
 
 export interface BotStoredState extends BotMetaState {
@@ -127,6 +128,7 @@ export function makeBotStore(deps: BotStoreDeps) {
   const inboxFile = path.join(botDir, "inbox.json");
   const proactiveFile = path.join(botDir, "proactive.json");
   const routinesFile = path.join(botDir, "routines.json");
+  const topicSubscriptionsFile = path.join(botDir, "topic-subscriptions.json");
   const roomsDir = path.join(botDir, "rooms");
   const docsDir = path.join(botDir, "docs");
 
@@ -217,6 +219,9 @@ export function makeBotStore(deps: BotStoreDeps) {
     if (meta.routines !== undefined) {
       yield* writeAtomic(routinesFile, encodePrettyJson(meta.routines));
     }
+    if (meta.topicSubscriptions !== undefined) {
+      yield* writeAtomic(topicSubscriptionsFile, encodePrettyJson(meta.topicSubscriptions));
+    }
   });
 
   const appendEntry = Effect.fn("BotStore.appendEntry")(function* (
@@ -300,6 +305,10 @@ export function makeBotStore(deps: BotStoreDeps) {
     const inbox = yield* readJson<ReadonlyArray<BotInboxItem>>(inboxFile, []);
     const proactive = yield* readJson<BotProactiveConfig | undefined>(proactiveFile, undefined);
     const routines = yield* readJson<ReadonlyArray<BotRoutine>>(routinesFile, []);
+    const topicSubscriptions = yield* readJson<Readonly<Record<string, boolean>> | undefined>(
+      topicSubscriptionsFile,
+      undefined,
+    );
 
     const effectiveAssistants = assistants.length > 0 ? assistants : seed(restartedAt).assistants;
     const effectiveChannels = channels.length > 0 ? channels : seed(restartedAt).channels;
@@ -322,6 +331,7 @@ export function makeBotStore(deps: BotStoreDeps) {
       inbox,
       ...(proactive !== undefined ? { proactive } : {}),
       routines,
+      ...(topicSubscriptions !== undefined ? { topicSubscriptions } : {}),
       messages,
     } satisfies BotStoredState;
   });

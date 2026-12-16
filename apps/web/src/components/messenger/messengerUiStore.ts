@@ -3,7 +3,14 @@ import { useSyncExternalStore } from "react";
 import type { MxSpace } from "./messengerModel";
 import { messengerMock } from "./messengerMock";
 
-export type BotSidebarTabKey = "dm" | "channel" | "topic";
+export type BotSidebarTabKey =
+  | "unread"
+  | "waiting"
+  | "mention"
+  | "dm"
+  | "channel"
+  | "topic"
+  | "solved";
 
 export type ModeSlideDirection = "to-bot" | "to-sessions";
 
@@ -43,6 +50,7 @@ export interface MessengerUiPersisted {
 }
 
 export interface MessengerUiState extends MessengerUiPersisted {
+  readonly groupRailOpen: boolean;
   readonly lastBotReturn: BotReturnTarget | null;
   readonly undoToast: UndoToastState | null;
   readonly modeTransition: ModeTransitionState | null;
@@ -53,9 +61,13 @@ const STORAGE_KEY = "t3code:messenger:ui-state:v1";
 const LEGACY_LAST_ROOM_KEY = "t3code:messenger:last-room";
 
 const DEFAULT_VISIBLE_TABS: Record<BotSidebarTabKey, boolean> = {
+  unread: true,
+  waiting: true,
+  mention: true,
   dm: true,
   channel: true,
   topic: true,
+  solved: true,
 };
 
 function defaultPersisted(): MessengerUiPersisted {
@@ -147,6 +159,7 @@ const LOADED_AT = Date.now();
 
 let currentState: MessengerUiState = {
   ...readPersisted(),
+  groupRailOpen: false,
   lastBotReturn: null,
   undoToast: null,
   modeTransition: null,
@@ -342,6 +355,12 @@ export function unsnoozeTask(taskId: string): void {
     delete next[taskId];
     return { ...prev, snoozedTasks: next };
   });
+}
+
+export function setGroupRailOpen(open: boolean): void {
+  if (currentState.groupRailOpen === open) return;
+  currentState = { ...currentState, groupRailOpen: open };
+  emit();
 }
 
 export function toggleVisibleTab(tab: BotSidebarTabKey): void {

@@ -96,9 +96,8 @@ function makeActions(): MxActions {
   };
 }
 
-it("renders unified inbox header with only active needs_you and in_progress items and jumps to inbox drawer", async () => {
+it("renders collapsible active, completed, and settled groups with bot status avatars and archive/restore actions", async () => {
   const actions = makeActions();
-  const onOpenInbox = vi.fn();
   const waitingTask = makeTask({ id: "t-wait", title: "OAuth 回调超时修复", status: "waiting" });
   const runningTask = makeTask({
     id: "t-run",
@@ -120,148 +119,144 @@ it("renders unified inbox header with only active needs_you and in_progress item
   });
 
   await using screen = await render(
-    <div className="mx-root">
-      <ConversationFocusCard
-        space={SPACE}
-        waitingTopics={[makeTopic(waitingTask, 10)]}
-        unansweredChoices={[]}
-        runningTopics={[makeTopic(runningTask, 12)]}
-        queuedTopics={[]}
-        completedTopics={[makeTopic(completedTask, 11)]}
-        settledTopics={[makeTopic(settledTask, 13)]}
-        mode="inline"
-        actions={actions}
-        onOpenInbox={onOpenInbox}
-      />
-    </div>,
+    <SharedTooltipProvider>
+      <div className="mx-root">
+        <ConversationFocusCard
+          space={SPACE}
+          waitingTopics={[makeTopic(waitingTask, 10)]}
+          unansweredChoices={[]}
+          runningTopics={[makeTopic(runningTask, 12)]}
+          queuedTopics={[]}
+          completedTopics={[makeTopic(completedTask, 11)]}
+          settledTopics={[makeTopic(settledTask, 13)]}
+          mode="inline"
+          actions={actions}
+        />
+      </div>
+    </SharedTooltipProvider>,
     { router: false },
   );
 
-  await expect.element(screen.getByRole("button", { name: "收件箱 2 归档" })).toBeVisible();
-  const labels = [...screen.container.querySelectorAll(".mx-fc-sec:first-child .mx-fc-label")].map(
-    (node) => node.textContent,
-  );
-  expect(labels).toStrictEqual([
-    "收件箱",
-    "整理 Notion 发布清单",
-    "修复头像裁剪",
-    "修复登录按钮对齐",
-    "OAuth 回调超时修复",
-  ]);
-  await expect.element(screen.getByText("需要你")).toBeVisible();
+  // Three collapsible groups: 进行中 (expanded), 已完成 (expanded), 已收尾 (collapsed by default).
+  const activeToggle = screen.getByRole("button", { name: /^进行中/ });
+  const completedToggle = screen.getByRole("button", { name: "已完成 1" });
+  const settledToggle = screen.getByRole("button", { name: "已收尾 1" });
+  await expect.element(activeToggle).toHaveAttribute("aria-expanded", "true");
+  await expect.element(completedToggle).toHaveAttribute("aria-expanded", "true");
+  await expect.element(settledToggle).toHaveAttribute("aria-expanded", "false");
+
+  // Bot status avatars render with distinct status attributes.
+  expect(screen.container.querySelector('.mx-fc-av[data-status="waiting"]')).not.toBeNull();
+  expect(screen.container.querySelector('.mx-fc-av[data-status="running"]')).not.toBeNull();
+  expect(screen.container.querySelector('.mx-fc-av[data-status="done"]')).not.toBeNull();
+  await expect.element(screen.getByText("去处理")).toBeVisible();
   await expect.element(screen.getByText("2/3")).toBeVisible();
+  await expect.element(screen.getByText("修复登录按钮对齐")).toBeVisible();
+  expect(screen.getByText("修复头像裁剪").query()).toBeNull();
 
-  await userEvent.click(screen.getByRole("button", { name: "收件箱 2 归档" }));
-  expect(onOpenInbox).toHaveBeenCalledTimes(1);
-
-  const moreButton = screen.getByRole("button", { name: "更多" });
-  expect(moreButton.element().querySelector("svg")).toBeNull();
-  await userEvent.click(moreButton);
-  expect(onOpenInbox).toHaveBeenCalledTimes(2);
-
-  const collapseToggle = screen.getByRole("button", { name: "收起收件箱" });
-  await expect.element(collapseToggle).toHaveAttribute("aria-expanded", "true");
-  await userEvent.click(collapseToggle);
-  expect(onOpenInbox).toHaveBeenCalledTimes(2);
+  // Collapsing 进行中 hides its items and keeps an amber warning dot for urgent items.
+  await userEvent.click(activeToggle);
+  await expect.element(activeToggle).toHaveAttribute("aria-expanded", "false");
   expect(screen.getByText("OAuth 回调超时修复").query()).toBeNull();
-  expect(screen.getByRole("button", { name: "更多" }).query()).toBeNull();
-  await expect
-    .element(screen.getByRole("button", { name: "收件箱 2 待办 · 2 归档" }))
-    .toBeVisible();
-
-  await userEvent.click(screen.getByRole("button", { name: "收件箱 2 待办 · 2 归档" }));
-  expect(onOpenInbox).toHaveBeenCalledTimes(3);
-
-  const expandToggle = screen.getByRole("button", { name: "展开收件箱" });
-  await expect.element(expandToggle).toHaveAttribute("aria-expanded", "false");
-  await userEvent.click(expandToggle);
+  expect(screen.container.querySelector(".mx-fc-warn-dot")).not.toBeNull();
+  await userEvent.click(activeToggle);
   await expect.element(screen.getByText("OAuth 回调超时修复")).toBeVisible();
+
+  // Collapsing 已完成 hides completed items.
+  await userEvent.click(completedToggle);
+  await expect.element(completedToggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByText("修复登录按钮对齐").query()).toBeNull();
+  await userEvent.click(completedToggle);
+  await expect.element(screen.getByText("修复登录按钮对齐")).toBeVisible();
+
+  // Hovering a completed item exposes the 收尾 action.
+  const completedRow = screen.getByText("修复登录按钮对齐").element().closest(".mx-fc-row-wrap")!;
+  await userEvent.hover(completedRow);
+  const archiveBtn = completedRow.querySelector<HTMLButtonElement>("button[aria-label='收尾']")!;
+  await userEvent.click(archiveBtn);
+  expect(actions.archiveTask).toHaveBeenCalledWith("t-completed", true);
+
+  // Expanding 已收尾 shows settled items and exposes 恢复 on hover.
+  await userEvent.click(settledToggle);
+  await expect.element(settledToggle).toHaveAttribute("aria-expanded", "true");
+  await expect.element(screen.getByText("修复头像裁剪")).toBeVisible();
+  const settledRow = screen.getByText("修复头像裁剪").element().closest(".mx-fc-row-wrap")!;
+  await userEvent.hover(settledRow);
+  const restoreBtn = settledRow.querySelector<HTMLButtonElement>("button[aria-label='恢复']")!;
+  await userEvent.click(restoreBtn);
+  expect(actions.archiveTask).toHaveBeenCalledWith("t-settled", false);
 
   await userEvent.click(screen.getByText("OAuth 回调超时修复"));
   expect(actions.openThread).toHaveBeenCalledWith("dm-mira", 10);
 });
 
-it("limits inbox preview to the 5 most recent items with running items first", async () => {
+it("paginates large active and completed groups in batches of 10 and enables scrollbar-free scrolling", async () => {
   const actions = makeActions();
-  const runningOlder = makeTask({
-    id: "t-run-old",
-    title: "进行中-较早",
-    status: "running",
-    startedAt: SPACE.now - 500_000,
-  });
-  const runningNewer = makeTask({
-    id: "t-run-new",
-    title: "进行中-较新",
-    status: "running",
-    startedAt: SPACE.now - 400_000,
-  });
-  const doneNewest = makeTask({
-    id: "t-done-1",
-    title: "已完成-最新",
-    status: "done",
-    startedAt: SPACE.now - 10_000,
-  });
-  const waitingMid = makeTask({
-    id: "t-wait-1",
-    title: "需要你-次新",
-    status: "waiting",
-    startedAt: SPACE.now - 20_000,
-  });
-  const settledThird = makeTask({
-    id: "t-settled-1",
-    title: "已归档-第三",
-    status: "done",
-    archived: true,
-    startedAt: SPACE.now - 30_000,
-  });
-  const doneOverflow = makeTask({
-    id: "t-done-overflow",
-    title: "超出不显示-1",
-    status: "done",
-    startedAt: SPACE.now - 40_000,
-  });
-  const waitingOverflow = makeTask({
-    id: "t-wait-overflow",
-    title: "超出不显示-2",
-    status: "waiting",
-    startedAt: SPACE.now - 50_000,
-  });
+  const runningTopics = Array.from({ length: 18 }, (_, index) =>
+    makeTopic(
+      makeTask({
+        id: `t-run-${index + 1}`,
+        title: `进行中任务-${index + 1}`,
+        status: "running",
+        startedAt: SPACE.now - index * 1000,
+      }),
+      100 + index,
+    ),
+  );
+  const completedTopics = Array.from({ length: 14 }, (_, index) =>
+    makeTopic(
+      makeTask({
+        id: `t-done-${index + 1}`,
+        title: `已完成任务-${index + 1}`,
+        status: "done",
+        startedAt: SPACE.now - index * 1000,
+      }),
+      200 + index,
+    ),
+  );
 
   await using screen = await render(
-    <div className="mx-root">
-      <ConversationFocusCard
-        space={SPACE}
-        waitingTopics={[makeTopic(waitingMid, 20), makeTopic(waitingOverflow, 10)]}
-        unansweredChoices={[]}
-        runningTopics={[makeTopic(runningOlder, 1), makeTopic(runningNewer, 2)]}
-        queuedTopics={[]}
-        completedTopics={[makeTopic(doneNewest, 30), makeTopic(doneOverflow, 15)]}
-        settledTopics={[makeTopic(settledThird, 18)]}
-        mode="inline"
-        actions={actions}
-      />
-    </div>,
+    <SharedTooltipProvider>
+      <div className="mx-root">
+        <ConversationFocusCard
+          space={SPACE}
+          waitingTopics={[]}
+          unansweredChoices={[]}
+          runningTopics={runningTopics}
+          queuedTopics={[]}
+          completedTopics={completedTopics}
+          settledTopics={[]}
+          mode="inline"
+          actions={actions}
+        />
+      </div>
+    </SharedTooltipProvider>,
     { router: false },
   );
 
-  const labels = [...screen.container.querySelectorAll(".mx-fc-sec:first-child .mx-fc-label")].map(
-    (node) => node.textContent,
-  );
-  expect(labels).toStrictEqual([
-    "收件箱",
-    "进行中-较新",
-    "进行中-较早",
-    "已完成-最新",
-    "需要你-次新",
-    "已归档-第三",
-  ]);
-  expect(screen.getByText("超出不显示-1").query()).toBeNull();
-  expect(screen.getByText("超出不显示-2").query()).toBeNull();
+  // Initial quotas: 5 active, 3 completed (when active items exist).
+  const activeGroup = screen.container.querySelector('[data-focus-group="active"]')!;
+  const completedGroup = screen.container.querySelector('[data-focus-group="completed"]')!;
+  expect(activeGroup.querySelectorAll(".mx-fc-sub-row")).toHaveLength(5);
+  expect(completedGroup.querySelectorAll(".mx-fc-sub-row")).toHaveLength(3);
+  expect(activeGroup.querySelector(".mx-fc-sub-list[data-scrollable]")).toBeNull();
+
+  // First click expands active by +10 (5 -> 15) and enables scrollable container.
+  await userEvent.click(screen.getByRole("button", { name: /展开其余 13 项/ }));
+  expect(activeGroup.querySelectorAll(".mx-fc-sub-row")).toHaveLength(15);
+  expect(activeGroup.querySelector(".mx-fc-sub-list[data-scrollable]")).not.toBeNull();
+
+  // Second click expands remaining 3 (15 -> 18).
+  await userEvent.click(screen.getByRole("button", { name: /展开其余 3 项/ }));
+  expect(activeGroup.querySelectorAll(".mx-fc-sub-row")).toHaveLength(18);
+
+  // Clicking 收起 resets back to the default 5 items.
+  await userEvent.click(screen.getByRole("button", { name: "收起" }));
+  expect(activeGroup.querySelectorAll(".mx-fc-sub-row")).toHaveLength(5);
 });
 
 it("keeps a compact card when there are no tasks", async () => {
   const actions = makeActions();
-  const onOpenInbox = vi.fn();
 
   await using screen = await render(
     <div className="mx-root">
@@ -275,22 +270,14 @@ it("keeps a compact card when there are no tasks", async () => {
         settledTopics={[]}
         mode="inline"
         actions={actions}
-        onOpenInbox={onOpenInbox}
       />
     </div>,
     { router: false },
   );
 
-  await expect.element(screen.getByRole("button", { name: "收件箱 无待办" })).toBeVisible();
-  await expect
-    .element(screen.getByRole("button", { name: "展开收件箱" }))
-    .toHaveAttribute("aria-expanded", "false");
-  expect(screen.getByRole("button", { name: "更多" }).query()).toBeNull();
+  await expect.element(screen.getByText("暂无事项话题")).toBeVisible();
+  expect(screen.getByRole("button", { name: /收件箱/ }).query()).toBeNull();
   expect(screen.getByRole("button", { name: /已收尾/ }).query()).toBeNull();
-
-  expect(screen.getByText("当前无待办").query()).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "展开收件箱" }));
-  await expect.element(screen.getByText("当前无待办")).toBeVisible();
 });
 
 it("shows a detail hover card for active tasks and unanswered choices", async () => {
@@ -389,7 +376,6 @@ it("renders pinned messages in a collapsible block that jumps to the original me
           mode="popover"
           actions={actions}
           onDismissPopover={onDismissPopover}
-          onToggleTimeline={vi.fn()}
           onToggleMedia={vi.fn()}
           hasNotice
           onToggleNotice={onToggleNotice}
@@ -399,11 +385,11 @@ it("renders pinned messages in a collapsible block that jumps to the original me
     { router: false },
   );
 
-  // Channel notice section sits at the very bottom after inbox and drawer actions.
+  // Channel notice section sits at the very bottom after empty state, settled group, and drawer actions.
   const sectionFirstLabels = [...screen.container.querySelectorAll(".mx-fc-sec")].map(
     (section) => section.querySelector(".mx-fc-label")?.textContent,
   );
-  expect(sectionFirstLabels).toStrictEqual(["收件箱", "话题脉络", "群公告"]);
+  expect(sectionFirstLabels).toStrictEqual(["当前无待办", "已收尾", "图片、文件和链接", "群公告"]);
 
   const noticeToggle = screen.getByRole("button", { name: "群公告 已设置" });
   await expect.element(noticeToggle).toBeVisible();
@@ -413,9 +399,8 @@ it("renders pinned messages in a collapsible block that jumps to the original me
   expect(onDismissPopover).toHaveBeenCalledTimes(1);
 });
 
-it("renders timeline and media actions and dismisses popover on click", async () => {
+it("renders media action and dismisses popover on click", async () => {
   const actions = makeActions();
-  const onToggleTimeline = vi.fn();
   const onToggleMedia = vi.fn();
   const onDismissPopover = vi.fn();
 
@@ -432,9 +417,7 @@ it("renders timeline and media actions and dismisses popover on click", async ()
           settledTopics={[]}
           mode="popover"
           actions={actions}
-          timelineOpen={false}
           mediaOpen={false}
-          onToggleTimeline={onToggleTimeline}
           onToggleMedia={onToggleMedia}
           onDismissPopover={onDismissPopover}
         />
@@ -443,19 +426,13 @@ it("renders timeline and media actions and dismisses popover on click", async ()
     { router: false },
   );
 
-  const timelineBtn = screen.getByRole("button", { name: "话题脉络" });
   const mediaBtn = screen.getByRole("button", { name: "图片、文件和链接" });
 
-  await expect.element(timelineBtn).toBeVisible();
   await expect.element(mediaBtn).toBeVisible();
-
-  await userEvent.click(timelineBtn);
-  expect(onToggleTimeline).toHaveBeenCalledTimes(1);
-  expect(onDismissPopover).toHaveBeenCalledTimes(1);
 
   await userEvent.click(mediaBtn);
   expect(onToggleMedia).toHaveBeenCalledTimes(1);
-  expect(onDismissPopover).toHaveBeenCalledTimes(2);
+  expect(onDismissPopover).toHaveBeenCalledTimes(1);
 });
 
 it("groups multi-assistant tasks in the same topic into one topic row and settles all of them together", async () => {
@@ -524,13 +501,13 @@ it("groups multi-assistant tasks in the same topic into one topic row and settle
     { router: false },
   );
 
-  // Running topics appear first, followed by recent completed topics, then the more row.
-  const labels = [...screen.container.querySelectorAll(".mx-fc-sec:first-child .mx-fc-label")].map(
-    (node) => node.textContent,
+  // Running topic sits in 进行中 and completed topic sits in 已完成.
+  const sectionFirstLabels = [...screen.container.querySelectorAll(".mx-fc-sec")].map(
+    (section) => section.querySelector(".mx-fc-label")?.textContent,
   );
-  expect(labels).toStrictEqual(["收件箱", "创建 serial-demo.txt", "创建并核对 topic-verify.txt"]);
-  expect(screen.container.querySelectorAll(".mx-fc-sec:first-child .mx-fc-face")).toHaveLength(0);
-  await expect.element(screen.getByRole("button", { name: "收件箱 1 归档" })).toBeVisible();
+  expect(sectionFirstLabels).toStrictEqual(["进行中", "已完成"]);
+  await expect.element(screen.getByText("创建 serial-demo.txt")).toBeVisible();
+  await expect.element(screen.getByText("创建并核对 topic-verify.txt")).toBeVisible();
 
   // Hovering a multi-task topic reveals all subtasks in the hover card.
   const runningRow = screen.getByText("创建 serial-demo.txt").element().closest("button")!;
@@ -736,7 +713,7 @@ it("renders scheduled tasks in the focus card with hover details and quick run/t
           onOpenScheduled={onOpenScheduled}
           onRunScheduledNow={onRunScheduledNow}
           onToggleScheduledEnabled={onToggleScheduledEnabled}
-          onToggleTimeline={vi.fn()}
+          onToggleMedia={vi.fn()}
           onToggleNotice={vi.fn()}
         />
       </div>
@@ -747,8 +724,16 @@ it("renders scheduled tasks in the focus card with hover details and quick run/t
   const sectionFirstLabels = [...screen.container.querySelectorAll(".mx-fc-sec")].map(
     (section) => section.querySelector(".mx-fc-label")?.textContent,
   );
-  expect(sectionFirstLabels).toStrictEqual(["收件箱", "定时任务", "话题脉络", "群公告"]);
+  expect(sectionFirstLabels).toStrictEqual([
+    "暂无事项话题",
+    "定时任务",
+    "图片、文件和链接",
+    "群公告",
+  ]);
 
+  await expect.element(screen.getByText("每日发布巡检", { exact: true }).query()).toBeNull();
+
+  await userEvent.click(screen.getByRole("button", { name: "定时任务 2" }));
   await expect.element(screen.getByText("每日发布巡检", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("每天 09:30", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("周末清理任务", { exact: true })).toBeVisible();

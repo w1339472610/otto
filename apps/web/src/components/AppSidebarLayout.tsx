@@ -55,6 +55,7 @@ import {
   setLastSessionPath,
   setLastSpaceHref,
   triggerModeSlide,
+  useMessengerUiState,
 } from "./messenger/messengerUiStore";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe, SidebarChromeHeader } from "./sidebar/SidebarChrome";
@@ -82,6 +83,7 @@ import { resolveThreadRouteRef } from "../threadRoutes";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
+const BOT_GROUP_RAIL_WIDTH = 140;
 
 function subscribeToViewportWidth(onChange: () => void): () => void {
   window.addEventListener("resize", onChange);
@@ -521,6 +523,7 @@ export function AppSidebarLayout({
   );
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
+  const messengerUi = useMessengerUiState();
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
@@ -528,6 +531,16 @@ export function AppSidebarLayout({
   const interfaceFontSize = useClientSettings((settings) => settings.fontSizeInterface);
   const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(brandWidth, interfaceFontSize);
   const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
+  const clampedBaseSidebarWidth = clampThreadSidebarWidth(
+    sidebarWidth,
+    sidebarMinimumWidth,
+    sidebarMaximumWidth,
+  );
+  const botGroupRailExtraWidth =
+    isMessagesMode && messengerUi.groupRailOpen
+      ? Math.max(0, Math.min(BOT_GROUP_RAIL_WIDTH, sidebarMaximumWidth - clampedBaseSidebarWidth))
+      : 0;
+  const effectiveSidebarWidth = clampedBaseSidebarWidth + botGroupRailExtraWidth;
   const resetSidebarWidth = () => {
     try {
       removeLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY);
@@ -546,7 +559,7 @@ export function AppSidebarLayout({
       : {}
   ) as CSSProperties;
   const sidebarProviderStyle = {
-    "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
+    "--sidebar-width": `${effectiveSidebarWidth}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     "--sidebar-rail-w": "0px",
     ...windowControlsInsetStyle,
@@ -574,12 +587,15 @@ export function AppSidebarLayout({
               resizable={{
                 collapseOnResize: true,
                 maxWidth: sidebarMaximumWidth,
-                minWidth: sidebarMinimumWidth,
+                minWidth: sidebarMinimumWidth + botGroupRailExtraWidth,
                 shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
                   nextWidth <= currentWidth ||
                   wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
                 storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-                onResize: setSidebarWidth,
+                onResize: (nextWidth) =>
+                  setSidebarWidth(
+                    Math.max(sidebarMinimumWidth, nextWidth - botGroupRailExtraWidth),
+                  ),
               }}
               style={windowControlsInsetStyle}
             >

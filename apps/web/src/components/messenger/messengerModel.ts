@@ -299,6 +299,8 @@ export interface MxSpace {
   bindings?: MxBinding[];
   /** Per-channel curated Markdown documents stored under `bot/docs/<channelId>/`. */
   docs?: ReadonlyArray<MxDoc>;
+  /** Explicit per-topic subscription overrides keyed by `${roomId}:${rootSeq}`. */
+  topicSubscriptions?: Readonly<Record<string, boolean>>;
   /** Milliseconds after the epoch the page treats as now, fixed when it loads. */
   now: number;
 }
@@ -325,6 +327,7 @@ export interface MxActions {
     snoozedUntil?: string,
   ) => void;
   renameTask?: (taskId: string, title: string) => void;
+  setTopicSubscription?: (roomId: string, seq: number, subscribed: boolean) => void;
   /** Posts a message; resolves to why it was not posted, or null once it was. */
   send(
     roomId: string,
@@ -464,7 +467,7 @@ function messageHasWaitingSignal(message: MxMessage | undefined): boolean {
 
 /**
  * Single source of truth for a topic's lifecycle status across main-flow cards, topic drawer,
- * focus bar, sidebar, tasks drawer, and timeline.
+ * focus bar, sidebar, and tasks drawer.
  */
 export function resolveTopicState(
   space: MxSpace,
@@ -621,39 +624,6 @@ export function formatSnoozeUntilLabel(until: number, now: number): string {
   return `${target.getMonth() + 1}月${target.getDate()}日 ${time}`;
 }
 
-export function countSpaceNeedsYouMatters(
-  space: MxSpace,
-  now: number,
-  localSnoozedTasks?: Readonly<Record<string, { readonly until: number }>>,
-): number {
-  const byTopic = new Map<string, { roomId: string; recordSeq: number; tasks: MxTask[] }>();
-  for (const { task, recordSeq } of spaceTasks(space)) {
-    const key = `${task.roomId}:${recordSeq}`;
-    let group = byTopic.get(key);
-    if (group === undefined) {
-      group = { roomId: task.roomId, recordSeq, tasks: [] };
-      byTopic.set(key, group);
-    }
-    group.tasks.push(task);
-  }
-  let count = 0;
-  for (const group of byTopic.values()) {
-    const topicState = resolveTopicState(space, group.roomId, group.recordSeq, {
-      tasks: group.tasks,
-    });
-    const matterStatus = resolveInboxMatterStatus({
-      status: topicState.status,
-      archived: topicState.archived,
-      tasks: topicState.tasks,
-    });
-    if (matterStatus !== "needs_you") continue;
-    const primary = topicState.primaryTask ?? group.tasks.at(-1);
-    if (primary !== undefined && isTaskSnoozedAt(primary, now, localSnoozedTasks)) continue;
-    count += 1;
-  }
-  return count;
-}
-
 function quotedParentSeqs(message: MxMessage): ReadonlyArray<number> {
   if (message.replyToSeqs !== undefined && message.replyToSeqs.length > 0) {
     return message.replyToSeqs;
@@ -742,6 +712,131 @@ export function spaceTasks(space: MxSpace): Array<{ task: MxTask; recordSeq: num
   return [...byId.values()]
     .map(({ task, recordSeq }) => ({ task, recordSeq }))
     .sort((left, right) => right.task.startedAt - left.task.startedAt);
+}
+
+function topicSubscriptionKey(roomId: string, recordSeq: number): string {
+  return `${roomId}:${recordSeq}`;
+}
+
+/**
+ * Whether the person is subscribed to a topic. Explicit server-synced toggles win;
+ * otherwise participating in the topic subscribes by default and non-participation stays unsubscribed.
+ */
+export function isTopicSubscribed(
+  space: MxSpace,
+  roomId: string,
+  recordSeq: number,
+  options?: {
+    readonly root?: MxMessage | undefined;
+    readonly replies?: ReadonlyArray<MxMessage> | undefined;
+  },
+): boolean {
+  const explicit = space.topicSubscriptions?.[topicSubscriptionKey(roomId, recordSeq)];
+  if (explicit !== undefined) return explicit;
+  const root =
+    options?.root ??
+    space.messages.find(
+      (message) =>
+        message.roomId === roomId && message.seq === recordSeq && message.thread === undefined,
+    );
+  const replies = options?.replies ?? threadReplies(space, recordSeq, roomId);
+  const origin =
+    root?.replyTo === undefined
+      ? undefined
+      : space.messages.find((message) => message.roomId === roomId && message.seq === root.replyTo);
+  return root?.by === ME || origin?.by === ME || replies.some((reply) => reply.by === ME);
+}
+
+export interface MxSubscribedTopic {
+  readonly key: string;
+  readonly roomId: string;
+  readonly recordSeq: number;
+  readonly title: string;
+  readonly root: MxMessage | undefined;
+  readonly task: MxTask | undefined;
+  readonly topicState: TopicState;
+  readonly effectiveStatus: MxTaskStatus | undefined;
+  readonly lastAt: number;
+}
+
+/** Subscribed topics across the space (both task threads and message reply threads), newest first. */
+export function spaceSubscribedTopics(space: MxSpace): Array<MxSubscribedTopic> {
+  const candidates = new Map<string, { roomId: string; recordSeq: number; task?: MxTask }>();
+
+  for (const { task, recordSeq } of spaceTasks(space)) {
+    const key = topicSubscriptionKey(task.roomId, recordSeq);
+    if (!candidates.has(key)) {
+      candidates.set(key, { roomId: task.roomId, recordSeq, task });
+    }
+  }
+
+  for (const message of space.messages) {
+    if (message.thread === undefined) continue;
+    const key = topicSubscriptionKey(message.roomId, message.thread);
+    if (!candidates.has(key)) {
+      candidates.set(key, { roomId: message.roomId, recordSeq: message.thread });
+    }
+  }
+
+  if (space.topicSubscriptions !== undefined) {
+    for (const [key, subscribed] of Object.entries(space.topicSubscriptions)) {
+      if (!subscribed || candidates.has(key)) continue;
+      const sep = key.lastIndexOf(":");
+      if (sep <= 0) continue;
+      const roomId = key.slice(0, sep);
+      const recordSeq = Number(key.slice(sep + 1));
+      if (!Number.isFinite(recordSeq)) continue;
+      candidates.set(key, { roomId, recordSeq });
+    }
+  }
+
+  const topics: Array<MxSubscribedTopic> = [];
+  for (const [key, entry] of candidates) {
+    const root = space.messages.find(
+      (message) =>
+        message.roomId === entry.roomId &&
+        message.seq === entry.recordSeq &&
+        message.thread === undefined,
+    );
+    const topicState = resolveTopicState(space, entry.roomId, entry.recordSeq, {
+      root,
+      ...(entry.task !== undefined ? { tasks: [entry.task] } : {}),
+    });
+    const explicit = space.topicSubscriptions?.[key];
+    if (
+      !isTopicSubscribed(space, entry.roomId, entry.recordSeq, {
+        root,
+        replies: topicState.replies,
+      })
+    ) {
+      continue;
+    }
+    const effectiveStatus = topicState.status ?? entry.task?.status;
+    // Keep archived tasks out unless the user explicitly subscribed to them.
+    if (topicState.archived && explicit !== true) continue;
+    // Skip inactive non-explicit entries that have neither replies nor running work.
+    if (explicit !== true && topicState.replies.length === 0 && effectiveStatus !== "running") {
+      continue;
+    }
+    const primaryTask = entry.task ?? topicState.primaryTask;
+    const title = primaryTask?.title ?? (root ? oneLine(root.text) : "") ?? "话题";
+    const lastReply = topicState.replies.at(-1);
+    const lastAt = lastReply?.at ?? primaryTask?.startedAt ?? root?.at ?? 0;
+    topics.push({
+      key,
+      roomId: entry.roomId,
+      recordSeq: entry.recordSeq,
+      title: title || "话题",
+      root,
+      task: primaryTask,
+      topicState,
+      effectiveStatus,
+      lastAt,
+    });
+  }
+
+  topics.sort((left, right) => right.lastAt - left.lastAt);
+  return topics;
 }
 
 export function hhmm(at: number): string {

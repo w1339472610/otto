@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   groupProcessItems,
+  isTopicSubscribed,
   ME,
   partitionLiveProcess,
   pipelineStepsForTopic,
@@ -12,6 +13,7 @@ import {
   resolveTopicState,
   roomLatestSeq,
   roomMessage,
+  spaceSubscribedTopics,
   spaceTasks,
   summarizeWorkStepGroup,
   type MxSpace,
@@ -494,5 +496,90 @@ describe("groupProcessItems / partitionLiveProcess", () => {
     expect(summarizeWorkStepGroup([{ k: "edit" }, { k: "edit" }, { k: "test" }])).toBe(
       "改了 2 个文件，运行了 1 次测试",
     );
+  });
+});
+
+describe("isTopicSubscribed / spaceSubscribedTopics", () => {
+  const baseSpace = (overrides?: Partial<MxSpace>): MxSpace => ({
+    assistants: [
+      {
+        id: "xiaohei",
+        name: "小黑",
+        tagline: "简报",
+        canDispatch: false,
+        ink: "#232329",
+        shape: "orb",
+      },
+      {
+        id: "dev",
+        name: "开发助手",
+        tagline: "编码",
+        canDispatch: false,
+        ink: "#f08a2c",
+        shape: "squircle",
+      },
+    ],
+    rooms: [
+      {
+        id: "dm-xiaohei",
+        kind: "dm",
+        title: "小黑",
+        assistantId: "xiaohei",
+        members: [ME, "xiaohei"],
+        lastAt: 100,
+        unread: 0,
+      },
+      {
+        id: "ch-lobby",
+        kind: "channel",
+        title: "大厅",
+        members: [ME, "xiaohei", "dev"],
+        lastAt: 200,
+        unread: 0,
+      },
+    ],
+    messages: [
+      { seq: 1, roomId: "dm-xiaohei", by: "xiaohei", at: 100, text: "每日简报", kind: "answer" },
+      {
+        seq: 2,
+        roomId: "dm-xiaohei",
+        by: "xiaohei",
+        at: 120,
+        text: "补充提醒",
+        kind: "answer",
+        thread: 1,
+      },
+      { seq: 10, roomId: "ch-lobby", by: "dev", at: 200, text: "发布检查", kind: "answer" },
+      {
+        seq: 11,
+        roomId: "ch-lobby",
+        by: ME,
+        at: 220,
+        text: "收到，我看一下",
+        kind: "text",
+        thread: 10,
+      },
+    ],
+    now: 300,
+    ...overrides,
+  });
+
+  it("defaults to subscribed when the user sent a message in the topic, and unsubscribed otherwise", () => {
+    const space = baseSpace();
+    expect(isTopicSubscribed(space, "dm-xiaohei", 1)).toBe(false);
+    expect(isTopicSubscribed(space, "ch-lobby", 10)).toBe(true);
+    expect(spaceSubscribedTopics(space).map((topic) => topic.key)).toEqual(["ch-lobby:10"]);
+  });
+
+  it("honors explicit server-synced subscribe and unsubscribe overrides", () => {
+    const space = baseSpace({
+      topicSubscriptions: {
+        "dm-xiaohei:1": true,
+        "ch-lobby:10": false,
+      },
+    });
+    expect(isTopicSubscribed(space, "dm-xiaohei", 1)).toBe(true);
+    expect(isTopicSubscribed(space, "ch-lobby", 10)).toBe(false);
+    expect(spaceSubscribedTopics(space).map((topic) => topic.key)).toEqual(["dm-xiaohei:1"]);
   });
 });

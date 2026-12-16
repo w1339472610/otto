@@ -10,9 +10,7 @@ import {
   ArrowDownIcon,
   ChevronLeftIcon,
   EllipsisIcon,
-  GitBranchIcon,
   ImageIcon,
-  InboxIcon,
   MegaphoneIcon,
   MessageSquareIcon,
   PanelRightIcon,
@@ -49,7 +47,6 @@ import { useAutoScroll, useVisibleMessages } from "./messengerHooks";
 import {
   ME,
   assistantOf,
-  countSpaceNeedsYouMatters,
   dayLabel,
   isGrouped,
   roomMessages,
@@ -112,10 +109,9 @@ export function MessengerConversation(props: {
   readonly userName: string;
   readonly actions: MxActions;
   readonly replyTo: MxMessage | null;
-  readonly tasksOpen: boolean;
+  readonly tasksOpen?: boolean | undefined;
   readonly settingsOpen: boolean;
   readonly mediaOpen: boolean;
-  readonly timelineOpen?: boolean | undefined;
   readonly noticeOpen?: boolean | undefined;
   readonly searchOpen?: boolean | undefined;
   readonly activeThreadSeq?: number | undefined;
@@ -126,9 +122,7 @@ export function MessengerConversation(props: {
   readonly botSpace: BotSpaceConnection;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly onToggleSettings: () => void;
-  readonly onToggleInbox?: ((options?: { readonly scope?: "all" | "room" }) => void) | undefined;
   readonly onToggleMedia: () => void;
-  readonly onToggleTimeline?: (() => void) | undefined;
   readonly onToggleNotice?: (() => void) | undefined;
   readonly onToggleSearch?: (() => void) | undefined;
   readonly onOpenRoutine?: ((routine: BotRoutine) => void) | undefined;
@@ -304,7 +298,6 @@ export function MessengerConversation(props: {
     now,
     localSnoozedTasks: ui.snoozedTasks,
   });
-  const spaceNeedsYouCount = countSpaceNeedsYouMatters(space, now, ui.snoozedTasks);
   const scheduledEntries = collectRoomScheduledEntries({
     space,
     room,
@@ -765,29 +758,6 @@ export function MessengerConversation(props: {
               </button>
             )}
 
-            {props.onToggleInbox !== undefined && (
-              <button
-                type="button"
-                className="mx-icon-btn mx-head-inbox-btn"
-                aria-label="收件箱"
-                data-tip={props.tasksOpen ? "收起收件箱" : "打开收件箱"}
-                data-tip-pos="below"
-                data-on={props.tasksOpen || undefined}
-                data-inbox-header-toggle=""
-                onClick={() => props.onToggleInbox?.({ scope: "all" })}
-              >
-                <InboxIcon className="size-4" />
-                {spaceNeedsYouCount > 0 && (
-                  <span
-                    className="mx-head-inbox-badge"
-                    aria-label={`${spaceNeedsYouCount} 项需要你`}
-                  >
-                    {spaceNeedsYouCount}
-                  </span>
-                )}
-              </button>
-            )}
-
             {props.showRightPanelToggle && (
               <Toggle
                 size="sm"
@@ -844,19 +814,12 @@ export function MessengerConversation(props: {
             mode="inline"
             actions={actions}
             onFocusMessage={focusMessage}
-            onOpenInbox={
-              props.onToggleInbox !== undefined
-                ? () => props.onToggleInbox?.({ scope: "room" })
-                : undefined
-            }
             onOpenScheduled={handleOpenScheduled}
             onRunScheduledNow={handleRunScheduledNow}
             onToggleScheduledEnabled={handleToggleScheduledEnabled}
-            timelineOpen={props.timelineOpen}
             mediaOpen={props.mediaOpen}
             noticeOpen={props.noticeOpen}
             hasNotice={hasNotice}
-            onToggleTimeline={props.onToggleTimeline}
             onToggleMedia={props.onToggleMedia}
             onToggleNotice={noticeToggleHandler}
           />
@@ -894,19 +857,12 @@ export function MessengerConversation(props: {
                   actions={actions}
                   onFocusMessage={focusMessage}
                   onDismissPopover={() => setFocusPopoverOpen(false)}
-                  onOpenInbox={
-                    props.onToggleInbox !== undefined
-                      ? () => props.onToggleInbox?.({ scope: "room" })
-                      : undefined
-                  }
                   onOpenScheduled={handleOpenScheduled}
                   onRunScheduledNow={handleRunScheduledNow}
                   onToggleScheduledEnabled={handleToggleScheduledEnabled}
-                  timelineOpen={props.timelineOpen}
                   mediaOpen={props.mediaOpen}
                   noticeOpen={props.noticeOpen}
                   hasNotice={hasNotice}
-                  onToggleTimeline={props.onToggleTimeline}
                   onToggleMedia={props.onToggleMedia}
                   onToggleNotice={noticeToggleHandler}
                 />
@@ -993,16 +949,6 @@ export function MessengerConversation(props: {
                 }}
               />
             ) : null}
-            {props.onToggleTimeline ? (
-              <MobileBottomSheetItem
-                icon={<GitBranchIcon className="size-5" />}
-                label={<T>Topic timeline</T>}
-                onClick={() => {
-                  setRoomSheetOpen(false);
-                  props.onToggleTimeline?.();
-                }}
-              />
-            ) : null}
             <MobileBottomSheetItem
               icon={<ImageIcon className="size-5" />}
               label={<T>Media & files</T>}
@@ -1043,19 +989,12 @@ export function MessengerConversation(props: {
                 actions={actions}
                 onFocusMessage={focusMessage}
                 onDismissPopover={() => setFocusSheetOpen(false)}
-                onOpenInbox={
-                  props.onToggleInbox !== undefined
-                    ? () => props.onToggleInbox?.({ scope: "room" })
-                    : undefined
-                }
                 onOpenScheduled={handleOpenScheduled}
                 onRunScheduledNow={handleRunScheduledNow}
                 onToggleScheduledEnabled={handleToggleScheduledEnabled}
-                timelineOpen={props.timelineOpen}
                 mediaOpen={props.mediaOpen}
                 noticeOpen={props.noticeOpen}
                 hasNotice={hasNotice}
-                onToggleTimeline={props.onToggleTimeline}
                 onToggleMedia={props.onToggleMedia}
                 onToggleNotice={noticeToggleHandler}
               />

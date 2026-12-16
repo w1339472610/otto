@@ -87,6 +87,7 @@ import {
 import {
   botSystemInstructions,
   brief,
+  buildAssistantIntroMessages,
   buildMemoryOpsPrompt,
   channelContext,
   firstParagraph,
@@ -6540,3 +6541,140 @@ it.effect(
     );
   },
 );
+
+it("buildAssistantIntroMessages formats greeting and self-introduction for full and minimal profiles", () => {
+  const full = buildAssistantIntroMessages({
+    id: "coder",
+    name: "开发助手",
+    tagline: "代码开发与调试",
+    job: "负责功能开发、重构与缺陷排查",
+    ways: ["先复现问题再给根因", "小步提交、可回溯"],
+    rules: ["涉及删除数据前先确认"],
+    needs: "目标仓库、分支和改动范围",
+    canDispatch: true,
+    workspaceRoot: "",
+    modelSelection: null,
+    runtimeMode: "full-access",
+  });
+  expect(full).toHaveLength(2);
+  expect(full[0]).toBe("哈喽，我是开发助手，负责代码开发与调试，幸会幸会~");
+  expect(full[1]).toContain("我负责功能开发、重构与缺陷排查。");
+  expect(full[1]).toContain("平时我会按这些做法推进：先复现问题再给根因；小步提交、可回溯。");
+  expect(full[1]).toContain("开工前如果需要，我会先确认：目标仓库、分支和改动范围。");
+  expect(full[1]).toContain("我也会守好这些规矩：涉及删除数据前先确认。");
+  expect(full[1]).toContain("拆成任务派给合适的助手");
+  expect(full[1]).toContain("你可以随时点开顶部我的名字");
+
+  const minimal = buildAssistantIntroMessages({
+    id: "helper",
+    name: "产品助理",
+    tagline: "",
+    job: "",
+    canDispatch: false,
+    workspaceRoot: "",
+    modelSelection: null,
+    runtimeMode: "full-access",
+  });
+  expect(minimal).toHaveLength(2);
+  expect(minimal[0]).toBe("哈喽，我是产品助理，刚加入空间，幸会幸会~");
+  expect(minimal[1]).toContain("直接把需求、问题或相关上下文发给我就行");
+  expect(minimal[1]).not.toContain("拆成任务派给合适的助手");
+
+  const secondPerson = buildAssistantIntroMessages({
+    id: "pm",
+    name: "项目总管",
+    tagline: "你的项目协调员",
+    job: "你是项目总管，负责跟进进度。",
+    canDispatch: false,
+    workspaceRoot: "",
+    modelSelection: null,
+    runtimeMode: "full-access",
+  });
+  expect(secondPerson[0]).toBe("哈喽，我是项目总管，你的项目协调员，幸会幸会~");
+  expect(secondPerson[1]).toContain("我是项目总管，负责跟进进度。");
+});
+
+it.effect("posts a DM self-introduction once when a new assistant is created", () => {
+  const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+  return Effect.gen(function* () {
+    const bot = yield* Bot;
+    const created = yield* bot.command({
+      type: "saveAssistant",
+      assistant: {
+        id: "qa-bot",
+        name: "测试助手",
+        tagline: "自动化测试与回归",
+        job: "负责编写和执行回归测试",
+        ways: ["优先覆盖核心路径"],
+        canDispatch: false,
+        workspaceRoot: "",
+        modelSelection: null,
+        runtimeMode: "full-access",
+      },
+    });
+    const dm = created.channels.find(
+      (channel) => channel.kind === "dm" && channel.assistantId === "qa-bot",
+    );
+    expect(dm).toBeDefined();
+    const introMessages = created.messages.filter((message) => message.channelId === dm!.id);
+    expect(introMessages).toHaveLength(2);
+    expect(introMessages.every((message) => message.by === "qa-bot")).toBe(true);
+    expect(introMessages.every((message) => message.card === undefined)).toBe(true);
+    expect(introMessages[0]!.text).toContain("哈喽，我是测试助手，负责自动化测试与回归");
+    expect(introMessages[1]!.text).toContain("我负责编写和执行回归测试");
+
+    // Updating the existing assistant or reopening its DM must not duplicate the self-introduction.
+    const updated = yield* bot.command({
+      type: "saveAssistant",
+      assistant: {
+        id: "qa-bot",
+        name: "测试助手",
+        tagline: "自动化测试与回归",
+        job: "负责编写和执行回归测试以及性能压测",
+        canDispatch: false,
+        workspaceRoot: "",
+        modelSelection: null,
+        runtimeMode: "full-access",
+      },
+    });
+    expect(updated.messages.filter((message) => message.channelId === dm!.id)).toHaveLength(2);
+
+    const reopened = yield* bot.command({ type: "openDm", assistantId: "qa-bot" });
+    expect(reopened.messages.filter((message) => message.channelId === dm!.id)).toHaveLength(2);
+  }).pipe(Effect.provide(makeBotTestLayer(events)));
+});
+
+it.effect("persists topic subscriptions and auto-subscribes when replying in a topic", () => {
+  const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+  return Effect.gen(function* () {
+    const bot = yield* Bot;
+    const initial = yield* bot.snapshot;
+    const lobby = initial.channels.find((channel) => channel.kind === "channel")!;
+
+    const posted = yield* bot.command({
+      type: "postMessage",
+      channelId: lobby.id,
+      text: "主消息作为话题起点",
+    });
+    const rootSeq = posted.messages.findLast(
+      (message) => message.channelId === lobby.id && message.by === "user",
+    )!.seq;
+    const key = `${lobby.id}:${rootSeq}`;
+
+    const unsubscribed = yield* bot.command({
+      type: "setTopicSubscription",
+      channelId: lobby.id,
+      thread: rootSeq,
+      subscribed: false,
+    });
+    expect(unsubscribed.topicSubscriptions?.[key]).toBe(false);
+
+    const resubscribedByReply = yield* bot.command({
+      type: "postMessage",
+      channelId: lobby.id,
+      thread: rootSeq,
+      text: "我来回复一下这个话题",
+    });
+    expect(resubscribedByReply.topicSubscriptions?.[key]).toBe(true);
+  }).pipe(Effect.provide(makeBotTestLayer(events)));
+});

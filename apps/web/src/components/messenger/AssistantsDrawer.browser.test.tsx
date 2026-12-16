@@ -344,3 +344,41 @@ it("places memory item actions below text and keeps memory subpage overflow-free
     expect(drawer.scrollWidth).toBeLessThanOrEqual(drawer.clientWidth + 1);
   }
 });
+
+it("notifies onCreatedAssistant with the new assistant id after saving a new assistant", async () => {
+  await page.viewport(1400, 900);
+  const commands: Array<BotCommand> = [];
+  const onCreatedAssistant = vi.fn();
+  const botSpace: BotSpaceConnection = {
+    snapshot: makeSnapshot(null),
+    error: null,
+    command: async (input) => {
+      commands.push(input);
+      return null;
+    },
+  };
+
+  await using screen = await render(
+    <AssistantsDrawer
+      space={SPACE}
+      botSpace={botSpace}
+      providers={[]}
+      createAssistant
+      onLeaveCreate={vi.fn()}
+      onCreatedAssistant={onCreatedAssistant}
+      onClose={vi.fn()}
+    />,
+  );
+
+  await userEvent.fill(screen.getByPlaceholder("例如：调研员"), "开发助手");
+  await userEvent.click(screen.getByRole("button", { name: "保存" }));
+
+  const saved = commands.at(-1);
+  expect(saved).toMatchObject({
+    type: "saveAssistant",
+    assistant: { name: "开发助手" },
+  });
+  if (saved?.type === "saveAssistant") {
+    expect(onCreatedAssistant).toHaveBeenCalledExactlyOnceWith(saved.assistant.id);
+  }
+});

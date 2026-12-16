@@ -240,7 +240,7 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
         ),
       }));
       if (!archived) {
-        showUndoToast("已恢复到收件箱", () => {
+        showUndoToast("已恢复", () => {
           updateMockSpace((current) => ({
             ...current,
             messages: current.messages.map((message) =>
@@ -256,7 +256,7 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
     void botSpace.command({ type: "archiveTask", taskId, archived }).then((err) => {
       if (err !== null) showUndoToast(err);
       else if (!archived) {
-        showUndoToast("已恢复到收件箱", () => {
+        showUndoToast("已恢复", () => {
           void botSpace.command({ type: "archiveTask", taskId, archived: true });
         });
       }

@@ -717,3 +717,70 @@ export function brief(text: string, max: number): string {
   const characters = Array.from(text.trim());
   return characters.length > max ? `${characters.slice(0, max).join("")}…` : characters.join("");
 }
+
+function stripTrailingPunctuation(text: string): string {
+  return text.trim().replace(/[。.!！;；,，]+$/u, "");
+}
+
+function ensureSentenceEnd(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed === "") return "";
+  return /[。.!！?？]$/.test(trimmed) ? trimmed : `${trimmed}。`;
+}
+
+/** Builds the initial self-introduction bubbles posted to a newly created assistant's DM. */
+export function buildAssistantIntroMessages(assistant: BotAssistant): ReadonlyArray<string> {
+  const name = assistant.name.trim();
+  const tagline = stripTrailingPunctuation(assistant.tagline);
+  const greeting =
+    tagline === ""
+      ? `哈喽，我是${name}，刚加入空间，幸会幸会~`
+      : /^(?:负责|专注|擅长|帮你|协助|你的|用来|用于|主攻|主打)/.test(tagline)
+        ? `哈喽，我是${name}，${tagline}，幸会幸会~`
+        : `哈喽，我是${name}，负责${tagline}，幸会幸会~`;
+
+  const details: Array<string> = [];
+  const rawJob = assistant.job.trim();
+  if (rawJob !== "") {
+    const normalizedJob = rawJob.startsWith("你是") ? `我是${rawJob.slice(2)}` : rawJob;
+    if (/^(?:我是|我会|我可以|我负责|我专注|我擅长|我主要)/.test(normalizedJob)) {
+      details.push(ensureSentenceEnd(normalizedJob));
+    } else if (/^(?:负责|专注|擅长|主要)/.test(normalizedJob)) {
+      details.push(ensureSentenceEnd(`我${normalizedJob}`));
+    } else {
+      details.push(ensureSentenceEnd(`我可以直接接需求开工：${normalizedJob}`));
+    }
+  } else {
+    details.push(
+      "直接把需求、问题或相关上下文发给我就行，我会先理清目标再动手，做完给你清楚的结果。",
+    );
+  }
+
+  const ways = (assistant.ways ?? [])
+    .map((item) => stripTrailingPunctuation(item))
+    .filter((item) => item !== "");
+  if (ways.length > 0) {
+    details.push(`平时我会按这些做法推进：${ways.join("；")}。`);
+  }
+
+  const needs = assistant.needs?.trim() ?? "";
+  if (needs !== "") {
+    details.push(`开工前如果需要，我会先确认：${ensureSentenceEnd(needs)}`);
+  }
+
+  const rules = (assistant.rules ?? [])
+    .map((item) => stripTrailingPunctuation(item))
+    .filter((item) => item !== "");
+  if (rules.length > 0) {
+    details.push(`我也会守好这些规矩：${rules.join("；")}。`);
+  }
+
+  if (assistant.canDispatch) {
+    details.push("遇到需要动手的复杂事项，我也可以帮你拆成任务派给合适的助手并跟进进度。");
+  }
+
+  const customizeHint =
+    "你可以随时点开顶部我的名字，调整我的职责、做法、规矩、模型和工具；有什么长期偏好也可以直接告诉我，我会记下来。";
+
+  return [greeting, `${details.join("")}\n\n${customizeHint}`];
+}

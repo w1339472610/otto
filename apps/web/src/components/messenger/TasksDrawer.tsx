@@ -4,7 +4,6 @@ import {
   ChevronLeftIcon,
   ClockIcon,
   ExternalLinkIcon,
-  GitBranchIcon,
   InboxIcon,
   MessageSquareIcon,
   RotateCcwIcon,
@@ -253,7 +252,6 @@ export function TasksDrawer(props: {
   readonly openRecord: number | undefined;
   readonly providers?: ReadonlyArray<ServerProvider> | undefined;
   readonly actions: MxActions;
-  readonly onSwitchTimeline?: (() => void) | undefined;
 }) {
   const { space, now, actions } = props;
   const flash = useFlash();
@@ -859,18 +857,6 @@ export function TasksDrawer(props: {
           >
             <SearchIcon className="size-4" />
           </button>
-          {props.onSwitchTimeline !== undefined && (
-            <button
-              type="button"
-              className="mx-icon-btn"
-              aria-label="切换到话题脉络"
-              data-tip="切换到话题脉络"
-              data-tip-pos="below"
-              onClick={props.onSwitchTimeline}
-            >
-              <GitBranchIcon className="size-4" />
-            </button>
-          )}
           <button
             type="button"
             className="mx-icon-btn"

@@ -233,7 +233,7 @@ it("shows new topic button and Mira-aligned vertical more menu", async () => {
   await expect.element(page.getByRole("menuitem", { name: "转发" })).toBeVisible();
   await expect.element(page.getByRole("menuitem", { name: "打开会话" })).toBeVisible();
   await expect.element(page.getByRole("menuitem", { name: "发给会话" })).toBeVisible();
-  await expect.element(page.getByRole("menuitem", { name: "更多" })).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "更多" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("menuitem", { name: "撤回" })).toBeVisible();
   await expect.element(page.getByRole("menuitem", { name: "彻底删除" })).toBeVisible();
 
@@ -255,7 +255,6 @@ it("shows new topic button and Mira-aligned vertical more menu", async () => {
 
   await userEvent.hover(screen.getByText("你好，有什么可以帮你？"));
   await userEvent.click(screen.getByRole("button", { name: "更多" }));
-  await userEvent.hover(page.getByRole("menuitem", { name: "更多" }));
   await expect.element(page.getByRole("menuitem", { name: "置顶消息" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("menuitem", { name: "复制链接" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("menuitem", { name: "记为事项" })).not.toBeInTheDocument();
@@ -1455,10 +1454,8 @@ it("shows the mobile bottom action bar instead of long-press and opens the sheet
     await userEvent.click(moreBtn);
 
     const likeButton = page.getByRole("button", { name: "赞" });
-    await expect.element(likeButton).toBeVisible();
+    await expect.element(likeButton).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "复制文字" })).toBeVisible();
-    await userEvent.click(likeButton);
-    expect(actions.toggleReaction).toHaveBeenCalledWith(room.id, message.seq, "赞");
   } finally {
     await page.viewport(previousViewport.width, previousViewport.height);
   }
@@ -2066,4 +2063,58 @@ it("renders topic jump chips below assistant answers that reference or reuse ear
 
   await userEvent.click(chips[1]!);
   expect(actions.openThread).toHaveBeenCalledWith("ch-dev", 7);
+});
+
+it("omits the redundant user name in meta header for own messages while keeping timestamp and assistant names", async () => {
+  const actions = makeActions();
+  const ownMessage: MxMessage = {
+    seq: 41,
+    roomId: "dm-lead",
+    by: ME,
+    at: 2_000,
+    text: "你好",
+    kind: "text",
+  };
+  const assistantMessage: MxMessage = {
+    seq: 42,
+    roomId: "dm-lead",
+    by: "lead",
+    at: 2_500,
+    text: "你好！有什么我可以帮你的？",
+    kind: "answer",
+    state: "done",
+  };
+
+  await using screen = await render(
+    <div className="mx-root">
+      <style>{appStyles}</style>
+      <div className="mx-scroll-inner">
+        <MessageItem
+          space={{ ...space, messages: [ownMessage, assistantMessage] }}
+          message={ownMessage}
+          now={3_000}
+          userName="你"
+          actions={actions}
+          onOpenThread={vi.fn()}
+        />
+        <MessageItem
+          space={{ ...space, messages: [ownMessage, assistantMessage] }}
+          message={assistantMessage}
+          now={3_000}
+          userName="你"
+          actions={actions}
+          onOpenThread={vi.fn()}
+        />
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const ownEl = screen.container.querySelector('[data-chat-msg="41"]')!;
+  expect(ownEl.querySelector(".mx-meta .mx-name")).toBeNull();
+  expect(ownEl.querySelector(".mx-meta .mx-time")).not.toBeNull();
+
+  const assistantEl = screen.container.querySelector('[data-chat-msg="42"]')!;
+  expect(assistantEl.querySelector(".mx-meta .mx-name")?.textContent).toBe("主管");
+  expect(assistantEl.querySelector(".mx-meta .mx-time")).not.toBeNull();
 });

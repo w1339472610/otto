@@ -231,7 +231,6 @@ it("shows completed tasks in a dispatcher DM focus card just like assistant DMs"
     }),
   ]);
 
-  const onToggleInbox = vi.fn();
   await using screen = await render(
     <div className="mx-root" style={{ width: 900, height: 600 }}>
       <MessengerConversation
@@ -251,7 +250,6 @@ it("shows completed tasks in a dispatcher DM focus card just like assistant DMs"
         rightPanelShortcutLabel={null}
         botSpace={BOT_SPACE}
         providers={[]}
-        onToggleInbox={onToggleInbox}
         onToggleSettings={vi.fn()}
         onToggleMedia={vi.fn()}
         onToggleRightPanel={vi.fn()}
@@ -266,14 +264,13 @@ it("shows completed tasks in a dispatcher DM focus card just like assistant DMs"
   await userEvent.click(toggle!);
 
   const focusCard = page.getByRole("complementary", { name: "对话事项" });
-  await expect.element(focusCard.getByText("评审 Mermaid 点餐流程技术方案")).toBeVisible();
   expect(focusCard.element().classList.contains("dropdown-glass")).toBe(true);
   expect(focusCard.element().closest(".mx-head")).toBeNull();
-  const inboxJump = focusCard.getByRole("button", { name: "收件箱 1 归档" });
-  await expect.element(inboxJump).toBeVisible();
-
-  await userEvent.click(inboxJump);
-  expect(onToggleInbox).toHaveBeenCalledExactlyOnceWith({ scope: "room" });
+  expect(focusCard.getByRole("button", { name: /收件箱/ }).query()).toBeNull();
+  const settledToggle = focusCard.getByRole("button", { name: "已收尾 1" });
+  await expect.element(settledToggle).toBeVisible();
+  await userEvent.click(settledToggle);
+  await expect.element(focusCard.getByText("评审 Mermaid 点餐流程技术方案")).toBeVisible();
 });
 
 function makeLongSpace(count: number, room: MxRoom = ROOM): MxSpace {
@@ -673,7 +670,6 @@ it("shows pinned messages inside the focus card popover and jumps to the origina
         onToggleSettings={vi.fn()}
         onToggleMedia={vi.fn()}
         onToggleNotice={onToggleNotice}
-        onToggleInbox={vi.fn()}
         onToggleSearch={vi.fn()}
         onToggleRightPanel={vi.fn()}
         demo={false}
@@ -682,21 +678,11 @@ it("shows pinned messages inside the focus card popover and jumps to the origina
     { router: false },
   );
 
-  // Header omits both pinned messages and channel notice buttons, and places inbox directly left of the right panel toggle.
+  // Header omits pinned messages, channel notice, and inbox toggle buttons.
   expect(screen.container.querySelector('header button[aria-label="置顶消息"]')).toBeNull();
   expect(screen.container.querySelector('header button[aria-label="群公告"]')).toBeNull();
-
-  const headerActionButtons = Array.from(
-    screen.container.querySelectorAll<HTMLButtonElement>(".mx-head-actions button"),
-  );
-  const inboxIndex = headerActionButtons.findIndex((btn) =>
-    btn.hasAttribute("data-inbox-header-toggle"),
-  );
-  const rightPanelIndex = headerActionButtons.findIndex((btn) =>
-    btn.hasAttribute("data-right-panel-toggle"),
-  );
-  expect(inboxIndex).toBeGreaterThan(-1);
-  expect(rightPanelIndex).toBe(inboxIndex + 1);
+  expect(screen.container.querySelector("header button[data-inbox-header-toggle]")).toBeNull();
+  expect(screen.container.querySelector("header button[data-right-panel-toggle]")).not.toBeNull();
 
   // Focus card popover still exposes the channel notice entry.
   const toggle = screen.container.querySelector<HTMLButtonElement>("[data-focus-card-toggle]")!;
@@ -814,7 +800,7 @@ it("unmounts the previous room scroll container when switching rooms with inline
   expect(screen.container.textContent).not.toContain("开发助手房间独有消息");
 });
 
-it("houses timeline and media actions inside the focus card instead of the header", async () => {
+it("houses media action inside the focus card instead of the header", async () => {
   await page.viewport(1280, 720);
   const channelRoom: MxRoom = {
     id: "ch-lobby",
@@ -829,7 +815,6 @@ it("houses timeline and media actions inside the focus card instead of the heade
     rooms: [ROOM, channelRoom],
     messages: [],
   };
-  const onToggleTimeline = vi.fn();
   const onToggleMedia = vi.fn();
 
   await using screen = await render(
@@ -845,7 +830,6 @@ it("houses timeline and media actions inside the focus card instead of the heade
         tasksOpen={false}
         settingsOpen={false}
         mediaOpen={false}
-        timelineOpen={false}
         searchOpen={false}
         hasDrawer={false}
         rightPanelOpen={false}
@@ -855,7 +839,6 @@ it("houses timeline and media actions inside the focus card instead of the heade
         providers={[]}
         onToggleSettings={vi.fn()}
         onToggleMedia={onToggleMedia}
-        onToggleTimeline={onToggleTimeline}
         onToggleSearch={vi.fn()}
         onToggleRightPanel={vi.fn()}
         demo={false}
@@ -874,19 +857,14 @@ it("houses timeline and media actions inside the focus card instead of the heade
   });
 
   const header = screen.container.querySelector("header.mx-head")!;
-  expect(header.querySelector("[data-timeline-drawer-toggle]")).toBeNull();
   expect(header.querySelector("[data-media-drawer-toggle]")).toBeNull();
   expect(header.querySelector("[data-search-drawer-toggle]")).not.toBeNull();
 
   const focusCard = screen.container.querySelector(".mx-focus-card")!;
-  const timelineBtn = focusCard.querySelector<HTMLButtonElement>("[data-timeline-drawer-toggle]")!;
   const mediaBtn = focusCard.querySelector<HTMLButtonElement>("[data-media-drawer-toggle]")!;
-  expect(timelineBtn).not.toBeNull();
   expect(mediaBtn).not.toBeNull();
 
-  await userEvent.click(timelineBtn);
   await userEvent.click(mediaBtn);
-  expect(onToggleTimeline).toHaveBeenCalledTimes(1);
   expect(onToggleMedia).toHaveBeenCalledTimes(1);
 });
 
@@ -965,7 +943,8 @@ it("displays channel-bound routines in the focus card and dispatches open and co
   await userEvent.click(toggle);
 
   const focusCard = page.getByRole("complementary", { name: "对话事项" });
-  await expect.element(focusCard.getByText("定时任务", { exact: true })).toBeVisible();
+  await userEvent.click(focusCard.getByText("定时任务", { exact: true }));
+  await expect.element(focusCard.getByText("BAX 每日同步", { exact: true })).toBeVisible();
   await expect.element(focusCard.getByText("BAX 每日同步", { exact: true })).toBeVisible();
   await expect.element(focusCard.getByText("工作日 10:00", { exact: true })).toBeVisible();
 

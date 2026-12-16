@@ -112,6 +112,7 @@ import {
   BOT_TASK_THREAD_PREFIX,
   BOT_THREAD_PREFIX,
   brief,
+  buildAssistantIntroMessages,
   buildMemoryOpsPrompt,
   channelContext,
   firstParagraph,
@@ -1562,6 +1563,9 @@ const make = Effect.gen(function* () {
       ...(feishuBridge ? { feishu: feishuBridge.getState() } : {}),
       proactive: normalizeProactiveConfig(state.proactive),
       routines: [...(state.routines ?? [])],
+      ...(state.topicSubscriptions !== undefined && Object.keys(state.topicSubscriptions).length > 0
+        ? { topicSubscriptions: state.topicSubscriptions }
+        : {}),
     };
   };
 
@@ -1623,7 +1627,8 @@ const make = Effect.gen(function* () {
       prev.tasks !== next.tasks ||
       prev.inbox !== next.inbox ||
       prev.proactive !== next.proactive ||
-      prev.routines !== next.routines;
+      prev.routines !== next.routines ||
+      prev.topicSubscriptions !== next.topicSubscriptions;
     if (metaChanged) {
       yield* store.saveMeta(next);
     }
@@ -6580,6 +6585,14 @@ ${unseenTopicHistory}
                 ? { ...candidate, readSeq: Math.max(candidate.readSeq ?? 0, sent.seq) }
                 : candidate,
             ),
+            ...(input.thread !== undefined
+              ? {
+                  topicSubscriptions: {
+                    ...latest.topicSubscriptions,
+                    [`${input.channelId}:${input.thread}`]: true,
+                  },
+                }
+              : {}),
           };
           const reopenedResult =
             input.thread === undefined
@@ -6640,7 +6653,7 @@ ${unseenTopicHistory}
         }
         const avatarInk = input.assistant.avatarInk?.trim();
         const avatarEmoji = input.assistant.avatarEmoji?.trim().slice(0, 16);
-        const savedAssistant = yield* mutate((state) => {
+        const { assistant: savedAssistant, created } = yield* mutate((state) => {
           const builtin = state.assistants.find((assistant) => assistant.id === id)?.builtin;
           const {
             avatarImage: _rawImg,
@@ -6679,7 +6692,7 @@ ${unseenTopicHistory}
           };
           const exists = state.assistants.some((assistant) => assistant.id === id);
           return [
-            next,
+            { assistant: next, created: !exists },
             {
               ...state,
               assistants: exists
@@ -6688,6 +6701,26 @@ ${unseenTopicHistory}
             },
           ] as const;
         });
+        if (created) {
+          const dmId = yield* ensureDmChannel(savedAssistant);
+          const introTexts = buildAssistantIntroMessages(savedAssistant);
+          const introAt = yield* now();
+          yield* mutate((latest) => {
+            if (latest.messages.some((message) => message.channelId === dmId)) {
+              return [undefined, latest] as const;
+            }
+            let seq = nextSeq(latest, dmId);
+            const intros: Array<BotMessage> = introTexts.map((text) => ({
+              seq: seq++,
+              channelId: dmId,
+              by: savedAssistant.id,
+              text,
+              mentions: [],
+              createdAt: introAt,
+            }));
+            return [undefined, withMessages(latest, intros)] as const;
+          });
+        }
         const latestState = yield* Ref.get(stateRef);
         const toolOverrides = assistantToolOverrides(savedAssistant) ?? {};
         for (const binding of Object.values(latestState.bindings)) {
@@ -7819,6 +7852,23 @@ ${unseenTopicHistory}
               .pipe(Effect.ignore);
           }
         }
+        return yield* current;
+      }
+      case "setTopicSubscription": {
+        const key = `${input.channelId}:${input.thread}`;
+        yield* mutate(
+          (state) =>
+            [
+              undefined,
+              {
+                ...state,
+                topicSubscriptions: {
+                  ...state.topicSubscriptions,
+                  [key]: input.subscribed,
+                },
+              },
+            ] as const,
+        );
         return yield* current;
       }
       case "tidyMemory": {

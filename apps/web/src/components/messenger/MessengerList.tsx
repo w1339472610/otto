@@ -1,19 +1,25 @@
 import {
   ArrowLeftIcon,
+  AtSignIcon,
   BellOffIcon,
   BotIcon,
+  CheckCircle2Icon,
   CheckIcon,
   ChevronRightIcon,
+  CircleDotIcon,
   EyeIcon,
   EyeOffIcon,
+  FlagIcon,
   HashIcon,
   MessageCircleIcon,
+  MessageSquareIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
   PlusIcon,
   RotateCcwIcon,
-  SlidersHorizontalIcon,
+  SearchIcon,
+  SettingsIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react";
@@ -30,15 +36,16 @@ import {
   assistantOf,
   listTime,
   oneLine,
-  resolveTopicState,
   roomMessages,
   roomPreview,
-  spaceTasks,
+  spaceSubscribedTopics,
+  speakerName,
   type MxAssistant,
   type MxRoom,
   type MxSpace,
 } from "./messengerModel";
 import {
+  setGroupRailOpen,
   solveRoom,
   toggleMarkUnreadRoom,
   toggleMuteRoom,
@@ -57,12 +64,43 @@ interface ContextMenuState {
   readonly room: MxRoom;
 }
 
+const PRIMARY_GROUP_KEYS: ReadonlyArray<BotSidebarTabKey> = ["unread", "waiting", "mention"];
+const CATEGORY_GROUP_KEYS: ReadonlyArray<BotSidebarTabKey> = ["dm", "channel", "topic", "solved"];
+
+const GROUP_LABELS: Readonly<Record<ScopeTab, string>> = {
+  all: "消息",
+  unread: "未读",
+  waiting: "待处理",
+  mention: "@我",
+  dm: "助手",
+  channel: "频道",
+  topic: "话题",
+  solved: "已完成",
+};
+
 const CUSTOMIZABLE_TABS: ReadonlyArray<{ readonly key: BotSidebarTabKey; readonly label: string }> =
-  [
-    { key: "dm", label: "助手" },
-    { key: "channel", label: "频道" },
-    { key: "topic", label: "话题" },
-  ];
+  [...PRIMARY_GROUP_KEYS, ...CATEGORY_GROUP_KEYS].map((key) => ({
+    key,
+    label: GROUP_LABELS[key],
+  }));
+
+function GroupRailToggleIcon({ open }: { readonly open: boolean }) {
+  return (
+    <svg
+      className="mx-v2-group-toggle-ico"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {open ? <path d="M5 4L2 8l3 4" /> : <path d="M2 4l3 4-3 4" />}
+      <path d="M8 4h6M8 8h6M8 12h6" />
+    </svg>
+  );
+}
 
 export function MessengerList(props: {
   readonly space: MxSpace;
@@ -79,6 +117,7 @@ export function MessengerList(props: {
   const { space, now } = props;
   const ui = useMessengerUiState();
   const [scope, setScope] = useState<ScopeTab>("all");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
   const [tabFilterOpen, setTabFilterOpen] = useState(false);
@@ -86,6 +125,14 @@ export function MessengerList(props: {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
+  const searchVisible = searchOpen || query !== "";
+
+  const openAndFocusSearch = () => {
+    setSearchOpen(true);
+    window.requestAnimationFrame(() => {
+      searchRef.current?.focus();
+    });
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener for Cmd+K search focus and Escape dismissal
   useEffect(() => {
@@ -94,6 +141,10 @@ export function MessengerList(props: {
         setContextMenu(null);
         setTabFilterOpen(false);
         setNewMenu((current) => (current === "chat" ? "root" : null));
+        if (document.activeElement === searchRef.current) {
+          setQuery("");
+          setSearchOpen(false);
+        }
         return;
       }
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k" || event.isComposing)
@@ -103,7 +154,10 @@ export function MessengerList(props: {
         event.target.closest("input, textarea, [contenteditable]");
       if (editable) return;
       event.preventDefault();
-      searchRef.current?.focus();
+      setSearchOpen(true);
+      window.requestAnimationFrame(() => {
+        searchRef.current?.focus();
+      });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -188,33 +242,39 @@ export function MessengerList(props: {
     (room) => room.kind === "channel" && (matches(room.title) || matches(roomPreview(space, room))),
   );
 
-  const rawTasks = spaceTasks(space);
-  const allTasksMap = new Map<string, (typeof rawTasks)[number]>();
-  for (const entry of rawTasks) {
-    const existing = allTasksMap.get(entry.task.id);
-    if (!existing || entry.recordSeq > existing.recordSeq) {
-      allTasksMap.set(entry.task.id, entry);
-    }
-  }
-  const allTasks = [...allTasksMap.values()].map((entry) => {
-    const topicState = resolveTopicState(space, entry.task.roomId, entry.recordSeq, {
-      tasks: [entry.task],
-    });
-    const effectiveStatus = topicState.status ?? entry.task.status;
-    return {
-      ...entry,
-      topicState,
-      effectiveStatus,
-      effectiveArchived: topicState.archived,
-    };
+  const unreadRooms = sortedRooms.filter(
+    (room) =>
+      !ui.solvedRoomIds.includes(room.id) &&
+      (room.unread > 0 || ui.markedUnreadRoomIds.includes(room.id)) &&
+      (matches(room.title) || matches(roomPreview(space, room))),
+  );
+
+  const waitingRooms = sortedRooms.filter(
+    (room) =>
+      !ui.solvedRoomIds.includes(room.id) &&
+      liveWaitingInRoom(room.id) &&
+      (matches(room.title) || matches(roomPreview(space, room))),
+  );
+
+  const mentionRooms = sortedRooms.filter(
+    (room) =>
+      !ui.solvedRoomIds.includes(room.id) &&
+      (room.unreadMentions ?? 0) > 0 &&
+      (matches(room.title) || matches(roomPreview(space, room))),
+  );
+
+  const solvedRooms = sortedRooms.filter(
+    (room) =>
+      ui.solvedRoomIds.includes(room.id) &&
+      (matches(room.title) || matches(roomPreview(space, room))),
+  );
+
+  const allSubscribedTopics = spaceSubscribedTopics(space);
+  const topics = allSubscribedTopics.filter(({ title, roomId }) => {
+    if (matches(title)) return true;
+    const originRoom = space.rooms.find((room) => room.id === roomId);
+    return originRoom !== undefined && matches(originRoom.title);
   });
-  const topics = allTasks
-    .filter(({ effectiveArchived }) => !effectiveArchived)
-    .filter(
-      ({ topicState, effectiveStatus }) =>
-        topicState.replies.length > 0 || effectiveStatus === "running",
-    )
-    .filter(({ task }) => matches(task.title));
 
   const openRoomContextMenu = (event: ReactMouseEvent, room: MxRoom) => {
     event.preventDefault();
@@ -345,356 +405,520 @@ export function MessengerList(props: {
     </div>
   );
 
-  return (
-    <aside className="mx-v2-side" aria-label="Trima 列表">
-      <div className="mx-v2-fixed-top">
-        <div className="mx-v2-search-row">
-          <SidebarSearchField>
-            <SidebarInput
-              ref={searchRef}
-              nativeInput
-              type="search"
-              value={query}
-              placeholder="搜索"
-              aria-label="搜索"
-              onChange={(event) => setQuery(event.currentTarget.value)}
-              className="min-w-0 flex-1"
-            />
-            {query !== "" ? (
-              <Button
-                type="button"
-                size="icon-micro"
-                variant="ghost-muted"
-                className="shrink-0"
-                aria-label="清空搜索"
-                onClick={() => {
-                  setQuery("");
-                  searchRef.current?.focus();
-                }}
-              >
-                <XIcon className="size-3" />
-              </Button>
-            ) : (
-              <kbd className="mx-v2-kbd">⌘K</kbd>
-            )}
-          </SidebarSearchField>
-          <div className="mx-v2-popover-anchor" data-mx-popover="">
-            <button
-              type="button"
-              className="mx-v2-icon-btn"
-              data-tip={newMenu === null ? "新建" : undefined}
-              data-tip-pos="below"
-              aria-label="新建"
-              aria-haspopup="menu"
-              aria-expanded={newMenu !== null || undefined}
-              onClick={() => setNewMenu((current) => (current === null ? "root" : null))}
-            >
-              <PlusIcon className="size-4" />
-            </button>
-            {newMenu === "root" && (
-              <div className="mx-v2-menu-popover" role="menu" aria-label="新建">
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="mx-v2-menu-item"
-                  onClick={() => setNewMenu("chat")}
-                >
-                  <span className="mx-v2-menu-ico">
-                    <MessageCircleIcon className="size-3.5" />
-                  </span>
-                  <span className="mx-v2-menu-text">发起聊天</span>
-                  <ChevronRightIcon className="mx-v2-menu-more" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="mx-v2-menu-item"
-                  onClick={createAssistant}
-                >
-                  <span className="mx-v2-menu-ico">
-                    <BotIcon className="size-3.5" />
-                  </span>
-                  <span className="mx-v2-menu-text">创建助手</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="mx-v2-menu-item"
-                  onClick={createChannel}
-                >
-                  <span className="mx-v2-menu-ico">
-                    <HashIcon className="size-3.5" />
-                  </span>
-                  <span className="mx-v2-menu-text">创建频道</span>
-                </button>
-              </div>
-            )}
-            {newMenu === "chat" && (
-              <div className="mx-v2-menu-popover mx-v2-new-menu" role="menu" aria-label="发起聊天">
-                <div className="mx-v2-new-head">
-                  <button
-                    type="button"
-                    className="mx-v2-icon-btn"
-                    aria-label="返回"
-                    onClick={() => setNewMenu("root")}
-                  >
-                    <ArrowLeftIcon className="size-3.5" />
-                  </button>
-                  <span className="mx-v2-menu-title">发起聊天</span>
-                </div>
-                <div className="mx-v2-new-list">
-                  {space.assistants.map((assistant) => (
-                    <button
-                      key={assistant.id}
-                      type="button"
-                      role="menuitem"
-                      className="mx-v2-new-pick"
-                      onClick={() => {
-                        setNewMenu(null);
-                        props.onOpenRoom(`dm-${assistant.id}`);
-                      }}
-                    >
-                      <AssistantFace assistant={assistant} size={28} />
-                      <span className="mx-v2-new-pick-main">
-                        <span className="mx-v2-new-pick-name">{assistant.name}</span>
-                        <span className="mx-v2-new-pick-tagline">{assistant.tagline}</span>
-                      </span>
-                    </button>
-                  ))}
-                  {space.assistants.length === 0 && (
-                    <>
-                      <div className="mx-v2-menu-title">还没有助手</div>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="mx-v2-menu-item"
-                        onClick={createAssistant}
-                      >
-                        <span className="mx-v2-menu-ico">
-                          <BotIcon className="size-3.5" />
-                        </span>
-                        <span className="mx-v2-menu-text">创建助手</span>
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
+  const groupCounts: Readonly<Record<ScopeTab, number>> = {
+    all: allActiveRooms.length,
+    unread: sortedRooms.filter(
+      (room) =>
+        !ui.solvedRoomIds.includes(room.id) &&
+        (room.unread > 0 || ui.markedUnreadRoomIds.includes(room.id)),
+    ).length,
+    waiting: sortedRooms.filter(
+      (room) => !ui.solvedRoomIds.includes(room.id) && liveWaitingInRoom(room.id),
+    ).length,
+    mention: sortedRooms.filter(
+      (room) => !ui.solvedRoomIds.includes(room.id) && (room.unreadMentions ?? 0) > 0,
+    ).length,
+    dm: sortedRooms.filter((room) => room.kind === "dm").length + freshAssistants.length,
+    channel: sortedRooms.filter((room) => room.kind === "channel").length,
+    topic: allSubscribedTopics.length,
+    solved: sortedRooms.filter((room) => ui.solvedRoomIds.includes(room.id)).length,
+  };
 
-        <CreateChannelDialog
-          open={creating}
-          assistants={space.assistants}
-          onClose={() => setCreating(false)}
-          onCreate={(name, memberIds) => props.onCreateChannel(name, memberIds)}
-        />
+  const renderGroupIcon = (key: ScopeTab) => {
+    switch (key) {
+      case "all":
+        return <MessageSquareIcon className="mx-v2-group-ico" />;
+      case "unread":
+        return <CircleDotIcon className="mx-v2-group-ico" />;
+      case "waiting":
+        return <FlagIcon className="mx-v2-group-ico" />;
+      case "mention":
+        return <AtSignIcon className="mx-v2-group-ico" />;
+      case "dm":
+        return <BotIcon className="mx-v2-group-ico" />;
+      case "channel":
+        return <HashIcon className="mx-v2-group-ico" />;
+      case "topic":
+        return <MessageCircleIcon className="mx-v2-group-ico" />;
+      case "solved":
+        return <CheckCircle2Icon className="mx-v2-group-ico" />;
+    }
+  };
 
-        {pinnedRooms.length > 0 && (
-          <section className="mx-v2-pinned" aria-label="置顶">
-            <div className="mx-v2-pinned-label">置顶</div>
-            <div className="mx-v2-pinned-grid">
-              {pinnedRooms.map((room) => {
-                const assistant =
-                  room.kind === "dm" ? assistantOf(space, room.assistantId) : undefined;
-                const isSelected = room.id === props.roomId;
-                return (
-                  <button
-                    key={room.id}
-                    type="button"
-                    className="mx-v2-pinned-tile"
-                    data-on={isSelected || undefined}
-                    onClick={() => props.onOpenRoom(room.id)}
-                    onContextMenu={(event) => openRoomContextMenu(event, room)}
-                    aria-label={room.title}
-                  >
-                    <span className="mx-v2-pinned-avatar">
-                      {room.kind === "dm" ? (
-                        <AssistantFace
-                          assistant={assistant}
-                          size={30}
-                          working={workingInRoom(room.id)}
-                          animate
-                        />
-                      ) : (
-                        <RoomFace size={30} room={room} assistants={space.assistants} />
-                      )}
-                    </span>
-                    <span className="mx-v2-pinned-name">{room.title}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
+  const renderGroupTab = (key: ScopeTab) => {
+    const count = groupCounts[key];
+    const isAlert = (key === "unread" || key === "mention") && count > 0;
+    return (
+      <button
+        key={key}
+        type="button"
+        role="tab"
+        aria-selected={effectiveScope === key}
+        className="mx-v2-group-item"
+        data-on={effectiveScope === key || undefined}
+        onClick={() => setScope(key)}
+      >
+        {renderGroupIcon(key)}
+        <span className="mx-v2-group-item-label">{GROUP_LABELS[key]}</span>
+        {key !== "all" && count > 0 && (
+          <span className="mx-v2-group-count" data-alert={isAlert || undefined}>
+            {count > 99 ? "99+" : count}
+          </span>
         )}
+      </button>
+    );
+  };
 
-        <div className="mx-v2-scope-bar">
-          <div className="mx-v2-scope-tabs" role="tablist" aria-label="列表分类">
+  const hasVisibleCategoryGroups = CATEGORY_GROUP_KEYS.some((key) => ui.visibleTabs[key]);
+  const activeGroupLabel = GROUP_LABELS[effectiveScope];
+
+  return (
+    <aside
+      className="mx-v2-side"
+      data-group-rail-open={ui.groupRailOpen || undefined}
+      aria-label="Trima 列表"
+    >
+      <div
+        className="mx-v2-group-rail"
+        aria-hidden={!ui.groupRailOpen || undefined}
+        inert={!ui.groupRailOpen || undefined}
+      >
+        <div className="mx-v2-group-rail-inner">
+          <div className="mx-v2-group-rail-head">
             <button
               type="button"
-              role="tab"
-              aria-selected={effectiveScope === "all"}
-              className="mx-v2-scope-tab"
-              data-on={effectiveScope === "all" || undefined}
-              onClick={() => setScope("all")}
+              className="mx-v2-group-toggle"
+              aria-label="收起分组"
+              onClick={() => {
+                setGroupRailOpen(false);
+                setTabFilterOpen(false);
+              }}
             >
-              全部
+              <GroupRailToggleIcon open />
+              <span>分组</span>
             </button>
-            {ui.visibleTabs.dm && (
+
+            <div className="mx-v2-popover-anchor" data-mx-popover="">
               <button
                 type="button"
-                role="tab"
-                aria-selected={effectiveScope === "dm"}
-                className="mx-v2-scope-tab"
-                data-on={effectiveScope === "dm" || undefined}
-                onClick={() => setScope("dm")}
+                className="mx-v2-icon-btn mx-v2-group-settings-btn"
+                data-tip={tabFilterOpen ? undefined : "自定义显示的分组"}
+                data-tip-pos="below"
+                aria-label="自定义显示的分组"
+                aria-haspopup="menu"
+                aria-expanded={tabFilterOpen || undefined}
+                onClick={() => setTabFilterOpen((open) => !open)}
               >
-                助手
+                <SettingsIcon className="size-3.5" />
               </button>
-            )}
-            {ui.visibleTabs.channel && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={effectiveScope === "channel"}
-                className="mx-v2-scope-tab"
-                data-on={effectiveScope === "channel" || undefined}
-                onClick={() => setScope("channel")}
-              >
-                频道
-              </button>
-            )}
-            {ui.visibleTabs.topic && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={effectiveScope === "topic"}
-                className="mx-v2-scope-tab"
-                data-on={effectiveScope === "topic" || undefined}
-                onClick={() => setScope("topic")}
-              >
-                话题
-              </button>
-            )}
+              {tabFilterOpen && (
+                <div className="mx-v2-menu-popover mx-v2-group-settings-popover" role="menu">
+                  <div className="mx-v2-menu-title">显示的分组</div>
+                  {CUSTOMIZABLE_TABS.map((tab) => {
+                    const checked = ui.visibleTabs[tab.key];
+                    return (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        className="mx-v2-menu-item"
+                        data-on={checked || undefined}
+                        onClick={() => toggleVisibleTab(tab.key)}
+                      >
+                        <span className="mx-v2-menu-box">{checked ? "✓" : ""}</span>
+                        <span>{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
 
-          <div className="mx-v2-popover-anchor" data-mx-popover="">
-            <button
-              type="button"
-              className="mx-v2-icon-btn"
-              data-tip={tabFilterOpen ? undefined : "自定义显示的 Tab 页"}
-              data-tip-pos="below"
-              aria-label="自定义显示的 Tab 页"
-              aria-haspopup="menu"
-              aria-expanded={tabFilterOpen || undefined}
-              onClick={() => setTabFilterOpen((open) => !open)}
-            >
-              <SlidersHorizontalIcon className="size-3.5" />
-            </button>
-            {tabFilterOpen && (
-              <div className="mx-v2-menu-popover" role="menu">
-                <div className="mx-v2-menu-title">显示的 Tab 页</div>
-                {CUSTOMIZABLE_TABS.map((tab) => {
-                  const checked = ui.visibleTabs[tab.key];
-                  return (
-                    <button
-                      key={tab.key}
-                      type="button"
-                      className="mx-v2-menu-item"
-                      data-on={checked || undefined}
-                      onClick={() => toggleVisibleTab(tab.key)}
-                    >
-                      <span className="mx-v2-menu-box">{checked ? "✓" : ""}</span>
-                      <span>{tab.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+          <div
+            className="mx-v2-group-list"
+            role="tablist"
+            aria-orientation="vertical"
+            aria-label="列表分类"
+          >
+            {renderGroupTab("all")}
+            {PRIMARY_GROUP_KEYS.filter((key) => ui.visibleTabs[key]).map(renderGroupTab)}
+            {hasVisibleCategoryGroups && <div className="mx-v2-group-sep" />}
+            {CATEGORY_GROUP_KEYS.filter((key) => ui.visibleTabs[key]).map(renderGroupTab)}
           </div>
         </div>
       </div>
 
-      <div className="mx-v2-scroll">
-        {effectiveScope === "all" && (
-          <>
-            {allActiveRooms.map((room) => renderRoomRow(room, { allowSolve: true }))}
-            {allActiveRooms.length === 0 && (
-              <div className="mx-v2-empty-hint">
-                {needle !== "" ? "没有匹配的对话" : "当前活跃对话已全部收起"}
+      <div className="mx-v2-main-pane">
+        <div className="mx-v2-fixed-top">
+          <div className="mx-v2-head-row">
+            <div className="mx-v2-head-left">
+              {!ui.groupRailOpen ? (
+                <button
+                  type="button"
+                  className="mx-v2-group-toggle"
+                  aria-label="展开分组"
+                  aria-expanded={false}
+                  onClick={() => setGroupRailOpen(true)}
+                >
+                  <GroupRailToggleIcon open={false} />
+                  <span>{activeGroupLabel}</span>
+                  {effectiveScope !== "all" && <span className="mx-v2-group-active-dot" />}
+                </button>
+              ) : (
+                <span className="mx-v2-head-title">{activeGroupLabel}</span>
+              )}
+              {effectiveScope !== "all" && (
+                <button
+                  type="button"
+                  className="mx-v2-group-reset"
+                  aria-label="返回全部消息"
+                  onClick={() => setScope("all")}
+                >
+                  <span>全部</span>
+                  <XIcon className="size-2.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="mx-v2-head-actions">
+              <button
+                type="button"
+                className="mx-v2-icon-btn"
+                data-active={searchVisible || undefined}
+                data-tip={searchVisible ? undefined : "搜索 (⌘K)"}
+                data-tip-pos="below"
+                aria-label="搜索会话"
+                aria-expanded={searchVisible || undefined}
+                onClick={() => {
+                  if (searchVisible) {
+                    setQuery("");
+                    setSearchOpen(false);
+                  } else {
+                    openAndFocusSearch();
+                  }
+                }}
+              >
+                <SearchIcon className="size-3.5" />
+              </button>
+
+              <div className="mx-v2-popover-anchor" data-mx-popover="">
+                <button
+                  type="button"
+                  className="mx-v2-icon-btn"
+                  data-tip={newMenu === null ? "新建" : undefined}
+                  data-tip-pos="below"
+                  aria-label="新建"
+                  aria-haspopup="menu"
+                  aria-expanded={newMenu !== null || undefined}
+                  onClick={() => setNewMenu((current) => (current === null ? "root" : null))}
+                >
+                  <PlusIcon className="size-4" />
+                </button>
+                {newMenu === "root" && (
+                  <div className="mx-v2-menu-popover" role="menu" aria-label="新建">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="mx-v2-menu-item"
+                      onClick={() => setNewMenu("chat")}
+                    >
+                      <span className="mx-v2-menu-ico">
+                        <MessageCircleIcon className="size-3.5" />
+                      </span>
+                      <span className="mx-v2-menu-text">发起聊天</span>
+                      <ChevronRightIcon className="mx-v2-menu-more" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="mx-v2-menu-item"
+                      onClick={createAssistant}
+                    >
+                      <span className="mx-v2-menu-ico">
+                        <BotIcon className="size-3.5" />
+                      </span>
+                      <span className="mx-v2-menu-text">创建助手</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="mx-v2-menu-item"
+                      onClick={createChannel}
+                    >
+                      <span className="mx-v2-menu-ico">
+                        <HashIcon className="size-3.5" />
+                      </span>
+                      <span className="mx-v2-menu-text">创建频道</span>
+                    </button>
+                  </div>
+                )}
+                {newMenu === "chat" && (
+                  <div
+                    className="mx-v2-menu-popover mx-v2-new-menu"
+                    role="menu"
+                    aria-label="发起聊天"
+                  >
+                    <div className="mx-v2-new-head">
+                      <button
+                        type="button"
+                        className="mx-v2-icon-btn"
+                        aria-label="返回"
+                        onClick={() => setNewMenu("root")}
+                      >
+                        <ArrowLeftIcon className="size-3.5" />
+                      </button>
+                      <span className="mx-v2-menu-title">发起聊天</span>
+                    </div>
+                    <div className="mx-v2-new-list">
+                      {space.assistants.map((assistant) => (
+                        <button
+                          key={assistant.id}
+                          type="button"
+                          role="menuitem"
+                          className="mx-v2-new-pick"
+                          onClick={() => {
+                            setNewMenu(null);
+                            props.onOpenRoom(`dm-${assistant.id}`);
+                          }}
+                        >
+                          <AssistantFace assistant={assistant} size={28} />
+                          <span className="mx-v2-new-pick-main">
+                            <span className="mx-v2-new-pick-name">{assistant.name}</span>
+                            <span className="mx-v2-new-pick-tagline">{assistant.tagline}</span>
+                          </span>
+                        </button>
+                      ))}
+                      {space.assistants.length === 0 && (
+                        <>
+                          <div className="mx-v2-menu-title">还没有助手</div>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="mx-v2-menu-item"
+                            onClick={createAssistant}
+                          >
+                            <span className="mx-v2-menu-ico">
+                              <BotIcon className="size-3.5" />
+                            </span>
+                            <span className="mx-v2-menu-text">创建助手</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
-            )}
-            {freshAssistants.length > 0 && needle === "" && (
-              <>
-                <div className="mx-v2-section-label">还没聊过</div>
-                {freshAssistants.map(renderFreshAssistantRow)}
-              </>
-            )}
-          </>
-        )}
+            </div>
+          </div>
 
-        {effectiveScope === "dm" && (
-          <>
-            {dmRooms.map((room) => renderRoomRow(room, { allowSolve: false }))}
-            {dmFresh.map(renderFreshAssistantRow)}
-            {dmRooms.length === 0 && dmFresh.length === 0 && (
-              <div className="mx-v2-empty-hint">没有匹配的助手</div>
-            )}
-          </>
-        )}
-
-        {effectiveScope === "channel" && (
-          <>
-            {channelRooms.map((room) => renderRoomRow(room, { allowSolve: false }))}
-            {channelRooms.length === 0 && <div className="mx-v2-empty-hint">没有匹配的频道</div>}
-          </>
-        )}
-
-        {effectiveScope === "topic" && (
-          <>
-            {topics.map(({ task, recordSeq, topicState, effectiveStatus }) => {
-              const actor = assistantOf(space, topicState.activeActorId ?? task.doerId);
-              const last = topicState.replies.at(-1);
-              return (
-                <div
-                  key={task.id}
-                  className="mx-v2-row"
-                  onClick={() => props.onOpenThread(task.roomId, recordSeq)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      props.onOpenThread(task.roomId, recordSeq);
-                    }
+          {searchVisible && (
+            <div className="mx-v2-search-row">
+              <SidebarSearchField>
+                <SidebarInput
+                  ref={searchRef}
+                  nativeInput
+                  type="search"
+                  value={query}
+                  placeholder="搜索"
+                  aria-label="搜索"
+                  onChange={(event) => setQuery(event.currentTarget.value)}
+                  className="min-w-0 flex-1"
+                />
+                <Button
+                  type="button"
+                  size="icon-micro"
+                  variant="ghost-muted"
+                  className="shrink-0"
+                  aria-label="关闭搜索"
+                  onClick={() => {
+                    setQuery("");
+                    setSearchOpen(false);
                   }}
                 >
-                  <div className="mx-v2-row-avatar">
-                    <AssistantFace
-                      assistant={actor}
-                      size={32}
-                      working={effectiveStatus === "running"}
-                      animate
-                    />
-                  </div>
-                  <div className="mx-v2-row-main">
-                    <div className="mx-v2-row-top">
-                      <span className="mx-v2-row-title">{task.title}</span>
-                      <span className="mx-v2-row-time">
-                        {listTime(last?.at ?? task.startedAt, now)}
+                  <XIcon className="size-3" />
+                </Button>
+              </SidebarSearchField>
+            </div>
+          )}
+
+          <CreateChannelDialog
+            open={creating}
+            assistants={space.assistants}
+            onClose={() => setCreating(false)}
+            onCreate={(name, memberIds) => props.onCreateChannel(name, memberIds)}
+          />
+
+          {pinnedRooms.length > 0 && effectiveScope === "all" && (
+            <section className="mx-v2-pinned" aria-label="置顶">
+              <div className="mx-v2-pinned-label">置顶</div>
+              <div className="mx-v2-pinned-grid">
+                {pinnedRooms.map((room) => {
+                  const assistant =
+                    room.kind === "dm" ? assistantOf(space, room.assistantId) : undefined;
+                  const isSelected = room.id === props.roomId;
+                  return (
+                    <button
+                      key={room.id}
+                      type="button"
+                      className="mx-v2-pinned-tile"
+                      data-on={isSelected || undefined}
+                      onClick={() => props.onOpenRoom(room.id)}
+                      onContextMenu={(event) => openRoomContextMenu(event, room)}
+                      aria-label={room.title}
+                    >
+                      <span className="mx-v2-pinned-avatar">
+                        {room.kind === "dm" ? (
+                          <AssistantFace
+                            assistant={assistant}
+                            size={30}
+                            working={workingInRoom(room.id)}
+                            animate
+                          />
+                        ) : (
+                          <RoomFace size={30} room={room} assistants={space.assistants} />
+                        )}
                       </span>
-                    </div>
-                    <div className="mx-v2-row-preview">
-                      {actor?.name}：
-                      {oneLine(last?.text ?? (effectiveStatus === "running" ? "工作中" : ""))}
-                    </div>
-                  </div>
+                      <span className="mx-v2-pinned-name">{room.title}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+        </div>
+
+        <div className="mx-v2-scroll">
+          {effectiveScope === "all" && (
+            <>
+              {allActiveRooms.map((room) => renderRoomRow(room, { allowSolve: true }))}
+              {allActiveRooms.length === 0 && (
+                <div className="mx-v2-empty-hint">
+                  {needle !== "" ? "没有匹配的对话" : "当前活跃对话已全部收起"}
                 </div>
-              );
-            })}
-            {topics.length === 0 && <div className="mx-v2-empty-hint">暂无活跃话题</div>}
-          </>
-        )}
+              )}
+              {freshAssistants.length > 0 && needle === "" && (
+                <>
+                  <div className="mx-v2-section-label">还没聊过</div>
+                  {freshAssistants.map(renderFreshAssistantRow)}
+                </>
+              )}
+            </>
+          )}
+
+          {effectiveScope === "unread" && (
+            <>
+              {unreadRooms.map((room) => renderRoomRow(room, { allowSolve: true }))}
+              {unreadRooms.length === 0 && <div className="mx-v2-empty-hint">暂无未读会话</div>}
+            </>
+          )}
+
+          {effectiveScope === "waiting" && (
+            <>
+              {waitingRooms.map((room) => renderRoomRow(room, { allowSolve: true }))}
+              {waitingRooms.length === 0 && <div className="mx-v2-empty-hint">暂无待处理会话</div>}
+            </>
+          )}
+
+          {effectiveScope === "mention" && (
+            <>
+              {mentionRooms.map((room) => renderRoomRow(room, { allowSolve: true }))}
+              {mentionRooms.length === 0 && (
+                <div className="mx-v2-empty-hint">暂无 @我 的未读会话</div>
+              )}
+            </>
+          )}
+
+          {effectiveScope === "dm" && (
+            <>
+              {dmRooms.map((room) => renderRoomRow(room, { allowSolve: false }))}
+              {dmFresh.map(renderFreshAssistantRow)}
+              {dmRooms.length === 0 && dmFresh.length === 0 && (
+                <div className="mx-v2-empty-hint">没有匹配的助手</div>
+              )}
+            </>
+          )}
+
+          {effectiveScope === "channel" && (
+            <>
+              {channelRooms.map((room) => renderRoomRow(room, { allowSolve: false }))}
+              {channelRooms.length === 0 && <div className="mx-v2-empty-hint">没有匹配的频道</div>}
+            </>
+          )}
+
+          {effectiveScope === "topic" && (
+            <>
+              {topics.map(
+                ({
+                  key,
+                  roomId,
+                  recordSeq,
+                  title,
+                  root,
+                  task,
+                  topicState,
+                  effectiveStatus,
+                  lastAt,
+                }) => {
+                  const originRoom = space.rooms.find((room) => room.id === roomId);
+                  const last = topicState.replies.at(-1);
+                  const actor = assistantOf(
+                    space,
+                    topicState.activeActorId ?? task?.doerId ?? last?.by ?? root?.by,
+                  );
+                  const previewLine =
+                    last !== undefined
+                      ? `${speakerName(space, last.by, "你")}：${oneLine(last.text)}`
+                      : effectiveStatus === "running"
+                        ? `${actor?.name ?? "助手"}：工作中`
+                        : oneLine(root?.text ?? "");
+                  return (
+                    <div
+                      key={key}
+                      className="mx-v2-row"
+                      onClick={() => props.onOpenThread(roomId, recordSeq)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          props.onOpenThread(roomId, recordSeq);
+                        }
+                      }}
+                    >
+                      <div className="mx-v2-row-avatar">
+                        {actor !== undefined ? (
+                          <AssistantFace
+                            assistant={actor}
+                            size={32}
+                            working={effectiveStatus === "running"}
+                            animate
+                          />
+                        ) : (
+                          <RoomFace room={originRoom} assistants={space.assistants} size={32} />
+                        )}
+                      </div>
+                      <div className="mx-v2-row-main">
+                        <div className="mx-v2-row-top">
+                          <span className="mx-v2-row-title">{title}</span>
+                          <span className="mx-v2-row-time">{listTime(lastAt, now)}</span>
+                        </div>
+                        <div className="mx-v2-row-preview">{previewLine}</div>
+                      </div>
+                    </div>
+                  );
+                },
+              )}
+              {topics.length === 0 && <div className="mx-v2-empty-hint">暂无订阅的话题</div>}
+            </>
+          )}
+
+          {effectiveScope === "solved" && (
+            <>
+              {solvedRooms.map((room) => renderRoomRow(room, { allowSolve: false }))}
+              {solvedRooms.length === 0 && <div className="mx-v2-empty-hint">暂无已完成会话</div>}
+            </>
+          )}
+        </div>
       </div>
 
       {contextMenu &&

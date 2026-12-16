@@ -1,5 +1,10 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ServerProvider,
+  ThreadId,
+} from "@t3tools/contracts";
 import { BOT_REF_KEYWORDS, splitBotMentions } from "@t3tools/shared/botMentions";
 import { useGT } from "gt-react";
 import { useTheme } from "~/hooks/useTheme";
@@ -33,7 +38,6 @@ import {
   BotIcon,
   SquareArrowOutUpRightIcon,
   TerminalIcon,
-  ThumbsUpIcon,
   Trash2Icon,
   Undo2Icon,
   XIcon,
@@ -63,6 +67,7 @@ import {
   MobileBottomSheetSeparator,
 } from "../mobile/MobileBottomSheet";
 import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
+import { TaskDispatchRelay } from "./TaskDispatchRelay";
 import {
   buildSnoozePresets,
   formatSnoozeUntilZh,
@@ -711,12 +716,6 @@ function TaskReportBubble(props: {
         threadRef={props.markdownContext.threadRef}
         cwd={props.markdownContext.cwd}
       />
-      <Reactions
-        space={space}
-        message={message}
-        userName={props.userName}
-        actions={props.actions}
-      />
       {props.dockedThreadEntry}
     </div>
   );
@@ -841,43 +840,6 @@ function ThreadEntry(props: {
         </span>
       )}
     </button>
-  );
-}
-
-const GLYPHS: Record<string, string> = {
-  在看: "👀",
-  DONE: "✅",
-  赞: "👍",
-  收到: "🫡",
-  OK: "👌",
-  谢谢: "🙏",
-};
-const QUICK_WORDS = ["在看", "赞", "收到", "谢谢"];
-
-function Reactions(props: {
-  readonly space: MxSpace;
-  readonly message: MxMessage;
-  readonly userName: string;
-  readonly actions: MxActions;
-}) {
-  const { space, message, actions } = props;
-  if (message.reacts === undefined || message.reacts.length === 0) return null;
-  return (
-    <div className="mx-reacts">
-      {message.reacts.map((react) => (
-        <button
-          type="button"
-          key={react.word}
-          className="mx-react"
-          data-mine={react.who.includes(ME) || undefined}
-          onClick={() => actions.toggleReaction(message.roomId, message.seq, react.word)}
-        >
-          <span className="mx-react-glyph">{GLYPHS[react.word] ?? "👍"}</span>
-          <i />
-          {react.who.map((who) => speakerName(space, who, props.userName)).join("  ")}
-        </button>
-      ))}
-    </div>
   );
 }
 
@@ -1718,8 +1680,6 @@ function HoverBar(props: {
   const { space, message, actions } = props;
   const flash = useFlash();
   const [menu, setMenu] = useState(false);
-  const liked =
-    message.reacts?.some((react) => react.word === "赞" && react.who.includes(ME)) === true;
   const task = message.task;
   const room = space.rooms.find((candidate) => candidate.id === message.roomId);
   const sessionTarget = resolveMessageSessionTarget({
@@ -1763,17 +1723,6 @@ function HoverBar(props: {
   const topicLabel = props.hasThread ? "在话题中回复" : "新建话题";
   return (
     <div className="mx-acts" data-open={menu || undefined}>
-      <button
-        type="button"
-        aria-label="赞"
-        data-tip="赞"
-        data-tip-pos="below"
-        data-on={liked || undefined}
-        onClick={() => actions.toggleReaction(message.roomId, message.seq, "赞")}
-      >
-        <ThumbsUpIcon />
-      </button>
-      <i />
       {!props.inThread &&
         !props.hasThread &&
         message.kind !== "dispatch" &&
@@ -1886,23 +1835,6 @@ function HoverBar(props: {
               </MenuSubPopup>
             </MenuSub>
           )}
-          <MenuSub>
-            <MenuSubTrigger>
-              <MoreHorizontalIcon className="size-4" />
-              <span>更多</span>
-            </MenuSubTrigger>
-            <MenuSubPopup>
-              {QUICK_WORDS.map((word) => (
-                <MenuItem
-                  key={word}
-                  onClick={() => actions.toggleReaction(message.roomId, message.seq, word)}
-                >
-                  <span className="mx-menu-glyph">{GLYPHS[word]}</span>
-                  <MenuItemLabel>{word}</MenuItemLabel>
-                </MenuItem>
-              ))}
-            </MenuSubPopup>
-          </MenuSub>
           {(actions.recallMessage !== undefined || actions.deleteMessage !== undefined) && (
             <>
               <MenuSeparator />
@@ -2020,7 +1952,6 @@ function MobileMessageActionSheet(props: {
 }) {
   const { space, message, actions } = props;
   const flash = useFlash();
-  const liked = message.reacts?.some((r) => r.word === "赞" && r.who.includes(ME)) ?? false;
   const task = message.task;
   const room = space.rooms.find((candidate) => candidate.id === message.roomId);
   const sessionTarget = resolveMessageSessionTarget({
@@ -2066,42 +1997,6 @@ function MobileMessageActionSheet(props: {
       onOpenChange={props.onOpenChange}
       title={speakerName(space, message.by, props.userName)}
     >
-      <div className="flex items-center gap-2 overflow-x-auto px-3 pt-1 pb-2.5">
-        <button
-          type="button"
-          data-active={liked ? "true" : undefined}
-          onClick={() => {
-            actions.toggleReaction(message.roomId, message.seq, "赞");
-            close();
-          }}
-          className="mobile-filter-pill inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-transform active:scale-95"
-        >
-          <ThumbsUpIcon className="size-4" />
-          <span>赞</span>
-        </button>
-        {QUICK_WORDS.map((word) => {
-          const reacted =
-            message.reacts?.some((r) => r.word === word && r.who.includes(ME)) ?? false;
-          return (
-            <button
-              key={word}
-              type="button"
-              data-active={reacted ? "true" : undefined}
-              onClick={() => {
-                actions.toggleReaction(message.roomId, message.seq, word);
-                close();
-              }}
-              className="mobile-filter-pill inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-transform active:scale-95"
-            >
-              <span>{GLYPHS[word]}</span>
-              <span>{word}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      <MobileBottomSheetSeparator />
-
       {canReply ? (
         <MobileBottomSheetItem
           icon={<ReplyIcon className="size-5" />}
@@ -2269,6 +2164,7 @@ function Markdown(props: {
 export interface MessageItemProps {
   readonly space: MxSpace;
   readonly environmentId?: EnvironmentId | null | undefined;
+  readonly providers?: ReadonlyArray<ServerProvider> | undefined;
   readonly sessions?: ReadonlyArray<MxSession> | undefined;
   readonly message: MxMessage;
   readonly now: number;
@@ -2570,7 +2466,6 @@ export function MessageItem(props: MessageItemProps) {
           digest={message.digest}
           actions={actions}
         />
-        <Reactions space={space} message={message} userName={userName} actions={actions} />
       </div>
     );
   } else if (message.kind === "answer") {
@@ -2616,7 +2511,6 @@ export function MessageItem(props: MessageItemProps) {
             </button>
           </div>
         )}
-        <Reactions space={space} message={message} userName={userName} actions={actions} />
         {dockedThread && (
           <ThreadEntry
             space={space}
@@ -2657,7 +2551,6 @@ export function MessageItem(props: MessageItemProps) {
             )}
           </CollapsibleMessageBody>
         )}
-        <Reactions space={space} message={message} userName={userName} actions={actions} />
         {dockedThread && (
           <ThreadEntry
             space={space}
@@ -2676,6 +2569,11 @@ export function MessageItem(props: MessageItemProps) {
     !props.choiceFolded &&
     !own &&
     message.choice.answer === undefined;
+  const showDispatchRelay =
+    props.inThread === true &&
+    props.compact !== true &&
+    task !== undefined &&
+    (message.kind === "dispatch" || (message.kind === "text" && message.by !== task.doerId));
 
   return (
     <div
@@ -2743,7 +2641,7 @@ export function MessageItem(props: MessageItemProps) {
       <div className="mx-body">
         {!grouped && (
           <div className="mx-meta">
-            <span className="mx-name">{speakerName(space, message.by, userName)}</span>
+            {!own && <span className="mx-name">{speakerName(space, message.by, userName)}</span>}
             {mentionsMe && !message.text.includes("@我") && (
               <span className="mx-mention mx-mention-me-meta" data-kind="user">
                 @我
@@ -2777,6 +2675,15 @@ export function MessageItem(props: MessageItemProps) {
               />
             )}
           </div>
+          {showDispatchRelay && (
+            <TaskDispatchRelay
+              space={space}
+              task={task}
+              userName={userName}
+              providers={props.providers}
+              onExpand={props.onExpandBody}
+            />
+          )}
           {own && message.joinedInto !== undefined && (
             <div className="mt-1 text-right text-2xs text-muted-foreground">
               {gt`Steered into session`}

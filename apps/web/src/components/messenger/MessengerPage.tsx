@@ -31,12 +31,10 @@ import { ChannelMediaDrawer } from "./ChannelMediaDrawer";
 import { ChannelNoticeDrawer } from "./ChannelNoticeDrawer";
 import { ChannelSearchDrawer } from "./ChannelSearchDrawer";
 import { ChannelSettingsDrawer } from "./ChannelSettingsDrawer";
-import { ChannelTimelineDrawer } from "./ChannelTimelineDrawer";
 import { MOCK_SESSIONS } from "./messengerMock";
 import { MessengerConversation } from "./MessengerConversation";
 import { QuoteChainPanel } from "./QuoteChainPanel";
 import { SessionDrawer } from "./SessionDrawer";
-import { TasksDrawer } from "./TasksDrawer";
 import { ThreadPanel } from "./ThreadPanel";
 import { adaptBotSnapshot } from "./adaptBotSnapshot";
 import { FlashContext } from "./messengerContext";
@@ -79,7 +77,6 @@ export interface MessengerSearch {
   readonly tasks?: "1";
   readonly settings?: "1";
   readonly media?: "1";
-  readonly timeline?: "1";
   readonly notice?: "1";
   readonly search?: "1";
   /** Opens the blank assistant form inside the settings drawer. */
@@ -97,7 +94,6 @@ export function parseMessengerSearch(raw: Record<string, unknown>): MessengerSea
     ...(raw.tasks === "1" || raw.tasks === 1 ? { tasks: "1" } : {}),
     ...(raw.settings === "1" || raw.settings === 1 ? { settings: "1" } : {}),
     ...(raw.media === "1" || raw.media === 1 ? { media: "1" } : {}),
-    ...(raw.timeline === "1" || raw.timeline === 1 ? { timeline: "1" } : {}),
     ...(raw.notice === "1" || raw.notice === 1 ? { notice: "1" } : {}),
     ...(raw.search === "1" || raw.search === 1 ? { search: "1" } : {}),
     ...(raw.create === "assistant" ? { create: "assistant" } : {}),
@@ -184,7 +180,6 @@ export function MessengerPage(props: {
     | null
   >(null);
   const [drawerExpanded, setDrawerExpanded] = useState(false);
-  const [inboxScope, setInboxScope] = useState<"all" | "room">("all");
   const narrowDrawerLayout = useMediaQuery("(max-width: 1100px)");
   const [deskWidth, setDeskWidth] = useState<number | null>(null);
   const [settingsAssistantId, setSettingsAssistantId] = useState<string | null>(null);
@@ -302,7 +297,6 @@ export function MessengerPage(props: {
     search.tasks !== "1" &&
     search.settings !== "1" &&
     search.media !== "1" &&
-    search.timeline !== "1" &&
     search.notice !== "1" &&
     search.search !== "1" &&
     sessionTarget === null;
@@ -315,7 +309,6 @@ export function MessengerPage(props: {
     search.tasks === "1" &&
     search.settings !== "1" &&
     search.media !== "1" &&
-    search.timeline !== "1" &&
     search.notice !== "1" &&
     search.search !== "1" &&
     sessionTarget === null;
@@ -375,19 +368,15 @@ export function MessengerPage(props: {
       ? "thread"
       : chainRoot !== undefined
         ? "chain"
-        : search.tasks === "1"
-          ? "tasks"
-          : search.settings === "1"
-            ? "settings"
-            : search.media === "1"
-              ? "media"
-              : search.timeline === "1"
-                ? "timeline"
-                : search.notice === "1"
-                  ? "notice"
-                  : search.search === "1"
-                    ? "search"
-                    : "none";
+        : search.settings === "1"
+          ? "settings"
+          : search.media === "1"
+            ? "media"
+            : search.notice === "1"
+              ? "notice"
+              : search.search === "1"
+                ? "search"
+                : "none";
   const sessionEntry =
     sessionTarget?.kind === "task" && space !== null
       ? spaceTasks(space).find(({ task }) => task.id === sessionTarget.taskId)
@@ -407,11 +396,7 @@ export function MessengerPage(props: {
     return () => reportSessionPresent?.(false);
   }, [reportSessionPresent, sessionPresent]);
   const drawerFraction =
-    !showingSession && (panel === "tasks" || panel === "settings")
-      ? 0.38
-      : narrowDrawerLayout
-        ? 0.44
-        : 0.46;
+    !showingSession && panel === "settings" ? 0.38 : narrowDrawerLayout ? 0.44 : 0.46;
   const availableWidth = deskWidth ?? Infinity;
   const showingTopic = (panel === "thread" || panel === "chain") && !showingSession;
   const topicFillsConversation =
@@ -553,14 +538,7 @@ export function MessengerPage(props: {
       }
       go(room === undefined ? {} : { channel: room.id });
     },
-    openTasks() {
-      setInboxScope("all");
-      go(room === undefined ? { tasks: "1" } : { channel: room.id, tasks: "1" });
-    },
-    openInbox(options) {
-      setInboxScope(options?.scope ?? "all");
-      go(room === undefined ? { tasks: "1" } : { channel: room.id, tasks: "1" });
-    },
+    openTasks() {},
     openAssistantSettings(assistantId) {
       go(room === undefined ? { settings: "1" } : { channel: room.id, settings: "1" });
       setSettingsAssistantId(assistantId);
@@ -798,6 +776,23 @@ export function MessengerPage(props: {
         if (err !== null) flash(err);
         else flash("已重命名");
       });
+    },
+    setTopicSubscription(roomId, seq, subscribed) {
+      if (isMock) {
+        updateMockSpace((current) => ({
+          ...current,
+          topicSubscriptions: {
+            ...current.topicSubscriptions,
+            [`${roomId}:${seq}`]: subscribed,
+          },
+        }));
+        return;
+      }
+      void botSpace
+        .command({ type: "setTopicSubscription", channelId: roomId, thread: seq, subscribed })
+        .then((err) => {
+          if (err !== null) flash(err);
+        });
     },
     async send(roomId, text, thread, attachments, delivery, explicitReplyToSeq) {
       const targetReplySeq =
@@ -1329,10 +1324,8 @@ export function MessengerPage(props: {
                 userName="你"
                 actions={actions}
                 replyTo={replyTo}
-                tasksOpen={panel === "tasks"}
                 settingsOpen={panel === "settings"}
                 mediaOpen={panel === "media"}
-                timelineOpen={panel === "timeline"}
                 noticeOpen={panel === "notice"}
                 searchOpen={panel === "search"}
                 activeThreadSeq={panel === "thread" ? root?.seq : undefined}
@@ -1345,21 +1338,6 @@ export function MessengerPage(props: {
                 botSpace={botSpace}
                 providers={providers}
                 {...(sidebarIsMobile ? { onBackToList: () => go({}, { replace: false }) } : {})}
-                onToggleInbox={(options) => {
-                  const targetScope = options?.scope ?? "all";
-                  if (
-                    panel === "tasks" &&
-                    (options?.scope === undefined || targetScope === inboxScope)
-                  ) {
-                    actions.closePanel();
-                  } else {
-                    setInboxScope(targetScope);
-                    go(
-                      { channel: room.id, tasks: "1" },
-                      sidebarIsMobile ? { replace: false } : undefined,
-                    );
-                  }
-                }}
                 onToggleSettings={() => {
                   setSettingsInitialRoutineId(null);
                   if (panel === "settings") {
@@ -1389,11 +1367,6 @@ export function MessengerPage(props: {
                 }}
                 onToggleMedia={() =>
                   panel === "media" ? actions.closePanel() : go({ channel: room.id, media: "1" })
-                }
-                onToggleTimeline={() =>
-                  panel === "timeline"
-                    ? actions.closePanel()
-                    : go({ channel: room.id, timeline: "1" })
                 }
                 onToggleNotice={() =>
                   panel === "notice" ? actions.closePanel() : go({ channel: room.id, notice: "1" })
@@ -1488,42 +1461,12 @@ export function MessengerPage(props: {
                   demo={isMock}
                 />
               )}
-              {!showingSession && panel === "tasks" && (
-                <TasksDrawer
-                  space={space}
-                  now={now}
-                  userName="你"
-                  roomId={room.id}
-                  initialScope={inboxScope}
-                  openRecord={undefined}
-                  providers={providers}
-                  actions={actions}
-                  onSwitchTimeline={() => go({ channel: room.id, timeline: "1" })}
-                />
-              )}
               {!showingSession && panel === "media" && (
                 <ChannelMediaDrawer
                   space={space}
                   room={room}
                   environmentId={environmentId}
                   userName="你"
-                  onJumpToMessage={(seq, thread) => {
-                    if (thread !== undefined) {
-                      actions.openThread(room.id, thread);
-                    } else {
-                      focusMessageRef.current(seq);
-                    }
-                  }}
-                  onClose={actions.closePanel}
-                />
-              )}
-              {!showingSession && panel === "timeline" && (
-                <ChannelTimelineDrawer
-                  space={space}
-                  room={room}
-                  now={now}
-                  userName="你"
-                  actions={actions}
                   onJumpToMessage={(seq, thread) => {
                     if (thread !== undefined) {
                       actions.openThread(room.id, thread);
@@ -1596,6 +1539,10 @@ export function MessengerPage(props: {
                     initialRoutineId={settingsInitialRoutineId ?? undefined}
                     createAssistant={search.create === "assistant"}
                     onLeaveCreate={() => go({ channel: room.id, settings: "1" })}
+                    onCreatedAssistant={(assistantId) => {
+                      setSettingsInitialRoutineId(null);
+                      go({ channel: `dm-${assistantId}` });
+                    }}
                     onClose={() => {
                       setSettingsAssistantId(null);
                       setSettingsInitialRoutineId(null);

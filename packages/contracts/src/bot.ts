@@ -656,6 +656,8 @@ export const BotSnapshot = Schema.Struct({
   proactive: Schema.optionalKey(BotProactiveConfig),
   /** Bot-level recurring routines. */
   routines: Schema.optionalKey(Schema.Array(BotRoutine)),
+  /** Explicit per-topic subscription overrides keyed by `${channelId}:${rootSeq}`. */
+  topicSubscriptions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
 });
 export type BotSnapshot = typeof BotSnapshot.Type;
 
@@ -874,6 +876,12 @@ export const BotCommand = Schema.Union([
     itemId: Schema.String,
     action: BotDigestItemAction,
     snoozedUntil: Schema.optionalKey(IsoDateTime),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("setTopicSubscription"),
+    channelId: Schema.String,
+    thread: Schema.Number,
+    subscribed: Schema.Boolean,
   }),
 ]);
 export type BotCommand = typeof BotCommand.Type;

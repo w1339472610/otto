@@ -242,6 +242,11 @@ describe("Sidebar", () => {
     const containerRect = container.getBoundingClientRect();
     const innerRect = inner.getBoundingClientRect();
     expect(innerRect.right).toBeLessThanOrEqual(containerRect.right);
+    expect(rail.parentElement).toBe(container);
+    expect(inner.contains(rail)).toBe(false);
+    expect(getComputedStyle(rail).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    expect(getComputedStyle(rail).transform).toBe("none");
+    expect(getComputedStyle(rail).transitionDuration).toBe("0s");
     expect(document.elementFromPoint(containerRect.right + 4, 100)).toBe(rail);
   });
 });

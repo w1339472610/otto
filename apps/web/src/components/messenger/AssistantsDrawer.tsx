@@ -109,6 +109,7 @@ function AssistantEditor(props: {
   readonly bindings: ReadonlyArray<BotBinding>;
   readonly initialRoutineId?: string | undefined;
   readonly onShowList: () => void;
+  readonly onCreatedAssistant?: ((assistantId: string) => void) | undefined;
   readonly onClose: () => void;
 }) {
   const { assistant: base } = props;
@@ -230,7 +231,13 @@ function AssistantEditor(props: {
       return;
     }
     flash("已保存助手设置");
-    if (isNew) props.onShowList();
+    if (isNew) {
+      if (props.onCreatedAssistant !== undefined) {
+        props.onCreatedAssistant(draft.id);
+      } else {
+        props.onShowList();
+      }
+    }
   };
 
   const remove = async () => {
@@ -835,6 +842,7 @@ export function AssistantsDrawer(props: {
   readonly createAssistant?: boolean | undefined;
   /** Leave the create address so closing the form does not re-open it. */
   readonly onLeaveCreate: () => void;
+  readonly onCreatedAssistant?: ((assistantId: string) => void) | undefined;
   readonly onClose: () => void;
 }) {
   const snapshot = props.botSpace.snapshot;
@@ -893,6 +901,7 @@ export function AssistantsDrawer(props: {
           bindings={snapshot.bindings}
           initialRoutineId={props.initialRoutineId}
           onShowList={leaveEditor}
+          onCreatedAssistant={props.onCreatedAssistant}
           onClose={props.onClose}
         />
       ) : (
