@@ -266,7 +266,7 @@ it("shows completed tasks in a dispatcher DM focus card just like assistant DMs"
   await userEvent.click(toggle!);
 
   const focusCard = page.getByRole("complementary", { name: "对话事项" });
-  await expect.element(focusCard.getByText("当前无待办")).toBeVisible();
+  await expect.element(focusCard.getByText("评审 Mermaid 点餐流程技术方案")).toBeVisible();
   expect(focusCard.element().classList.contains("dropdown-glass")).toBe(true);
   expect(focusCard.element().closest(".mx-head")).toBeNull();
   const inboxJump = focusCard.getByRole("button", { name: "收件箱 1 归档" });
@@ -673,6 +673,8 @@ it("shows pinned messages inside the focus card popover and jumps to the origina
         onToggleSettings={vi.fn()}
         onToggleMedia={vi.fn()}
         onToggleNotice={onToggleNotice}
+        onToggleInbox={vi.fn()}
+        onToggleSearch={vi.fn()}
         onToggleRightPanel={vi.fn()}
         demo={false}
       />
@@ -680,18 +682,23 @@ it("shows pinned messages inside the focus card popover and jumps to the origina
     { router: false },
   );
 
-  // Header shows channel notice button with active dot instead of pinned messages button.
+  // Header omits both pinned messages and channel notice buttons, and places inbox directly left of the right panel toggle.
   expect(screen.container.querySelector('header button[aria-label="置顶消息"]')).toBeNull();
-  const headerNoticeBtn = screen.container.querySelector<HTMLButtonElement>(
-    'header button[aria-label="群公告"]',
-  )!;
-  expect(headerNoticeBtn).not.toBeNull();
-  expect(headerNoticeBtn.querySelector(".mx-pin-active-dot")).not.toBeNull();
+  expect(screen.container.querySelector('header button[aria-label="群公告"]')).toBeNull();
 
-  await userEvent.click(headerNoticeBtn);
-  expect(onToggleNotice).toHaveBeenCalledTimes(1);
+  const headerActionButtons = Array.from(
+    screen.container.querySelectorAll<HTMLButtonElement>(".mx-head-actions button"),
+  );
+  const inboxIndex = headerActionButtons.findIndex((btn) =>
+    btn.hasAttribute("data-inbox-header-toggle"),
+  );
+  const rightPanelIndex = headerActionButtons.findIndex((btn) =>
+    btn.hasAttribute("data-right-panel-toggle"),
+  );
+  expect(inboxIndex).toBeGreaterThan(-1);
+  expect(rightPanelIndex).toBe(inboxIndex + 1);
 
-  // Focus card popover also exposes the channel notice entry.
+  // Focus card popover still exposes the channel notice entry.
   const toggle = screen.container.querySelector<HTMLButtonElement>("[data-focus-card-toggle]")!;
   await userEvent.click(toggle);
 
@@ -700,7 +707,7 @@ it("shows pinned messages inside the focus card popover and jumps to the origina
   await expect.element(noticeRow).toBeVisible();
 
   await userEvent.click(noticeRow);
-  expect(onToggleNotice).toHaveBeenCalledTimes(2);
+  expect(onToggleNotice).toHaveBeenCalledTimes(1);
   await expect.poll(() => focusCard.query()).toBeNull();
 });
 

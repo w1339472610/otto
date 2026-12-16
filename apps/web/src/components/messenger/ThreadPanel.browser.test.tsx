@@ -181,7 +181,7 @@ it("renders human-started topics directly without a brief card", async () => {
   expect(document.querySelector(".mx-brief")).toBeNull();
 });
 
-it("keeps DM owner and channel auto-reply assistant as default topicRecipient after another assistant replies", async () => {
+it("follows the last replying or mentioned assistant in topics and hints how to switch back", async () => {
   const actions = makeActions();
   const dmRoom: MxRoom = {
     id: "dm-lead",
@@ -232,7 +232,9 @@ it("keeps DM owner and channel auto-reply assistant as default topicRecipient af
       { router: false },
     );
 
-    await expect.element(screen.getByText("Keep going, 主管 will receive it…")).toBeVisible();
+    await expect
+      .element(screen.getByText("Keep going, 开发助手 will receive it (@主管 to switch back)…"))
+      .toBeVisible();
   }
 
   const autoChannel: MxRoom = {
@@ -279,7 +281,101 @@ it("keeps DM owner and channel auto-reply assistant as default topicRecipient af
       { router: false },
     );
 
-    await expect.element(screen.getByText("Keep going, 主管 will receive it…")).toBeVisible();
+    await expect
+      .element(screen.getByText("Keep going, 开发助手 will receive it (@主管 to switch back)…"))
+      .toBeVisible();
+  }
+
+  // Dispatched task topic defaults to the task's doer even after completion, and switches immediately on `@lead`.
+  const taskRoot: MxMessage = {
+    seq: 20,
+    roomId: autoChannel.id,
+    by: ME,
+    at: 1_000,
+    text: "封装邮箱发送工具",
+    kind: "text",
+  };
+  const taskDispatch: MxMessage = {
+    seq: 21,
+    roomId: autoChannel.id,
+    thread: 20,
+    by: "coder",
+    at: 2_000,
+    text: "已完成封装",
+    kind: "dispatch",
+    task: {
+      id: "t-mail",
+      title: "简单封装邮箱发送 BAX Tool",
+      requesterId: "lead",
+      doerId: "coder",
+      roomId: autoChannel.id,
+      status: "done",
+      brief: "封装邮箱发送工具",
+      startedAt: 1_000,
+      endedAt: 2_000,
+      recordSeq: 20,
+    },
+  };
+  {
+    const taskSpace: MxSpace = {
+      now: 3_000,
+      assistants: [LEAD, CODER],
+      rooms: [autoChannel],
+      messages: [taskRoot, taskDispatch],
+    };
+    await using screen = await render(
+      <div className="mx-root" style={{ width: 420, height: 600 }}>
+        <ThreadPanel
+          space={taskSpace}
+          room={autoChannel}
+          sessions={[]}
+          root={taskRoot}
+          now={3_000}
+          userName="你"
+          actions={actions}
+        />
+      </div>,
+      { router: false },
+    );
+
+    await expect.element(screen.getByText("Keep going, 开发助手 will receive it…")).toBeVisible();
+  }
+
+  {
+    const switchedUserMsg: MxMessage = {
+      seq: 22,
+      roomId: autoChannel.id,
+      thread: 20,
+      by: ME,
+      at: 2_500,
+      text: "@主管 帮我看下进度",
+      kind: "text",
+      mentions: ["lead"],
+    };
+    const switchedSpace: MxSpace = {
+      now: 3_000,
+      assistants: [LEAD, CODER],
+      rooms: [autoChannel],
+      messages: [taskRoot, taskDispatch, switchedUserMsg],
+    };
+    await using screen = await render(
+      <div className="mx-root" style={{ width: 420, height: 600 }}>
+        <ThreadPanel
+          space={switchedSpace}
+          room={autoChannel}
+          sessions={[]}
+          root={taskRoot}
+          now={3_000}
+          userName="你"
+          actions={actions}
+        />
+      </div>,
+      { router: false },
+    );
+
+    await expect
+      .element(screen.getByText("Keep going, 主管 will receive it (@开发助手 to switch back)…"))
+      .toBeVisible();
   }
 });
 
@@ -347,7 +443,7 @@ it("stitches a multi-message quote chain in QuoteChainPanel and sends main-flow 
   await userEvent.keyboard("把测试结果也贴出来{Enter}");
   expect(send).toHaveBeenCalledWith(
     ROOM.id,
-    "@主管 把测试结果也贴出来",
+    "把测试结果也贴出来",
     undefined,
     undefined,
     undefined,

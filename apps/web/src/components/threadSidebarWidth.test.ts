@@ -33,4 +33,10 @@ describe("thread sidebar width", () => {
     expect(resolveThreadSidebarMinimumWidth(222, 20)).toBe(260);
     expect(resolveThreadSidebarMinimumWidth(222, 12)).toBe(222);
   });
+
+  it("rounds fractional widths to whole pixels", () => {
+    const minimumWidth = resolveThreadSidebarMinimumWidth(0, 16);
+    expect(clampThreadSidebarWidth(273.5, minimumWidth, 800)).toBe(274);
+    expect(clampThreadSidebarWidth(273.4, minimumWidth, 800)).toBe(273);
+  });
 });

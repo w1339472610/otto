@@ -235,7 +235,7 @@ it("partitions matters into 5 status tabs, supports scope switching, snooze, bul
   await userEvent.click(screen.getByRole("menuitem", { name: /1 小时后/ }));
   expect(actions.snoozeTask).toHaveBeenCalledWith("t-needs", expect.any(String), "1 小时后");
 
-  // Jump to full topic thread.
-  await userEvent.click(screen.getByRole("button", { name: "打开话题 ↗" }));
+  // Jump to full topic thread from the needs-you action card.
+  await userEvent.click(screen.getByRole("button", { name: "去话题处理" }));
   expect(actions.openThread).toHaveBeenCalledWith("dm-lead", 1);
 });

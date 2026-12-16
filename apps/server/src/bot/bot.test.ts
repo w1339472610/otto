@@ -54,6 +54,7 @@ import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   Bot,
+  extractTextTopicRefs,
   layer as botLayer,
   partitionTurnItemsBySegments,
   plainText,
@@ -1213,8 +1214,8 @@ it.effect.each(["ordinary", "task"] as const)(
           text: kind === "task" ? "@lead 派活" : "普通话题",
         });
         let thread = initial.messages[0]!.seq;
+        yield* Queue.take(sends);
         if (kind === "task") {
-          yield* Queue.take(sends);
           const leadThread = initial.bindings[0]!.threadId;
           yield* bot.startTask(leadThread, {
             title: "任务话题",
@@ -1355,6 +1356,7 @@ it.effect(
           channelId: "general",
           text: "话题根消息",
         });
+        yield* Queue.take(sends);
         const thread = initial.messages[0]!.seq;
         yield* bot.command({
           type: "postMessage",
@@ -2510,17 +2512,17 @@ it.effect(
       )!;
       expect(channel.autoReplyAssistantId).toBeUndefined();
 
-      // Default off: an unmentioned message produces no assistant answer.
-      const beforeOptIn = yield* bot.command({
+      // Default channel routing goes to chief (`lead`) when unmentioned, then follows the last replying assistant.
+      const initialUnmentioned = yield* bot.command({
         type: "postMessage",
         channelId: channel.id,
         text: "先随便聊一句",
       });
       expect(
-        beforeOptIn.messages.filter(
-          (message) => message.channelId === channel.id && message.by !== "user",
+        initialUnmentioned.messages.some(
+          (message) => message.channelId === channel.id && message.by === "lead",
         ),
-      ).toHaveLength(0);
+      ).toBe(true);
 
       // Add a custom assistant who is NOT in the channel; setting it as auto-reply must fail.
       yield* bot.command({
@@ -2555,13 +2557,13 @@ it.effect(
         optedIn.channels.find((candidate) => candidate.id === channel.id)?.autoReplyAssistantId,
       ).toBe("dev");
 
-      // Unmentioned message now triggers `dev`.
-      const autoReplied = yield* bot.command({
+      // Mentioning `@dev` routes to `dev`, and a subsequent unmentioned message follows `dev`.
+      const mentionedDev = yield* bot.command({
         type: "postMessage",
         channelId: channel.id,
-        text: "帮我看一下接口",
+        text: "@dev 帮我看一下接口",
       });
-      const devReply = autoReplied.messages.find(
+      const devReply = mentionedDev.messages.find(
         (message) =>
           message.channelId === channel.id &&
           message.by === "dev" &&
@@ -2569,13 +2571,27 @@ it.effect(
       );
       expect(devReply).toBeDefined();
 
-      // Explicit `@lead` still takes precedence over auto-reply `dev`.
+      const followUpDev = yield* bot.command({
+        type: "postMessage",
+        channelId: channel.id,
+        text: "顺便看下日志",
+      });
+      expect(
+        followUpDev.messages.filter(
+          (message) =>
+            message.channelId === channel.id &&
+            message.by === "dev" &&
+            message.card?.kind === "answer",
+        ).length,
+      ).toBeGreaterThanOrEqual(2);
+
+      // Explicit `@lead` switches back to `lead`.
       const mentioned = yield* bot.command({
         type: "postMessage",
         channelId: channel.id,
         text: "@lead 总结一下进展",
       });
-      const leadReply = mentioned.messages.find(
+      const leadReply = mentioned.messages.findLast(
         (message) =>
           message.channelId === channel.id &&
           message.by === "lead" &&
@@ -2583,7 +2599,7 @@ it.effect(
       );
       expect(leadReply).toBeDefined();
 
-      // Turning auto-reply off stops unmentioned messages from triggering replies.
+      // Turning auto-reply off clears `autoReplyAssistantId`, while unmentioned messages keep following `lead`.
       const disabled = yield* bot.command({
         type: "updateChannel",
         channelId: channel.id,
@@ -2592,8 +2608,11 @@ it.effect(
       expect(
         disabled.channels.find((candidate) => candidate.id === channel.id)?.autoReplyAssistantId,
       ).toBeUndefined();
-      const answersBeforeOffMsg = disabled.messages.filter(
-        (message) => message.channelId === channel.id && message.card?.kind === "answer",
+      const leadAnswersBefore = disabled.messages.filter(
+        (message) =>
+          message.channelId === channel.id &&
+          message.by === "lead" &&
+          message.card?.kind === "answer",
       ).length;
       const afterOffMsg = yield* bot.command({
         type: "postMessage",
@@ -2602,9 +2621,12 @@ it.effect(
       });
       expect(
         afterOffMsg.messages.filter(
-          (message) => message.channelId === channel.id && message.card?.kind === "answer",
-        ),
-      ).toHaveLength(answersBeforeOffMsg);
+          (message) =>
+            message.channelId === channel.id &&
+            message.by === "lead" &&
+            message.card?.kind === "answer",
+        ).length,
+      ).toBeGreaterThan(leadAnswersBefore);
 
       // Removing the selected auto-reply assistant from channel members clears the setting.
       yield* bot.command({
@@ -4902,11 +4924,12 @@ it.effect(
       );
 
       const promptsAfter3 = promptsByThread.get(leadThread) ?? [];
-      expect(promptsAfter3).toHaveLength(3);
-      const turn3Prompt = promptsAfter3[2]!;
+      expect(promptsAfter3).toHaveLength(4);
+      expect(promptsAfter3[2]).toContain("用户在群里补充了一条背景信息");
+      const turn3Prompt = promptsAfter3[3]!;
       expect(turn3Prompt).not.toContain(`你是「${supervisor.name}」`);
       expect(turn3Prompt).toContain("<quoted_room_history>");
-      expect(turn3Prompt).toContain("用户在群里补充了一条背景信息");
+      expect(turn3Prompt).not.toContain("用户在群里补充了一条背景信息");
       expect(turn3Prompt).toContain("接口返回 500");
       expect(turn3Prompt).not.toContain("第二句");
       expect(turn3Prompt).not.toContain("收到第二句");
@@ -5305,15 +5328,35 @@ it.effect(
         ),
       );
 
-      // Next message in the DM topic without `@` returns to DM owner (`lead`) and includes `dev`'s reply.
+      // Next message in the DM topic without `@` follows the last replying bot (`dev`).
       yield* bot.command({
         type: "postMessage",
         channelId: dmLead.id,
         thread: rootMsg.seq,
-        text: "按开发助手刚才说的安排处理",
+        text: "帮我看下是不是 3000 端口被占用了",
+      });
+      yield* waitFor(() => (promptsByThread.get(devTopicThread)?.length ?? 0) >= 2);
+      expect(promptsByThread.get(leadTopicThread)).toHaveLength(1);
+      yield* finishTurn(devTopicThread, "是的，被旧的 node 进程占了");
+      yield* waitFor(
+        (snapshot) =>
+          snapshot.messages.filter(
+            (message) =>
+              message.channelId === dmLead.id &&
+              message.thread === rootMsg.seq &&
+              message.by === "dev" &&
+              message.card?.state === "done",
+          ).length >= 2,
+      );
+
+      // Explicitly `@lead` switches the DM topic back to DM owner (`lead`) and includes `dev`'s replies.
+      yield* bot.command({
+        type: "postMessage",
+        channelId: dmLead.id,
+        thread: rootMsg.seq,
+        text: "@lead 按开发助手刚才说的安排处理",
       });
       yield* waitFor(() => (promptsByThread.get(leadTopicThread)?.length ?? 0) >= 2);
-      expect(promptsByThread.get(devTopicThread)).toHaveLength(1);
       const leadFollowUpPrompt = promptsByThread.get(leadTopicThread)!.at(-1)!;
       expect(leadFollowUpPrompt).toContain("日志里发现 3000 端口冲突");
       expect(leadFollowUpPrompt).toContain("按开发助手刚才说的安排处理");
@@ -5499,13 +5542,12 @@ it.effect(
         ),
       );
 
-      // Mentioning an assistant outside channel members does NOT pull them in; falls back to task doer (`dev`).
+      // Mentioning an assistant outside channel members does NOT pull them in; falls back to the last replying bot (`reviewer`).
       const outsiderAttempt = yield* bot.command({
         type: "postMessage",
         channelId: channel.id,
         thread: task.recordSeq,
         text: "@outsider 你也来看看",
-        delivery: "queue",
       });
       expect(
         outsiderAttempt.messages.some(
@@ -5515,8 +5557,29 @@ it.effect(
             message.by === "outsider",
         ),
       ).toBe(false);
+      yield* waitFor(() => (promptsByThread.get(reviewerThread)?.length ?? 0) >= 2);
+      yield* finishTurn(reviewerThread, "我这边补充看完了");
+      yield* waitFor(
+        (snapshot) =>
+          snapshot.messages.filter(
+            (message) =>
+              message.channelId === channel.id &&
+              message.thread === task.recordSeq &&
+              message.by === "reviewer" &&
+              message.card?.state === "done",
+          ).length >= 2,
+      );
+
+      // Explicitly `@dev` switches back to task doer (`dev`) and queues behind the running task.
+      const queuedForDev = yield* bot.command({
+        type: "postMessage",
+        channelId: channel.id,
+        thread: task.recordSeq,
+        text: "@dev 顺手把空指针也修了",
+        delivery: "queue",
+      });
       expect(
-        outsiderAttempt.messages.some(
+        queuedForDev.messages.some(
           (message) =>
             message.channelId === channel.id &&
             message.thread === task.recordSeq &&
@@ -5532,7 +5595,7 @@ it.effect(
       expect(doerFollowUpPrompt).toContain("第 42 行有空指针风险");
 
       // In a non-task topic inside a channel with `autoReplyAssistantId = lead`:
-      // after `@dev` replies, an unmentioned follow-up returns to `lead`.
+      // after `@dev` replies, an unmentioned follow-up stays with `dev`, and `@lead` switches back to `lead`.
       const regularRootSnap = yield* bot.command({
         type: "postMessage",
         channelId: channel.id,
@@ -5577,7 +5640,26 @@ it.effect(
         type: "postMessage",
         channelId: channel.id,
         thread: regularRoot.seq,
-        text: "那定在今晚八点发版吧",
+        text: "能再压缩一下构建时间吗",
+      });
+      yield* waitFor(() => (promptsByThread.get(devRegularThread)?.length ?? 0) >= 2);
+      yield* finishTurn(devRegularThread, "开缓存可以压到 2 分钟");
+      yield* waitFor(
+        (snapshot) =>
+          snapshot.messages.filter(
+            (message) =>
+              message.channelId === channel.id &&
+              message.thread === regularRoot.seq &&
+              message.by === "dev" &&
+              message.card?.state === "done",
+          ).length >= 2,
+      );
+
+      yield* bot.command({
+        type: "postMessage",
+        channelId: channel.id,
+        thread: regularRoot.seq,
+        text: "@lead 那定在今晚八点发版吧",
       });
       const afterDefaultAutoReply = yield* waitFor((snapshot) =>
         snapshot.messages.some(
@@ -6205,6 +6287,248 @@ it.effect(
               run: makeBotRun(threadId, messageId, "running"),
             } as unknown as ThreadManagementSendResult);
           },
+          getThreadRecords: (threadId) => {
+            const ans = answersByThread.get(threadId);
+            return Effect.succeed({
+              turnItems: ans === undefined ? [] : [said(1, ans)],
+            } as unknown as OrchestrationV2ThreadProjection);
+          },
+        }),
+      ),
+    );
+  },
+);
+
+it("extractTextTopicRefs matches explicit topic mentions, task ids, and topic seq refs without false positives", () => {
+  const iso = DateTime.formatIso(DateTime.makeUnsafe(1_700_000_000_000));
+  const state = {
+    channels: [
+      { id: "ch-main", name: "大厅", kind: "channel" as const, createdAt: iso },
+      { id: "ch-dev", name: "开发", kind: "channel" as const, createdAt: iso },
+    ],
+    tasks: [
+      {
+        id: "t-a1b2c3d4",
+        title: "主播列表默认排序逻辑",
+        brief: "梳理排序逻辑",
+        requesterId: "lead",
+        doerId: "dev",
+        channelId: "ch-main",
+        requestSeq: 1,
+        recordSeq: 12,
+        threadId: "bot:task:t-a1b2c3d4",
+        projectId: "proj-1",
+        status: "running" as const,
+        createdAt: iso,
+      },
+      {
+        id: "t-deadbeef",
+        title: "重构构建脚本",
+        brief: "优化构建",
+        requesterId: "lead",
+        doerId: "dev",
+        channelId: "ch-dev",
+        requestSeq: 3,
+        recordSeq: 20,
+        threadId: "bot:task:t-deadbeef",
+        projectId: "proj-1",
+        status: "done" as const,
+        createdAt: iso,
+      },
+    ],
+    messages: [
+      {
+        seq: 12,
+        channelId: "ch-main",
+        by: "lead",
+        text: "开始梳理排序逻辑",
+        mentions: [],
+        createdAt: iso,
+      },
+      {
+        seq: 21,
+        channelId: "ch-dev",
+        by: "dev",
+        thread: 20,
+        text: "脚本优化完成",
+        mentions: [],
+        createdAt: iso,
+      },
+      {
+        seq: 42,
+        channelId: "ch-main",
+        by: "user",
+        text: "普通闲聊消息",
+        mentions: [],
+        createdAt: iso,
+      },
+    ],
+  };
+
+  expect(
+    extractTextTopicRefs(
+      state,
+      "ch-main",
+      "已同步到 @话题[主播列表默认排序逻辑]（t-a1b2c3d4，话题 #12），另见 ch-dev#21。PR #42 不应被误识别。",
+    ),
+  ).toEqual([
+    {
+      channelId: "ch-main",
+      recordSeq: 12,
+      title: "主播列表默认排序逻辑",
+      taskId: "t-a1b2c3d4",
+    },
+    {
+      channelId: "ch-dev",
+      recordSeq: 20,
+      title: "重构构建脚本",
+      taskId: "t-deadbeef",
+    },
+  ]);
+
+  expect(extractTextTopicRefs(state, "ch-main", "话题 #42 和 PR #12 都不应匹配")).toEqual([]);
+});
+
+it.effect(
+  "attaches topicRefs on supervisor answers when tellTask or startTask(topic) reuses an existing topic",
+  () => {
+    const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+    const answersByThread = new Map<string, string>();
+
+    return Effect.gen(function* () {
+      const bot = yield* Bot;
+      const waitFor = (
+        predicate: (snapshot: Effect.Success<Bot["Service"]["snapshot"]>) => boolean,
+      ) =>
+        Effect.gen(function* () {
+          const nowSnapshot = yield* bot.snapshot;
+          if (predicate(nowSnapshot)) return nowSnapshot;
+          return yield* Stream.runHead(bot.streamChanges.pipe(Stream.filter(predicate))).pipe(
+            Effect.map(Option.getOrThrow),
+          );
+        });
+
+      const snap0 = yield* bot.snapshot;
+      const lobby = snap0.channels.find((c) => c.kind !== "dm")!;
+      const lead = snap0.assistants.find((a) => a.canDispatch)!;
+
+      // Turn 1: lead opens a collaborative topic.
+      const snap1 = yield* bot.command({
+        type: "postMessage",
+        channelId: lobby.id,
+        text: `@${lead.name} 帮我梳理主播列表默认排序逻辑`,
+      });
+      const leadThread = snap1.bindings.find(
+        (b) => b.channelId === lobby.id && b.assistantId === lead.id && b.thread === undefined,
+      )!.threadId;
+
+      yield* bot.startTask(leadThread, {
+        title: "主播列表默认排序逻辑",
+        brief: "梳理默认排序逻辑",
+        say: "已安排梳理排序逻辑",
+        mode: "collaborate",
+      });
+      const task1 = (yield* bot.snapshot).tasks[0]!;
+      const topicSeq = task1.recordSeq;
+
+      answersByThread.set(leadThread, "已安排开始梳理。");
+      yield* Queue.offer(events.get(ThreadId.make(leadThread))!, {
+        sequence: 1,
+        commandId: null,
+        event: {
+          id: EventId.make("topic-refs-lead-done-1"),
+          occurredAt: at,
+          threadId: ThreadId.make(leadThread),
+          type: "run.updated",
+          payload: makeBotRun(ThreadId.make(leadThread), MessageId.make("m1"), "completed"),
+        },
+      });
+      const afterLead1 = yield* waitFor((s) =>
+        s.messages.some((m) => m.seq === topicSeq && m.card?.state === "done"),
+      );
+      expect(afterLead1.messages.find((m) => m.seq === topicSeq)?.topicRefs).toBeUndefined();
+      yield* Effect.yieldNow;
+
+      // Turn 2: user adds requirements in lobby; lead calls tellTask on task1.
+      const snap2 = yield* bot.command({
+        type: "postMessage",
+        channelId: lobby.id,
+        text: `@${lead.name} 补充一下差值相同的按本月营收倒排`,
+      });
+      const leadCard2 = snap2.messages.findLast(
+        (m) => m.thread === undefined && m.by === lead.id && m.card?.state === "working",
+      );
+      expect(leadCard2).toBeDefined();
+      const tellReply = yield* bot.tellTask(leadThread, task1.id, "差值相同的按本月营收倒排");
+      expect(tellReply).toContain("已经转给");
+
+      answersByThread.set(leadThread, "排序逻辑已补充给原任务继续梳理。");
+      yield* Queue.offer(events.get(ThreadId.make(leadThread))!, {
+        sequence: 2,
+        commandId: null,
+        event: {
+          id: EventId.make("topic-refs-lead-done-2"),
+          occurredAt: at,
+          threadId: ThreadId.make(leadThread),
+          type: "run.updated",
+          payload: makeBotRun(ThreadId.make(leadThread), MessageId.make("m2"), "completed"),
+        },
+      });
+      const afterLead2 = yield* waitFor((s) =>
+        s.messages.some((m) => m.seq === leadCard2!.seq && m.card?.state === "done"),
+      );
+      const tellAnswer = afterLead2.messages.find((m) => m.seq === leadCard2!.seq)!;
+      expect(tellAnswer.text).toBe("排序逻辑已补充给原任务继续梳理。");
+      expect(tellAnswer.topicRefs).toEqual([
+        {
+          channelId: lobby.id,
+          recordSeq: topicSeq,
+          title: "主播列表默认排序逻辑",
+          taskId: task1.id,
+        },
+      ]);
+      yield* Effect.yieldNow;
+
+      // Turn 3: user asks for follow-up task; lead calls startTask reusing topic `#topicSeq`.
+      const snap3 = yield* bot.command({
+        type: "postMessage",
+        channelId: lobby.id,
+        text: `@${lead.name} 顺便再派个校验任务到刚才那个话题`,
+      });
+      const leadCard3 = snap3.messages.findLast(
+        (m) => m.thread === undefined && m.by === lead.id && m.card?.state === "working",
+      )!;
+      yield* bot.startTask(leadThread, {
+        title: "校验排序边界 case",
+        brief: "补充边界校验",
+        say: "已并入原话题补充校验",
+        topic: `#${topicSeq}`,
+        mode: "handoff",
+      });
+      answersByThread.set(leadThread, "已并入原话题安排边界校验。");
+      yield* Queue.offer(events.get(ThreadId.make(leadThread))!, {
+        sequence: 3,
+        commandId: null,
+        event: {
+          id: EventId.make("topic-refs-lead-done-3"),
+          occurredAt: at,
+          threadId: ThreadId.make(leadThread),
+          type: "run.updated",
+          payload: makeBotRun(ThreadId.make(leadThread), MessageId.make("m3"), "completed"),
+        },
+      });
+      const afterLead3 = yield* waitFor((s) =>
+        s.messages.some((m) => m.seq === leadCard3.seq && m.card?.state === "done"),
+      );
+      const reuseAnswer = afterLead3.messages.find((m) => m.seq === leadCard3.seq)!;
+      expect(reuseAnswer.text).toBe("已并入原话题安排边界校验。");
+      expect(reuseAnswer.topicRefs).toHaveLength(1);
+      expect(reuseAnswer.topicRefs?.[0]?.channelId).toBe(lobby.id);
+      expect(reuseAnswer.topicRefs?.[0]?.recordSeq).toBe(topicSeq);
+      expect(reuseAnswer.topicRefs?.[0]?.title).toBe("主播列表默认排序逻辑");
+    }).pipe(
+      Effect.provide(
+        makeBotTestLayer(events, {
           getThreadRecords: (threadId) => {
             const ans = answersByThread.get(threadId);
             return Effect.succeed({

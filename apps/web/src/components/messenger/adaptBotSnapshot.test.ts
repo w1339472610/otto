@@ -566,6 +566,14 @@ describe("adaptBotSnapshot", () => {
             { path: "happy-birthday-page/index.html", workspace: "/tmp/lead", name: "index.html" },
           ],
           htmlRenders: [{ attachmentId: "att-html-1", title: "Happy Birthday", height: 480 }],
+          topicRefs: [
+            {
+              channelId: "dm-lead",
+              recordSeq: 12,
+              title: "主播列表默认排序逻辑",
+              taskId: "t-sort1234",
+            },
+          ],
           mentions: [],
           card: {
             kind: "task-report",
@@ -588,6 +596,14 @@ describe("adaptBotSnapshot", () => {
     ]);
     expect(space.messages[0]?.htmlRenders).toEqual([
       { attachmentId: "att-html-1", title: "Happy Birthday", height: 480 },
+    ]);
+    expect(space.messages[0]?.topicRefs).toEqual([
+      {
+        channelId: "dm-lead",
+        recordSeq: 12,
+        title: "主播列表默认排序逻辑",
+        taskId: "t-sort1234",
+      },
     ]);
   });
 

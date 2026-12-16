@@ -221,6 +221,32 @@ function SpaceMessageRow(props: {
         </View>
       ) : null}
 
+      {item.topicRefs.length > 0 ? (
+        <View className="flex-row flex-wrap gap-1.5 pt-0.5">
+          {item.topicRefs.map((ref) => (
+            <Pressable
+              key={`${ref.channelId}:${ref.recordSeq}`}
+              accessibilityRole="button"
+              disabled={ref.threadId === null}
+              onPress={() => {
+                if (ref.threadId !== null) props.onOpenThread(ref.threadId);
+              }}
+              className="max-w-full flex-row items-center gap-1 rounded-lg border border-border bg-grouped-card px-2.5 py-1 active:opacity-70"
+            >
+              <Text
+                className="shrink text-[12px] font-t3-medium text-foreground-muted"
+                numberOfLines={1}
+              >
+                ↳ {ref.title}
+              </Text>
+              {ref.threadId !== null ? (
+                <Text className="text-[12px] text-foreground-tertiary">›</Text>
+              ) : null}
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
       {item.choice ? (
         item.choice.answer ? (
           <Text className="text-[12px] text-foreground-tertiary">

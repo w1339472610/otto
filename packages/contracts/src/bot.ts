@@ -342,6 +342,14 @@ export const BotHtmlRenderRef = Schema.Struct({
 });
 export type BotHtmlRenderRef = typeof BotHtmlRenderRef.Type;
 
+export const BotTopicRef = Schema.Struct({
+  channelId: Schema.String,
+  recordSeq: Schema.Number,
+  title: TrimmedNonEmptyString,
+  taskId: Schema.optionalKey(Schema.String),
+});
+export type BotTopicRef = typeof BotTopicRef.Type;
+
 export const BotMessage = Schema.Struct({
   seq: Schema.Number,
   channelId: Schema.String,
@@ -356,6 +364,8 @@ export const BotMessage = Schema.Struct({
   files: Schema.optionalKey(Schema.Array(BotFileRef)),
   /** Interactive HTML artifacts published by `html_render` during this turn. */
   htmlRenders: Schema.optionalKey(Schema.Array(BotHtmlRenderRef)),
+  /** Previous or reused topics referenced by this reply, for quick topic-jump links below the bubble. */
+  topicRefs: Schema.optionalKey(Schema.Array(BotTopicRef)),
   /** The message this one answers. */
   replyTo: Schema.optionalKey(Schema.Number),
   /** All request seqs answered together when multiple consecutive messages were batched in one turn. */

@@ -169,7 +169,6 @@ export function QuoteChainPanel(props: {
         room={props.room}
         environmentId={props.environmentId}
         demo={props.demo ?? false}
-        sessions={props.sessions}
         actions={chainActions}
         userName={props.userName}
         replyTo={replyTarget}

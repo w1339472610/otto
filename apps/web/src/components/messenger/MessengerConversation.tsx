@@ -262,6 +262,7 @@ export function MessengerConversation(props: {
           props.activeThreadSeq ===
           (message.kind === "report" ? (message.task?.recordSeq ?? message.seq) : message.seq)
         }
+        activeThreadSeq={props.activeThreadSeq}
         onOpenThread={(seq) => actions.openThread(room.id, seq)}
         onMentionAssistant={
           room.kind === "dm" ? undefined : (assistantId) => assistantMentionRef.current(assistantId)
@@ -684,46 +685,6 @@ export function MessengerConversation(props: {
           </button>
 
           <div className="mx-head-actions">
-            {props.onToggleInbox !== undefined && (
-              <button
-                type="button"
-                className="mx-icon-btn mx-head-inbox-btn"
-                aria-label="收件箱"
-                data-tip={props.tasksOpen ? "收起收件箱" : "打开收件箱"}
-                data-tip-pos="below"
-                data-on={props.tasksOpen || undefined}
-                data-inbox-header-toggle=""
-                onClick={() => props.onToggleInbox?.({ scope: "all" })}
-              >
-                <InboxIcon className="size-4" />
-                {spaceNeedsYouCount > 0 && (
-                  <span
-                    className="mx-head-inbox-badge"
-                    aria-label={`${spaceNeedsYouCount} 项需要你`}
-                  >
-                    {spaceNeedsYouCount}
-                  </span>
-                )}
-              </button>
-            )}
-
-            {noticeToggleHandler !== undefined && (
-              <button
-                type="button"
-                className="mx-icon-btn relative"
-                aria-label="群公告"
-                data-tip={
-                  props.noticeOpen ? "收起群公告" : hasNotice ? "查看 / 编辑群公告" : "设置群公告"
-                }
-                data-tip-pos="below"
-                data-on={props.noticeOpen || undefined}
-                data-notice-header-toggle=""
-                onClick={noticeToggleHandler}
-              >
-                <MegaphoneIcon className="size-4" />
-                {hasNotice && !props.noticeOpen && <span className="mx-pin-active-dot" />}
-              </button>
-            )}
             <div className="mx-v2-popover-anchor">
               {(() => {
                 const focusTrigger =
@@ -801,6 +762,29 @@ export function MessengerConversation(props: {
                 onClick={props.onToggleSearch}
               >
                 <SearchIcon className="size-4" />
+              </button>
+            )}
+
+            {props.onToggleInbox !== undefined && (
+              <button
+                type="button"
+                className="mx-icon-btn mx-head-inbox-btn"
+                aria-label="收件箱"
+                data-tip={props.tasksOpen ? "收起收件箱" : "打开收件箱"}
+                data-tip-pos="below"
+                data-on={props.tasksOpen || undefined}
+                data-inbox-header-toggle=""
+                onClick={() => props.onToggleInbox?.({ scope: "all" })}
+              >
+                <InboxIcon className="size-4" />
+                {spaceNeedsYouCount > 0 && (
+                  <span
+                    className="mx-head-inbox-badge"
+                    aria-label={`${spaceNeedsYouCount} 项需要你`}
+                  >
+                    {spaceNeedsYouCount}
+                  </span>
+                )}
               </button>
             )}
 
@@ -947,7 +931,6 @@ export function MessengerConversation(props: {
         room={room}
         environmentId={props.environmentId}
         demo={props.demo}
-        sessions={props.sessions}
         actions={actions}
         userName={props.userName}
         replyTo={props.replyTo}

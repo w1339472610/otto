@@ -88,6 +88,12 @@ export interface SpaceMessageItem {
   } | null;
   readonly choice: BotChoiceCard | null;
   readonly reactions: NonNullable<BotMessage["reacts"]>;
+  readonly topicRefs: ReadonlyArray<{
+    readonly channelId: string;
+    readonly recordSeq: number;
+    readonly title: string;
+    readonly threadId: string | null;
+  }>;
 }
 
 export interface SpaceTaskItem {
@@ -528,6 +534,9 @@ export function deriveSpaceMessages(
     snapshot.assistants.map((assistant) => [assistant.id, assistant]),
   );
   const taskById = new Map<string, BotTask>(snapshot.tasks.map((task) => [task.id, task]));
+  const channelById = new Map<string, BotChannel>(
+    snapshot.channels.map((channel) => [channel.id, channel]),
+  );
 
   return snapshot.messages
     .filter((message) => message.channelId === channelId && message.thread === undefined)
@@ -553,6 +562,39 @@ export function deriveSpaceMessages(
           }
         : null;
 
+      const topicRefs: Array<{
+        readonly channelId: string;
+        readonly recordSeq: number;
+        readonly title: string;
+        readonly threadId: string | null;
+      }> = [];
+      const seenTopics = new Set<string>();
+      for (const ref of message.topicRefs ?? []) {
+        if (ref.channelId === message.channelId && ref.recordSeq === message.seq) continue;
+        const key = `${ref.channelId}:${ref.recordSeq}`;
+        if (seenTopics.has(key)) continue;
+        seenTopics.add(key);
+        const refTask =
+          (ref.taskId !== undefined ? taskById.get(ref.taskId) : undefined) ??
+          snapshot.tasks.find(
+            (candidate) =>
+              candidate.channelId === ref.channelId && candidate.recordSeq === ref.recordSeq,
+          );
+        const baseTitle = refTask?.title ?? ref.title;
+        const targetChannel =
+          ref.channelId !== message.channelId ? channelById.get(ref.channelId) : undefined;
+        const title =
+          targetChannel !== undefined
+            ? `${resolveChannelKind(targetChannel) === "channel" ? `#${targetChannel.name}` : targetChannel.name} · ${baseTitle}`
+            : baseTitle;
+        topicRefs.push({
+          channelId: ref.channelId,
+          recordSeq: ref.recordSeq,
+          title,
+          threadId: refTask?.threadId ?? null,
+        });
+      }
+
       return {
         seq: message.seq,
         channelId: message.channelId,
@@ -572,6 +614,7 @@ export function deriveSpaceMessages(
         statusText: message.card?.statusText ?? null,
         task,
         choice: message.choice ?? null,
+        topicRefs,
       };
     });
 }

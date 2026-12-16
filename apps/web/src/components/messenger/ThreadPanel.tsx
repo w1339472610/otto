@@ -1,4 +1,5 @@
 import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
+import { splitBotMentions } from "@t3tools/shared/botMentions";
 import {
   ArrowDownIcon,
   ChevronLeftIcon,
@@ -45,6 +46,7 @@ import {
   resolveTopicState,
   speakerName,
   type MxActions,
+  type MxAssistant,
   type MxMessage,
   type MxRoom,
   type MxSession,
@@ -98,6 +100,14 @@ export function ThreadPanel(props: {
     onBeforeLoadEarlier: pauseFollowing,
   });
   const doer = task === undefined ? undefined : assistantOf(space, task.doerId);
+  const mentionPool =
+    props.room.kind === "dm"
+      ? space.assistants
+      : space.assistants.filter((assistant) => props.room.members.includes(assistant.id));
+  const selectableDoer =
+    doer !== undefined && mentionPool.some((assistant) => assistant.id === doer.id)
+      ? doer
+      : undefined;
   const defaultRoomAssistant =
     props.room.kind === "dm"
       ? assistantOf(space, props.room.assistantId)
@@ -106,18 +116,58 @@ export function ThreadPanel(props: {
         ? assistantOf(space, props.room.autoReplyAssistantId)
         : undefined;
   const requester = task === undefined ? undefined : assistantOf(space, task.requesterId);
-  const topicRecipient =
-    (root.task !== undefined ? doer : undefined) ??
+  const baseTopicAssistant =
+    selectableDoer ??
     defaultRoomAssistant ??
     requester ??
     doer ??
-    assistantOf(
-      space,
-      replies.findLast(
-        (reply) =>
-          props.room.members.includes(reply.by) && assistantOf(space, reply.by) !== undefined,
-      )?.by ?? (props.room.members.includes(root.by) ? root.by : undefined),
-    );
+    mentionPool.find((assistant) => assistant.id === root.by);
+  const findMentionedAssistant = (reply: MxMessage): MxAssistant | undefined => {
+    const byId = reply.mentions
+      ?.map((id) => mentionPool.find((assistant) => assistant.id === id))
+      .find((assistant) => assistant !== undefined);
+    if (byId !== undefined) return byId;
+    for (const part of splitBotMentions(reply.text)) {
+      if (part.type !== "name") continue;
+      const found = mentionPool.find((assistant) => assistant.name === part.name);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+  let lastTopicAssistant: MxAssistant | undefined;
+  let previousDistinctAssistant: MxAssistant | undefined;
+  for (let index = replies.length - 1; index >= 0; index -= 1) {
+    const reply = replies[index];
+    if (reply === undefined) continue;
+    if (
+      reply.kind === "text" &&
+      reply.task !== undefined &&
+      reply.by !== ME &&
+      reply.by !== reply.task.doerId
+    ) {
+      continue;
+    }
+    const candidate =
+      reply.by === ME
+        ? findMentionedAssistant(reply)
+        : mentionPool.find((assistant) => assistant.id === reply.by);
+    if (candidate === undefined) continue;
+    if (lastTopicAssistant === undefined) {
+      lastTopicAssistant = candidate;
+    } else if (candidate.id !== lastTopicAssistant.id) {
+      previousDistinctAssistant = candidate;
+      break;
+    }
+  }
+  const topicRecipient = lastTopicAssistant ?? baseTopicAssistant;
+  const topicSwitchBackRecipient =
+    topicRecipient === undefined
+      ? undefined
+      : baseTopicAssistant !== undefined && baseTopicAssistant.id !== topicRecipient.id
+        ? baseTopicAssistant
+        : baseTopicAssistant === undefined
+          ? previousDistinctAssistant
+          : undefined;
   const origin =
     root.replyTo === undefined
       ? undefined
@@ -480,12 +530,14 @@ export function ThreadPanel(props: {
         room={props.room}
         environmentId={props.environmentId}
         demo={props.demo ?? false}
-        sessions={props.sessions}
         actions={actions}
         userName={props.userName}
         thread={root.seq}
         sessionBusy={topicState.workingReply !== undefined || task?.status === "running"}
         {...(topicRecipient === undefined ? {} : { topicRecipient: topicRecipient.name })}
+        {...(topicSwitchBackRecipient === undefined
+          ? {}
+          : { topicSwitchBackRecipient: topicSwitchBackRecipient.name })}
         onQuoteRef={(quote) => {
           quoteRef.current = quote;
         }}

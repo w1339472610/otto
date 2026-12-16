@@ -37,7 +37,6 @@ export interface MessengerUiPersisted {
   readonly snoozedTasks: Readonly<Record<string, SnoozedTaskEntry>>;
   readonly visibleTabs: Readonly<Record<BotSidebarTabKey, boolean>>;
   readonly pinnedMessageSeqs: Readonly<Record<string, ReadonlyArray<number>>>;
-  readonly selectedChannelAssistantIds: Readonly<Record<string, string>>;
   readonly focusRailOpen: boolean;
   readonly lastRoomId: string | null;
   readonly lastSessionPath: string | null;
@@ -74,7 +73,6 @@ function defaultPersisted(): MessengerUiPersisted {
     snoozedTasks: {},
     visibleTabs: { ...DEFAULT_VISIBLE_TABS },
     pinnedMessageSeqs: {},
-    selectedChannelAssistantIds: {},
     focusRailOpen: true,
     lastRoomId: legacyLastRoom,
     lastSessionPath: null,
@@ -121,14 +119,6 @@ function readPersisted(): MessengerUiPersisted {
       pinnedMessageSeqs:
         parsed.pinnedMessageSeqs && typeof parsed.pinnedMessageSeqs === "object"
           ? parsed.pinnedMessageSeqs
-          : {},
-      selectedChannelAssistantIds:
-        parsed.selectedChannelAssistantIds && typeof parsed.selectedChannelAssistantIds === "object"
-          ? Object.fromEntries(
-              Object.entries(parsed.selectedChannelAssistantIds).filter(
-                (entry): entry is [string, string] => typeof entry[1] === "string",
-              ),
-            )
           : {},
       focusRailOpen: typeof parsed.focusRailOpen === "boolean" ? parsed.focusRailOpen : true,
       lastRoomId: typeof parsed.lastRoomId === "string" ? parsed.lastRoomId : fallback.lastRoomId,
@@ -198,17 +188,6 @@ export function useMessengerUiState(): MessengerUiState {
 export function setLastRoomId(roomId: string): void {
   if (currentState.lastRoomId === roomId) return;
   updatePersisted((prev) => ({ ...prev, lastRoomId: roomId }));
-}
-
-export function setChannelSelectedAssistant(roomId: string, assistantId: string): void {
-  if (currentState.selectedChannelAssistantIds[roomId] === assistantId) return;
-  updatePersisted((prev) => ({
-    ...prev,
-    selectedChannelAssistantIds: {
-      ...prev.selectedChannelAssistantIds,
-      [roomId]: assistantId,
-    },
-  }));
 }
 
 export function setLastSessionPath(path: string): void {

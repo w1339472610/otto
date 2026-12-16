@@ -28,7 +28,7 @@ export function clampThreadSidebarWidth(
   minimumWidth: number,
   maximumWidth: number,
 ): number {
-  return Math.min(maximumWidth, Math.max(minimumWidth, width));
+  return Math.round(Math.min(maximumWidth, Math.max(minimumWidth, width)));
 }
 
 export function resolveInitialThreadSidebarWidth(storedWidth: number | null): number {

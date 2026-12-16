@@ -138,17 +138,25 @@ it("renders unified inbox header with only active needs_you and in_progress item
   );
 
   await expect.element(screen.getByRole("button", { name: "收件箱 2 归档" })).toBeVisible();
-  await expect.element(screen.getByText("OAuth 回调超时修复")).toBeVisible();
+  const labels = [...screen.container.querySelectorAll(".mx-fc-sec:first-child .mx-fc-label")].map(
+    (node) => node.textContent,
+  );
+  expect(labels).toStrictEqual([
+    "收件箱",
+    "整理 Notion 发布清单",
+    "修复头像裁剪",
+    "修复登录按钮对齐",
+    "OAuth 回调超时修复",
+  ]);
   await expect.element(screen.getByText("需要你")).toBeVisible();
-  await expect.element(screen.getByText("整理 Notion 发布清单")).toBeVisible();
   await expect.element(screen.getByText("2/3")).toBeVisible();
-  expect(screen.getByText("修复登录按钮对齐").query()).toBeNull();
-  expect(screen.getByText("修复头像裁剪").query()).toBeNull();
 
   await userEvent.click(screen.getByRole("button", { name: "收件箱 2 归档" }));
   expect(onOpenInbox).toHaveBeenCalledTimes(1);
 
-  await userEvent.click(screen.getByRole("button", { name: "更多" }));
+  const moreButton = screen.getByRole("button", { name: "更多" });
+  expect(moreButton.element().querySelector("svg")).toBeNull();
+  await userEvent.click(moreButton);
   expect(onOpenInbox).toHaveBeenCalledTimes(2);
 
   const collapseToggle = screen.getByRole("button", { name: "收起收件箱" });
@@ -173,15 +181,87 @@ it("renders unified inbox header with only active needs_you and in_progress item
   expect(actions.openThread).toHaveBeenCalledWith("dm-mira", 10);
 });
 
-it("keeps a compact card when there are no active tasks", async () => {
+it("limits inbox preview to the 5 most recent items with running items first", async () => {
   const actions = makeActions();
-  const onOpenInbox = vi.fn();
-  const settledTask = makeTask({
-    id: "t-done",
-    title: "汇总上周周报",
+  const runningOlder = makeTask({
+    id: "t-run-old",
+    title: "进行中-较早",
+    status: "running",
+    startedAt: SPACE.now - 500_000,
+  });
+  const runningNewer = makeTask({
+    id: "t-run-new",
+    title: "进行中-较新",
+    status: "running",
+    startedAt: SPACE.now - 400_000,
+  });
+  const doneNewest = makeTask({
+    id: "t-done-1",
+    title: "已完成-最新",
+    status: "done",
+    startedAt: SPACE.now - 10_000,
+  });
+  const waitingMid = makeTask({
+    id: "t-wait-1",
+    title: "需要你-次新",
+    status: "waiting",
+    startedAt: SPACE.now - 20_000,
+  });
+  const settledThird = makeTask({
+    id: "t-settled-1",
+    title: "已归档-第三",
     status: "done",
     archived: true,
+    startedAt: SPACE.now - 30_000,
   });
+  const doneOverflow = makeTask({
+    id: "t-done-overflow",
+    title: "超出不显示-1",
+    status: "done",
+    startedAt: SPACE.now - 40_000,
+  });
+  const waitingOverflow = makeTask({
+    id: "t-wait-overflow",
+    title: "超出不显示-2",
+    status: "waiting",
+    startedAt: SPACE.now - 50_000,
+  });
+
+  await using screen = await render(
+    <div className="mx-root">
+      <ConversationFocusCard
+        space={SPACE}
+        waitingTopics={[makeTopic(waitingMid, 20), makeTopic(waitingOverflow, 10)]}
+        unansweredChoices={[]}
+        runningTopics={[makeTopic(runningOlder, 1), makeTopic(runningNewer, 2)]}
+        queuedTopics={[]}
+        completedTopics={[makeTopic(doneNewest, 30), makeTopic(doneOverflow, 15)]}
+        settledTopics={[makeTopic(settledThird, 18)]}
+        mode="inline"
+        actions={actions}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const labels = [...screen.container.querySelectorAll(".mx-fc-sec:first-child .mx-fc-label")].map(
+    (node) => node.textContent,
+  );
+  expect(labels).toStrictEqual([
+    "收件箱",
+    "进行中-较新",
+    "进行中-较早",
+    "已完成-最新",
+    "需要你-次新",
+    "已归档-第三",
+  ]);
+  expect(screen.getByText("超出不显示-1").query()).toBeNull();
+  expect(screen.getByText("超出不显示-2").query()).toBeNull();
+});
+
+it("keeps a compact card when there are no tasks", async () => {
+  const actions = makeActions();
+  const onOpenInbox = vi.fn();
 
   await using screen = await render(
     <div className="mx-root">
@@ -192,7 +272,7 @@ it("keeps a compact card when there are no active tasks", async () => {
         runningTopics={[]}
         queuedTopics={[]}
         completedTopics={[]}
-        settledTopics={[makeTopic(settledTask, 20)]}
+        settledTopics={[]}
         mode="inline"
         actions={actions}
         onOpenInbox={onOpenInbox}
@@ -201,15 +281,14 @@ it("keeps a compact card when there are no active tasks", async () => {
     { router: false },
   );
 
-  await expect.element(screen.getByRole("button", { name: "收件箱 1 归档" })).toBeVisible();
-  await expect.element(screen.getByText("当前无待办")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "收件箱 无待办" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "展开收件箱" }))
+    .toHaveAttribute("aria-expanded", "false");
   expect(screen.getByRole("button", { name: "更多" }).query()).toBeNull();
   expect(screen.getByRole("button", { name: /已收尾/ }).query()).toBeNull();
 
-  await userEvent.click(screen.getByRole("button", { name: "收起收件箱" }));
-  expect(onOpenInbox).not.toHaveBeenCalled();
   expect(screen.getByText("当前无待办").query()).toBeNull();
-
   await userEvent.click(screen.getByRole("button", { name: "展开收件箱" }));
   await expect.element(screen.getByText("当前无待办")).toBeVisible();
 });
@@ -445,11 +524,11 @@ it("groups multi-assistant tasks in the same topic into one topic row and settle
     { router: false },
   );
 
-  // Only the inbox header + the 1 active running topic row + the more row appear (completed topic is counted in archive).
+  // Running topics appear first, followed by recent completed topics, then the more row.
   const labels = [...screen.container.querySelectorAll(".mx-fc-sec:first-child .mx-fc-label")].map(
     (node) => node.textContent,
   );
-  expect(labels).toStrictEqual(["收件箱", "创建 serial-demo.txt", "更多"]);
+  expect(labels).toStrictEqual(["收件箱", "创建 serial-demo.txt", "创建并核对 topic-verify.txt"]);
   expect(screen.container.querySelectorAll(".mx-fc-sec:first-child .mx-fc-face")).toHaveLength(0);
   await expect.element(screen.getByRole("button", { name: "收件箱 1 归档" })).toBeVisible();
 

@@ -25,6 +25,7 @@ import {
   type BotSnapshot,
   type BotTask,
   type BotTaskMode,
+  type BotTopicRef,
   type BotWorkStep,
   type ChatAttachment,
   type IsoDateTime,
@@ -258,6 +259,8 @@ interface Turn {
   reusedTopicFromLobby: boolean;
   /** Fallback text for the lobby topic-root reply if the requester emits no extra text. */
   firstDispatchSaid: string | undefined;
+  /** Existing or cross-channel topics reused or acted upon during this turn, shown as quick links below the reply. */
+  readonly referencedTopics: Array<BotTopicRef>;
 }
 
 interface LiveTurnEntry {
@@ -292,6 +295,8 @@ interface TakeInput {
   readonly isWakeTurn?: boolean;
   /** Shared matter topic root seq to continue inside the same topic. */
   readonly topicSeq?: number;
+  /** Topics explicitly referenced (`@话题[…]`) in the incoming request(s). */
+  readonly initialTopicRefs?: ReadonlyArray<BotTopicRef>;
   /** Persisted delta cursor & static persona fingerprint recorded right after `send` succeeds. */
   readonly bindingCursor?: {
     readonly key: string;
@@ -810,6 +815,161 @@ function resolveReusableTopic(
     ok: false,
     error: `没有找到要复用的事项「${trimmed}」，未派发。请用 chat_tasks(filter:"open") 确认未收尾事项的话题号（#seq）或任务 id，或省略 topic 新开事项。`,
   };
+}
+
+const MAX_MESSAGE_TOPIC_REFS = 6;
+const TASK_ID_REF_RE = /\bt-[a-z0-9]{8}\b/gi;
+const TOPIC_HASH_REF_RE = /话题\s*#(\d+)\b/g;
+const CHANNEL_SEQ_REF_RE = /\b([a-zA-Z0-9_-]+)#(\d+)\b/g;
+
+function addTurnTopicRef(turn: Turn | undefined, ref: BotTopicRef): void {
+  if (turn === undefined) return;
+  if (
+    turn.referencedTopics.some(
+      (existing) => existing.channelId === ref.channelId && existing.recordSeq === ref.recordSeq,
+    )
+  ) {
+    return;
+  }
+  turn.referencedTopics.push(ref);
+}
+
+function resolveTopicRefForSeq(
+  state: Pick<StoredState, "tasks" | "messages">,
+  channelId: string,
+  recordSeq: number,
+  options?: {
+    readonly fallbackTitle?: string | undefined;
+    readonly taskId?: string | undefined;
+    readonly requireExistingTopic?: boolean | undefined;
+  },
+): BotTopicRef | undefined {
+  const topicTasks = state.tasks.filter(
+    (task) => task.channelId === channelId && task.recordSeq === recordSeq,
+  );
+  const hasReplies = state.messages.some(
+    (message) => message.channelId === channelId && message.thread === recordSeq,
+  );
+  if (options?.requireExistingTopic === true && topicTasks.length === 0 && !hasReplies) {
+    return undefined;
+  }
+  const rootMsg = state.messages.find(
+    (message) => message.channelId === channelId && message.seq === recordSeq,
+  );
+  const primaryTask =
+    (options?.taskId !== undefined
+      ? topicTasks.find((task) => task.id === options.taskId)
+      : undefined) ??
+    topicTasks.find((task) => task.parentTaskId === undefined) ??
+    topicTasks[0];
+  const rootSnippet = rootMsg?.text.replace(/\s+/g, " ").trim().slice(0, 48);
+  const title =
+    primaryTask?.title.trim() ||
+    rootMsg?.card?.title?.trim() ||
+    options?.fallbackTitle?.trim() ||
+    rootSnippet ||
+    `话题 #${recordSeq}`;
+  const taskId = options?.taskId ?? primaryTask?.id;
+  return {
+    channelId,
+    recordSeq,
+    title,
+    ...(taskId === undefined ? {} : { taskId }),
+  };
+}
+
+/** Extracts unambiguous references to existing topics (`@话题[…]`, `t-xxxxxxxx`, `话题 #seq`, `<channelId>#seq`) from reply text. */
+export function extractTextTopicRefs(
+  state: Pick<StoredState, "channels" | "tasks" | "messages">,
+  defaultChannelId: string,
+  text: string,
+): Array<BotTopicRef> {
+  if (text.trim() === "") return [];
+  const refs: Array<BotTopicRef> = [];
+  const seen = new Set<string>();
+  const push = (ref: BotTopicRef | undefined) => {
+    if (ref === undefined) return;
+    const key = `${ref.channelId}:${ref.recordSeq}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    refs.push(ref);
+  };
+
+  for (const botRef of findBotRefs(text)) {
+    if (botRef.kind !== "topic") continue;
+    const task = taskOfReference(state.tasks, botRef.title);
+    if (task !== undefined) {
+      push({
+        channelId: task.channelId,
+        recordSeq: task.recordSeq,
+        title: task.title,
+        taskId: task.id,
+      });
+    }
+  }
+
+  for (const match of text.matchAll(TASK_ID_REF_RE)) {
+    const id = match[0].toLowerCase();
+    const task = state.tasks.find((candidate) => candidate.id.toLowerCase() === id);
+    if (task !== undefined) {
+      push({
+        channelId: task.channelId,
+        recordSeq: task.recordSeq,
+        title: task.title,
+        taskId: task.id,
+      });
+    }
+  }
+
+  for (const match of text.matchAll(TOPIC_HASH_REF_RE)) {
+    const seq = Number(match[1]);
+    if (!Number.isSafeInteger(seq) || seq <= 0) continue;
+    push(resolveTopicRefForSeq(state, defaultChannelId, seq, { requireExistingTopic: true }));
+  }
+
+  const channelIds = new Set(state.channels.map((channel) => channel.id));
+  for (const match of text.matchAll(CHANNEL_SEQ_REF_RE)) {
+    const channelId = match[1];
+    const seq = Number(match[2]);
+    if (channelId === undefined || !channelIds.has(channelId)) continue;
+    if (!Number.isSafeInteger(seq) || seq <= 0) continue;
+    const direct = resolveTopicRefForSeq(state, channelId, seq, { requireExistingTopic: true });
+    if (direct !== undefined) {
+      push(direct);
+      continue;
+    }
+    const targetMsg = state.messages.find(
+      (message) => message.channelId === channelId && message.seq === seq,
+    );
+    if (targetMsg?.thread !== undefined) {
+      push(
+        resolveTopicRefForSeq(state, channelId, targetMsg.thread, { requireExistingTopic: true }),
+      );
+    }
+  }
+
+  return refs;
+}
+
+function mergeTopicRefs(
+  candidates: ReadonlyArray<BotTopicRef>,
+  exclude: {
+    readonly channelId: string;
+    readonly seqs: ReadonlyArray<number | undefined>;
+  },
+): Array<BotTopicRef> {
+  const excludedSeqs = new Set(exclude.seqs.filter((seq): seq is number => seq !== undefined));
+  const out: Array<BotTopicRef> = [];
+  const seen = new Set<string>();
+  for (const ref of candidates) {
+    if (ref.channelId === exclude.channelId && excludedSeqs.has(ref.recordSeq)) continue;
+    const key = `${ref.channelId}:${ref.recordSeq}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(ref);
+    if (out.length >= MAX_MESSAGE_TOPIC_REFS) break;
+  }
+  return out;
 }
 
 /** Where a thread stands in the space: a channel it speaks in, or a task it does. */
@@ -2103,10 +2263,11 @@ const make = Effect.gen(function* () {
       fiber: undefined,
     };
     pendingRequesterWakes.set(wakeKey, bucket);
-    bucket.fiber = yield* Effect.sleep(Duration.millis(REQUESTER_WAKE_COALESCE_MS)).pipe(
-      Effect.andThen(flushRequesterWake(wakeKey)),
-      Effect.ignore,
-      Effect.forkScoped,
+    bucket.fiber = yield* Effect.forkDetach(
+      Effect.sleep(Duration.millis(REQUESTER_WAKE_COALESCE_MS)).pipe(
+        Effect.andThen(flushRequesterWake(wakeKey)),
+        Effect.ignore,
+      ),
     );
   });
 
@@ -2694,30 +2855,34 @@ const make = Effect.gen(function* () {
         const rootText = ok
           ? outcome.text.trim() || turn.firstDispatchSaid || "收到，已在话题中安排推进。"
           : `（这一轮没完成：${why}）`;
-        yield* mutate(
-          (state) =>
-            [
-              undefined,
-              patchMessage(state, turn.channelId, lastSegment.cardSeq, (message) => ({
-                ...message,
-                text: rootText,
-                mentions: mergeUserMention(message.mentions, rootText),
-                ...artifactFields,
-                ...(lastSegment.requests.length > 1
-                  ? { replyToSeqs: [...lastSegment.requests] }
-                  : {}),
-                card: {
-                  kind: "answer",
-                  state: ok ? "done" : "failed",
-                  notes: message.card?.notes ?? [],
-                  tookMs,
-                  ...(finalTrail.length > 0 ? { trail: finalTrail } : {}),
-                  ...(finalProcess.length > 0 ? { process: finalProcess } : {}),
-                  ...(ok ? {} : { reason: why }),
-                },
-              })),
-            ] as const,
-        );
+        yield* mutate((state) => {
+          const topicRefs = mergeTopicRefs(
+            [...turn.referencedTopics, ...extractTextTopicRefs(state, turn.channelId, rootText)],
+            { channelId: turn.channelId, seqs: [lastSegment.cardSeq, turn.thread] },
+          );
+          return [
+            undefined,
+            patchMessage(state, turn.channelId, lastSegment.cardSeq, (message) => ({
+              ...message,
+              text: rootText,
+              mentions: mergeUserMention(message.mentions, rootText),
+              ...artifactFields,
+              ...(topicRefs.length > 0 ? { topicRefs } : {}),
+              ...(lastSegment.requests.length > 1
+                ? { replyToSeqs: [...lastSegment.requests] }
+                : {}),
+              card: {
+                kind: "answer",
+                state: ok ? "done" : "failed",
+                notes: message.card?.notes ?? [],
+                tookMs,
+                ...(finalTrail.length > 0 ? { trail: finalTrail } : {}),
+                ...(finalProcess.length > 0 ? { process: finalProcess } : {}),
+                ...(ok ? {} : { reason: why }),
+              },
+            })),
+          ] as const;
+        });
         return;
       }
       // The record of the task it handed out is its answer; the working card has nothing to show.
@@ -2768,12 +2933,25 @@ const make = Effect.gen(function* () {
       turn.isWakeTurn && ok && turn.topicSeq !== undefined && turn.topicSeq !== lastSegment.cardSeq;
     const mirrorCreatedAt = mirrorSummaryToTopic ? yield* now() : undefined;
     yield* mutate((state) => {
+      const wakeTopicRef =
+        turn.isWakeTurn && turn.topicSeq !== undefined && turn.topicSeq !== lastSegment.cardSeq
+          ? resolveTopicRefForSeq(state, turn.channelId, turn.topicSeq)
+          : undefined;
+      const topicRefs = mergeTopicRefs(
+        [
+          ...turn.referencedTopics,
+          ...(wakeTopicRef === undefined ? [] : [wakeTopicRef]),
+          ...extractTextTopicRefs(state, turn.channelId, text),
+        ],
+        { channelId: turn.channelId, seqs: [lastSegment.cardSeq, turn.thread] },
+      );
       const patched = patchMessage(state, turn.channelId, lastSegment.cardSeq, (message) => ({
         ...message,
         text,
         mentions: mergeUserMention(message.mentions, text),
         ...(mirrorSummaryToTopic && turn.topicSeq !== undefined ? { replyTo: turn.topicSeq } : {}),
         ...artifactFields,
+        ...(topicRefs.length > 0 ? { topicRefs } : {}),
         ...(lastSegment.requests.length > 1 ? { replyToSeqs: [...lastSegment.requests] } : {}),
         card: {
           kind: "answer",
@@ -3343,6 +3521,7 @@ const make = Effect.gen(function* () {
       topicSeq: input.topicSeq ?? input.thread,
       reusedTopicFromLobby: false,
       firstDispatchSaid: undefined,
+      referencedTopics: [...(input.initialTopicRefs ?? [])],
     };
     turns.set(binding.threadId, turn);
     if (input.queuedReply === true || input.promoteQueuedCard === true) {
@@ -3626,12 +3805,32 @@ const make = Effect.gen(function* () {
       messages.map((item) => item.text),
       channelId,
     );
+    const initialTopicRefs: Array<BotTopicRef> = [];
+    for (const ref of references) {
+      if (ref.kind !== "topic" || ref.task === undefined) continue;
+      if (
+        initialTopicRefs.some(
+          (existing) =>
+            existing.channelId === ref.task!.channelId &&
+            existing.recordSeq === ref.task!.recordSeq,
+        )
+      ) {
+        continue;
+      }
+      initialTopicRefs.push({
+        channelId: ref.task.channelId,
+        recordSeq: ref.task.recordSeq,
+        title: ref.task.title,
+        taskId: ref.task.id,
+      });
+    }
     const quoted =
       first.replyTo !== undefined ? findMessage(state, channelId, first.replyTo) : undefined;
     yield* take({
       assistant,
       channelId,
       requests: messages.map((item) => item.seq),
+      ...(initialTopicRefs.length > 0 ? { initialTopicRefs } : {}),
       ...(cardSeq === undefined
         ? {}
         : steer
@@ -3894,8 +4093,9 @@ ${unseenTopicHistory}
           task?.status === "queued" ||
           task?.status === "running" ||
           task?.status === "waiting"
-        )
+        ) {
           return;
+        }
         const request =
           card.replyTo === undefined ? undefined : findMessage(state, channelId, card.replyTo);
         const isValidRequester =
@@ -4194,6 +4394,7 @@ ${unseenTopicHistory}
         topicSeq: task.recordSeq,
         reusedTopicFromLobby: false,
         firstDispatchSaid: undefined,
+        referencedTopics: [],
       };
       turns.set(launched.threadId, doerTurn);
       yield* follow(doerTurn, launched.runId, 0).pipe(Effect.forkDetach);
@@ -4526,6 +4727,12 @@ ${unseenTopicHistory}
       explicitTopic.recordSeq !== turn.cardSeq;
     turn.dispatchedAssistantIds.add(doer.id);
     if (explicitTopic !== undefined) {
+      addTurnTopicRef(turn, {
+        channelId,
+        recordSeq,
+        title: explicitTopic.title,
+        taskId,
+      });
       if (reusedTopicFromLobby) {
         turn.reusedTopicFromLobby = true;
         if (turn.firstDispatchSaid === undefined) {
@@ -4534,11 +4741,25 @@ ${unseenTopicHistory}
       }
     } else if (sharedTopicSeq !== undefined) {
       turn.topicSeq = sharedTopicSeq;
+      if (sharedTopicSeq !== turn.cardSeq) {
+        addTurnTopicRef(turn, {
+          channelId,
+          recordSeq,
+          title: resolvedDeps[0]?.title ?? title,
+          taskId,
+        });
+      }
       if (turn.firstDispatchSaid === undefined) {
         turn.firstDispatchSaid = said;
       }
     }
     if (crossChannel) {
+      addTurnTopicRef(turn, {
+        channelId,
+        recordSeq,
+        title,
+        taskId,
+      });
       turn.crossChannelDispatches.push(`#${targetName} · ${doer.name}「${title}」`);
     } else {
       turn.dispatched = true;
@@ -4693,6 +4914,12 @@ ${unseenTopicHistory}
           },
         ] as const,
     );
+    addTurnTopicRef(turns.get(threadId) ?? callerTurn, {
+      channelId: task.channelId,
+      recordSeq: task.recordSeq,
+      title: task.title,
+      taskId: task.id,
+    });
     return `已经转给${doer.name}（任务「${task.title}」${
       underWay ? "，它正在做这件，补充会并进这一轮" : ""
     }）。`;
@@ -4771,6 +4998,13 @@ ${unseenTopicHistory}
           force: true,
         });
       }
+      const callerTurn = turns.get(threadId);
+      addTurnTopicRef(callerTurn, {
+        channelId: task.channelId,
+        recordSeq: task.recordSeq,
+        title: task.title,
+        taskId: task.id,
+      });
       return task.status === "waiting_dependency"
         ? `任务「${task.title}」已取消等待。`
         : `任务「${task.title}」已取消排队。`;
@@ -4796,6 +5030,13 @@ ${unseenTopicHistory}
           reason: "主管要求停止",
         })
         .pipe(Effect.ignore);
+      const callerTurn = turns.get(threadId);
+      addTurnTopicRef(callerTurn, {
+        channelId: task.channelId,
+        recordSeq: task.recordSeq,
+        title: task.title,
+        taskId: task.id,
+      });
       return `已请求停止任务「${task.title}」的会话（${activeTurn.threadId}）。`;
     }
     return `任务「${task.title}」状态是${TASK_WORD[task.status]}，但没有找到正在跑的会话。`;
@@ -4857,6 +5098,12 @@ ${unseenTopicHistory}
       ] as const;
     });
     yield* launchTaskRun(task.id, liveCard.seq).pipe(Effect.ignore);
+    addTurnTopicRef(turns.get(threadId), {
+      channelId: task.channelId,
+      recordSeq: task.recordSeq,
+      title: task.title,
+      taskId: task.id,
+    });
     return `已重新开始任务「${task.title}」（${doer.name}在做）。`;
   });
 
@@ -4984,6 +5231,15 @@ ${unseenTopicHistory}
       }
       for (const doerId of doerIds) {
         yield* drainQueuedTasks(doerId).pipe(Effect.forkDetach);
+      }
+      const callerTurn = turns.get(threadId);
+      for (const task of toApply) {
+        addTurnTopicRef(callerTurn, {
+          channelId: task.channelId,
+          recordSeq: task.recordSeq,
+          title: task.title,
+          taskId: task.id,
+        });
       }
     }
 
@@ -6149,13 +6405,21 @@ ${unseenTopicHistory}
           input.thread === undefined
             ? undefined
             : findMessage(state, input.channelId, input.thread);
-        const topicTask =
+        const topicTasks =
           input.thread === undefined
-            ? undefined
-            : state.tasks.find(
+            ? []
+            : state.tasks.filter(
                 (candidate) =>
                   candidate.channelId === input.channelId && candidate.recordSeq === input.thread,
               );
+        const topicTask =
+          topicTasks.findLast(
+            (candidate) =>
+              candidate.status === "waiting" ||
+              candidate.status === "running" ||
+              candidate.status === "queued" ||
+              candidate.status === "waiting_dependency",
+          ) ?? topicTasks.at(-1);
         const doer =
           topicTask === undefined
             ? undefined
@@ -6163,37 +6427,81 @@ ${unseenTopicHistory}
         const defaultChannelAssistant =
           channel.kind === "dm" && channel.assistantId !== undefined
             ? members.find((assistant) => assistant.id === channel.assistantId)
-            : channel.autoReplyAssistantId !== undefined
-              ? members.find((assistant) => assistant.id === channel.autoReplyAssistantId)
-              : undefined;
-        const topicSpeaker =
-          input.thread === undefined
-            ? undefined
-            : state.messages.findLast(
-                (message) =>
-                  message.channelId === input.channelId &&
-                  message.thread === input.thread &&
-                  members.some((assistant) => assistant.id === message.by),
-              )?.by;
+            : ((channel.autoReplyAssistantId !== undefined
+                ? members.find((assistant) => assistant.id === channel.autoReplyAssistantId)
+                : undefined) ??
+              members.find((assistant) => assistant.canDispatch) ??
+              members[0]);
+        const lastChannelAssistant = (() => {
+          if (input.thread !== undefined || channel.kind !== "channel") return undefined;
+          for (let index = state.messages.length - 1; index >= 0; index -= 1) {
+            const message = state.messages[index];
+            if (
+              message === undefined ||
+              message.channelId !== input.channelId ||
+              message.thread !== undefined
+            ) {
+              continue;
+            }
+            if (
+              message.card?.kind === "task" ||
+              message.card?.kind === "task-mirror" ||
+              message.card?.kind === "task-note"
+            ) {
+              continue;
+            }
+            if (message.by === "user") {
+              const mentioned =
+                message.mentions
+                  ?.map((id) => members.find((assistant) => assistant.id === id))
+                  .find((assistant) => assistant !== undefined) ??
+                matchMentionedAssistants(members, message.text)[0];
+              if (mentioned !== undefined) return mentioned;
+              continue;
+            }
+            const speaker = members.find((assistant) => assistant.id === message.by);
+            if (speaker !== undefined) return speaker;
+          }
+          return undefined;
+        })();
+        const lastTopicAssistant = (() => {
+          if (input.thread === undefined) return undefined;
+          for (let index = state.messages.length - 1; index >= 0; index -= 1) {
+            const message = state.messages[index];
+            if (
+              message === undefined ||
+              message.channelId !== input.channelId ||
+              message.thread !== input.thread
+            ) {
+              continue;
+            }
+            if (message.card?.kind === "task-note") continue;
+            if (message.by === "user") {
+              const mentioned =
+                message.mentions
+                  ?.map((id) => mentionPool.find((assistant) => assistant.id === id))
+                  .find((assistant) => assistant !== undefined) ??
+                matchMentionedAssistants(mentionPool, message.text)[0];
+              if (mentioned !== undefined) return mentioned;
+              continue;
+            }
+            const speaker = mentionPool.find((assistant) => assistant.id === message.by);
+            if (speaker !== undefined) return speaker;
+          }
+          return undefined;
+        })();
         const explicitTarget =
           mentionedAssistants[0] ?? mentionPool.find((assistant) => assistant.id === quoted?.by);
-        const isStandaloneTaskTopic = threadRoot?.card?.kind === "task";
-        const hasActiveTaskDoer =
-          topicTask !== undefined &&
-          (topicTask.status === "running" ||
-            topicTask.status === "waiting" ||
-            topicTask.status === "queued");
-        // Explicit `@` or quote wins; active/standalone task topics default to doer, otherwise channel auto-reply assistant (Lead).
-        const target = explicitTarget ?? defaultChannelAssistant;
+        // Explicit `@` or quote wins; follow the last replying/mentioned bot, then task doer / channel default.
+        const target = explicitTarget ?? lastChannelAssistant ?? defaultChannelAssistant;
         const topicAssistant =
           input.thread === undefined
             ? undefined
             : (explicitTarget ??
-              (isStandaloneTaskTopic || hasActiveTaskDoer ? doer : undefined) ??
-              defaultChannelAssistant ??
+              lastTopicAssistant ??
               doer ??
-              members.find((assistant) => assistant.id === topicSpeaker) ??
-              members.find((assistant) => assistant.id === threadRoot?.by));
+              defaultChannelAssistant ??
+              mentionPool.find((assistant) => assistant.id === threadRoot?.by));
         // Without an assistant to read them the files would sit unseen until their upload is swept.
         if (
           attachments.length > 0 &&
@@ -6233,8 +6541,9 @@ ${unseenTopicHistory}
                 candidate.by === "user" &&
                 candidate.clientRef === input.clientRef,
             )
-          )
+          ) {
             return [undefined, latest];
+          }
           const sent: BotMessage = {
             seq: nextSeq(latest, input.channelId),
             channelId: input.channelId,
@@ -6899,6 +7208,7 @@ ${unseenTopicHistory}
               const {
                 files: _files,
                 htmlRenders: _htmlRenders,
+                topicRefs: _topicRefs,
                 attachments: _attachments,
                 ...rest
               } = message;
@@ -6951,6 +7261,7 @@ ${unseenTopicHistory}
                         const {
                           files: _files,
                           htmlRenders: _htmlRenders,
+                          topicRefs: _topicRefs,
                           attachments: _attachments,
                           ...rest
                         } = message;
@@ -7007,6 +7318,7 @@ ${unseenTopicHistory}
               const {
                 files: _files,
                 htmlRenders: _htmlRenders,
+                topicRefs: _topicRefs,
                 attachments: _attachments,
                 ...rest
               } = message;
@@ -7829,6 +8141,7 @@ ${unseenTopicHistory}
         topicSeq: task.recordSeq,
         reusedTopicFromLobby: false,
         firstDispatchSaid: undefined,
+        referencedTopics: [],
       };
       if (latestRun !== undefined && isActiveRun(latestRun)) {
         turns.set(task.threadId, recoveredTurn);

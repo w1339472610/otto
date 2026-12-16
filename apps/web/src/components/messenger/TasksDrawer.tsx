@@ -11,7 +11,8 @@ import {
   SearchIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import ChatMarkdown from "../ChatMarkdown";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { AssistantFace } from "./Faces";
 import { useFlash } from "./messengerContext";
@@ -34,6 +35,41 @@ import {
   type MxSpace,
   type MxTask,
 } from "./messengerModel";
+
+const INBOX_SUMMARY_COLLAPSED_HEIGHT = 212;
+
+function InboxDetailSummary(props: { readonly text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures rendered summary height to decide whether folding is needed
+  useLayoutEffect(() => {
+    setOverflows((contentRef.current?.scrollHeight ?? 0) > INBOX_SUMMARY_COLLAPSED_HEIGHT);
+  }, []);
+
+  return (
+    <div
+      className="mx-inbox-detail-summary"
+      data-collapsed={!expanded && overflows ? "true" : undefined}
+    >
+      <div ref={contentRef} className="mx-inbox-summary-content">
+        <ChatMarkdown text={props.text} cwd={undefined} />
+      </div>
+      {overflows && (
+        <div className="mx-inbox-summary-toggle-row">
+          <button
+            type="button"
+            className="mx-inbox-text-btn"
+            onClick={() => setExpanded((current) => !current)}
+          >
+            {expanded ? "收起详情" : "展开全部详情"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 import {
   computeSnoozePresets,
   snoozeTask as snoozeTaskLocal,
@@ -409,6 +445,10 @@ export function TasksDrawer(props: {
         : resolveTaskModelDisplay(selectedMatter.primaryTask.modelSelection, props.providers);
     const choiceMsg = selectedMatter.unansweredChoice;
     const recentReplies = selectedMatter.replies.slice(-5);
+    const isDuplicateThreadPreview =
+      recentReplies.length === 1 &&
+      selectedMatter.summaryText !== "" &&
+      recentReplies[0]!.text.trim() === selectedMatter.summaryText;
 
     return (
       <aside className="mx-drawer" data-kind="tasks" aria-label="事项详情">
@@ -444,16 +484,6 @@ export function TasksDrawer(props: {
             <button
               type="button"
               className="mx-icon-btn"
-              aria-label="进入完整话题"
-              data-tip="进入完整话题"
-              data-tip-pos="below"
-              onClick={() => actions.openThread(selectedMatter.roomId, selectedMatter.recordSeq)}
-            >
-              <ExternalLinkIcon className="size-4" />
-            </button>
-            <button
-              type="button"
-              className="mx-icon-btn"
               aria-label="关闭"
               data-tip="关闭"
               data-tip-pos="below"
@@ -464,10 +494,10 @@ export function TasksDrawer(props: {
           </div>
         </div>
 
-        <div className="mx-inbox-scroll">
+        <div className="mx-inbox-scroll" key={selectedMatter.key}>
           <div className="mx-inbox-detail">
-            <h3 className="mx-inbox-detail-title">{selectedMatter.title}</h3>
-            <div className="mx-inbox-detail-meta">
+            <div className="mx-inbox-detail-title-row">
+              <h3 className="mx-inbox-detail-title">{selectedMatter.title}</h3>
               <button
                 type="button"
                 className="mx-inbox-status-pill"
@@ -479,7 +509,8 @@ export function TasksDrawer(props: {
                 <span className="mx-inbox-status-dot" />
                 <span>{STATUS_LABEL[selectedMatter.matterStatus]}</span>
               </button>
-              <span aria-hidden>·</span>
+            </div>
+            <div className="mx-inbox-detail-meta">
               <span>{actor?.name ?? selectedMatter.activeActorId}</span>
               <span aria-hidden>·</span>
               <span>{selectedMatter.roomTitle}</span>
@@ -515,7 +546,7 @@ export function TasksDrawer(props: {
             )}
 
             {selectedMatter.summaryText !== "" && (
-              <div className="mx-inbox-detail-summary">{selectedMatter.summaryText}</div>
+              <InboxDetailSummary text={selectedMatter.summaryText} />
             )}
 
             {selectedMatter.matterStatus === "needs_you" && (
@@ -577,53 +608,23 @@ export function TasksDrawer(props: {
               </div>
             )}
 
-            {selectedMatter.matterStatus !== "needs_you" && (
-              <div className="mx-inbox-detail-quickbar">
-                <button
-                  type="button"
-                  className="mx-inbox-choice-btn"
-                  data-primary="true"
-                  onClick={() =>
-                    actions.openThread(selectedMatter.roomId, selectedMatter.recordSeq)
-                  }
-                >
-                  进入完整话题
-                </button>
-                {selectedMatter.matterStatus === "settled" ? (
-                  <button
-                    type="button"
-                    className="mx-inbox-choice-btn"
-                    onClick={() => applyArchive(selectedMatter, false)}
-                  >
-                    恢复为已完成
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="mx-inbox-choice-btn"
-                    onClick={() => applyArchive(selectedMatter, true)}
-                  >
-                    标为已收尾
-                  </button>
-                )}
-              </div>
-            )}
-
             <div className="mx-inbox-orig-head">
               <span className="inline-flex items-center gap-1.5">
                 <MessageSquareIcon className="size-3.5" />
                 <span>原话题对话 · {selectedMatter.replies.length} 条</span>
               </span>
-              <button
-                type="button"
-                className="mx-inbox-orig-link"
-                onClick={() => actions.openThread(selectedMatter.roomId, selectedMatter.recordSeq)}
-              >
-                打开话题 ↗
-              </button>
             </div>
 
-            {recentReplies.length > 0 ? (
+            {isDuplicateThreadPreview ? (
+              <button
+                type="button"
+                className="mx-inbox-thread-link"
+                onClick={() => actions.openThread(selectedMatter.roomId, selectedMatter.recordSeq)}
+              >
+                <span>原话题对话 · 1 条（与上方结果一致）</span>
+                <ExternalLinkIcon className="size-3.5" />
+              </button>
+            ) : recentReplies.length > 0 ? (
               <div className="mx-inbox-orig-list">
                 {recentReplies.map((reply) => {
                   const who =
@@ -656,6 +657,27 @@ export function TasksDrawer(props: {
             )}
           </div>
         </div>
+        {selectedMatter.matterStatus !== "needs_you" && (
+          <div className="mx-inbox-footer">
+            <button
+              type="button"
+              className="mx-inbox-footer-btn"
+              data-primary="true"
+              onClick={() => actions.openThread(selectedMatter.roomId, selectedMatter.recordSeq)}
+            >
+              进入完整话题
+            </button>
+            <button
+              type="button"
+              className="mx-inbox-footer-btn"
+              onClick={() =>
+                applyArchive(selectedMatter, selectedMatter.matterStatus !== "settled")
+              }
+            >
+              {selectedMatter.matterStatus === "settled" ? "恢复为已完成" : "标为已收尾"}
+            </button>
+          </div>
+        )}
         {snoozePopover}
       </aside>
     );

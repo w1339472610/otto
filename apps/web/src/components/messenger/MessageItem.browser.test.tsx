@@ -1991,3 +1991,79 @@ it("keeps only the final conclusion visible on settled answers and reveals histo
     "中间说明：已完成前两章重写。",
   );
 });
+
+it("renders topic jump chips below assistant answers that reference or reuse earlier topics", async () => {
+  const actions = makeActions();
+  const spaceWithRooms: MxSpace = {
+    ...space,
+    rooms: [
+      ...space.rooms,
+      {
+        id: "ch-dev",
+        kind: "channel",
+        title: "开发群",
+        members: ["me", "lead"],
+        lastAt: 1_000,
+        unread: 0,
+      },
+    ],
+  };
+  const answerMessage: MxMessage = {
+    seq: 40,
+    roomId: "dm-lead",
+    by: "lead",
+    at: 2_000,
+    text: "排序逻辑已补充给原任务继续梳理。",
+    kind: "answer",
+    state: "done",
+    topicRefs: [
+      {
+        channelId: "dm-lead",
+        recordSeq: 12,
+        title: "主播列表默认排序逻辑",
+        taskId: "t-sort1234",
+      },
+      {
+        channelId: "ch-dev",
+        recordSeq: 7,
+        title: "构建脚本优化",
+      },
+      {
+        channelId: "dm-lead",
+        recordSeq: 40,
+        title: "不应该显示自己",
+      },
+    ],
+  };
+
+  await using screen = await render(
+    <div className="mx-root">
+      <style>{appStyles}</style>
+      <div className="mx-scroll-inner">
+        <MessageItem
+          space={{ ...spaceWithRooms, messages: [answerMessage] }}
+          message={answerMessage}
+          now={2_000}
+          userName="你"
+          actions={actions}
+          activeThreadSeq={12}
+          onOpenThread={vi.fn()}
+        />
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const chips = [...screen.container.querySelectorAll<HTMLButtonElement>(".mx-topic-chip")];
+  expect(chips).toHaveLength(2);
+  expect(chips[0]?.textContent).toContain("主播列表默认排序逻辑");
+  expect(chips[0]?.hasAttribute("data-active")).toBe(true);
+  expect(chips[1]?.textContent).toContain("#开发群 · 构建脚本优化");
+  expect(chips[1]?.hasAttribute("data-active")).toBe(false);
+
+  await userEvent.click(chips[0]!);
+  expect(actions.openThread).toHaveBeenCalledWith("dm-lead", 12);
+
+  await userEvent.click(chips[1]!);
+  expect(actions.openThread).toHaveBeenCalledWith("ch-dev", 7);
+});

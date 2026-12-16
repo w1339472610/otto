@@ -2288,6 +2288,7 @@ export interface MessageItemProps {
   readonly compact?: boolean | undefined;
   readonly avatarSize?: number | undefined;
   readonly threadActive?: boolean | undefined;
+  readonly activeThreadSeq?: number | undefined;
   readonly onExpandBody?: (() => void) | undefined;
   readonly onOpenThread: (seq: number) => void;
   readonly onMentionAssistant?: ((assistantId: string) => boolean) | undefined;
@@ -2418,8 +2419,75 @@ export function MessageItem(props: MessageItemProps) {
     (replies.length > 0 || pendingTask);
   const dockedThread = showThread && !queued && message.digest === undefined;
 
-  const showTopicChip =
-    props.compact !== true && !props.inThread && message.kind === "report" && task !== undefined;
+  const topicLinks: Array<{
+    readonly key: string;
+    readonly channelId: string;
+    readonly recordSeq: number;
+    readonly label: string;
+    readonly active: boolean;
+    readonly onClick: () => void;
+  }> = [];
+  if (props.compact !== true) {
+    const seenTopicKeys = new Set<string>();
+    if (!props.inThread && message.kind === "report" && task !== undefined) {
+      const targetSeq = task.recordSeq ?? message.seq;
+      const key = `${task.roomId}:${targetSeq}`;
+      seenTopicKeys.add(key);
+      topicLinks.push({
+        key,
+        channelId: task.roomId,
+        recordSeq: targetSeq,
+        label: task.title,
+        active: props.threadActive === true,
+        onClick: openThread,
+      });
+    }
+    for (const ref of message.topicRefs ?? []) {
+      if (ref.channelId === message.roomId && ref.recordSeq === message.seq) continue;
+      if (
+        props.inThread === true &&
+        ref.channelId === message.roomId &&
+        ref.recordSeq === message.thread
+      ) {
+        continue;
+      }
+      const key = `${ref.channelId}:${ref.recordSeq}`;
+      if (seenTopicKeys.has(key)) continue;
+      seenTopicKeys.add(key);
+      const liveTask =
+        (ref.taskId !== undefined
+          ? space.messages.find((candidate) => candidate.task?.id === ref.taskId)?.task
+          : undefined) ??
+        space.messages.find(
+          (candidate) =>
+            candidate.task !== undefined &&
+            candidate.task.roomId === ref.channelId &&
+            candidate.task.recordSeq === ref.recordSeq,
+        )?.task;
+      const baseTitle = liveTask?.title ?? ref.title;
+      const targetRoom =
+        ref.channelId !== message.roomId
+          ? space.rooms.find((candidate) => candidate.id === ref.channelId)
+          : undefined;
+      const label =
+        targetRoom !== undefined
+          ? `${targetRoom.kind === "channel" ? `#${targetRoom.title}` : targetRoom.title} · ${baseTitle}`
+          : baseTitle;
+      const active =
+        ref.channelId === message.roomId &&
+        props.activeThreadSeq !== undefined &&
+        props.activeThreadSeq === ref.recordSeq;
+      topicLinks.push({
+        key,
+        channelId: ref.channelId,
+        recordSeq: ref.recordSeq,
+        label,
+        active,
+        onClick: () => actions.openThread(ref.channelId, ref.recordSeq),
+      });
+    }
+  }
+  const showTopicChip = topicLinks.length > 0;
 
   let bubble: ReactNode = null;
   if (message.kind === "task-mirror" && task !== undefined) {
@@ -2733,16 +2801,21 @@ export function MessageItem(props: MessageItemProps) {
           {(showTopicChip || !props.compact) && (
             <div className="mx-msg-footer" data-has-topic={showTopicChip || undefined}>
               {showTopicChip && (
-                <button
-                  type="button"
-                  className="mx-topic-chip"
-                  data-active={props.threadActive || undefined}
-                  onClick={openThread}
-                >
-                  <CornerDownRightIcon className="mx-topic-chip-icon" aria-hidden />
-                  <span className="mx-topic-chip-title">{task.title}</span>
-                  <Chevron />
-                </button>
+                <div className="mx-topic-chips">
+                  {topicLinks.map((link) => (
+                    <button
+                      key={link.key}
+                      type="button"
+                      className="mx-topic-chip"
+                      data-active={link.active || undefined}
+                      onClick={link.onClick}
+                    >
+                      <CornerDownRightIcon className="mx-topic-chip-icon" aria-hidden />
+                      <span className="mx-topic-chip-title">{link.label}</span>
+                      <Chevron />
+                    </button>
+                  ))}
+                </div>
               )}
               {!props.compact && (
                 <MobileMessageActionBar

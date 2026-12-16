@@ -434,7 +434,6 @@ export function ChannelSettingsDrawer(props: {
   const memberIdSet = new Set(room.members.filter((id) => id !== ME));
   const inChannel = space.assistants.filter((assistant) => memberIdSet.has(assistant.id));
   const notInChannel = space.assistants.filter((assistant) => !memberIdSet.has(assistant.id));
-  const autoFollowUpEnabled = room.autoFollowUp !== false;
 
   const addAssistant = (assistantId: string) => {
     const next = [...inChannel.map((assistant) => assistant.id), assistantId];
@@ -512,32 +511,6 @@ export function ChannelSettingsDrawer(props: {
             )}
             <div className="mx-botset-name">{room.title}</div>
             <div className="mx-botset-tag">{inChannel.length} 个助手在频道中</div>
-          </div>
-
-          <div className="mx-chset-section">
-            <div className="mx-chset-section-head">
-              <span>协作接力</span>
-            </div>
-            <div className="mx-chset-auto-card">
-              <div className="mx-botset-pro-row">
-                <div className="mx-botset-pro-info">
-                  <div className="mx-botset-pro-title">任务完成后自动推进</div>
-                  <div className="mx-botset-pro-desc">
-                    {autoFollowUpEnabled
-                      ? "子任务完成后自动唤醒主管继续下一阶段，支持群内 @ 接力"
-                      : "已关闭：子任务完成后仅汇报结果给用户，不自动唤醒主管或接力"}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-label="开启任务完成后自动推进"
-                  aria-checked={autoFollowUpEnabled}
-                  className="mx-botset-switch"
-                  data-on={autoFollowUpEnabled}
-                />
-              </div>
-            </div>
           </div>
 
           <div className="mx-chset-section">

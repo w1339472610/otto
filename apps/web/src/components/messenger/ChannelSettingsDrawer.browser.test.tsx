@@ -145,7 +145,7 @@ it("resets a custom channel avatar back to default", async () => {
   expect(onUpdateChannel).toHaveBeenCalledWith("c-growth", { avatar: null });
 });
 
-it("does not render the legacy channel auto-reply setting", async () => {
+it("does not render legacy channel auto-reply or auto-follow-up settings", async () => {
   await using screen = await render(
     <ChannelSettingsDrawer
       space={space}
@@ -159,6 +159,9 @@ it("does not render the legacy channel auto-reply setting", async () => {
 
   await expect
     .element(screen.getByRole("switch", { name: "开启主动应答" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("switch", { name: "开启任务完成后自动推进" }))
     .not.toBeInTheDocument();
 });
 

@@ -491,7 +491,7 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
 }
 
 function clampSidebarWidth(width: number, options: SidebarResolvedResizableOptions): number {
-  return Math.max(options.minWidth, Math.min(width, options.maxWidth));
+  return Math.round(Math.max(options.minWidth, Math.min(width, options.maxWidth)));
 }
 
 function commitSidebarWidth(

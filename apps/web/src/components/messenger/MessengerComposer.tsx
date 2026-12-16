@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { splitBotMentions } from "@t3tools/shared/botMentions";
 import { useGT } from "gt-react";
-import { CheckIcon, ChevronDownIcon, PaperclipIcon, XIcon } from "lucide-react";
+import { PaperclipIcon, XIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import type { ChatComposerHandle } from "~/components/chat/ChatComposer";
@@ -44,7 +44,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
 import { prepareImages, sortAttachmentFiles, toFileAttachment } from "./composerInput";
-import { AssistantFace } from "./Faces";
 import { MentionPicker } from "./MentionPicker";
 import {
   MessengerPromptEditor,
@@ -52,30 +51,19 @@ import {
   type MessengerPromptEditorHandle,
 } from "./MessengerPromptEditor";
 import { useFlash } from "./messengerContext";
-import { setChannelSelectedAssistant, useMessengerUiState } from "./messengerUiStore";
 import {
+  ME,
   assistantOf,
   oneLine,
   speakerName,
-  spaceTasks,
   type MxActions,
+  type MxAssistant,
   type MxMessage,
   type MxOutgoingAttachment,
   type MxRoom,
-  type MxSession,
   type MxSpace,
 } from "./messengerModel";
-import {
-  assistantMentions,
-  fileMentions,
-  matchMentions,
-  mentionKinds,
-  mentionSections,
-  sessionMentions,
-  topicMentions,
-  type MentionItem,
-  type MentionScope,
-} from "./mentions";
+import { assistantMentions, matchMentions, type MentionItem } from "./mentions";
 
 /** Keys that move the caret away from the `@` someone was typing. */
 const CARET_KEYS = new Set(["Home", "End"]);
@@ -83,13 +71,11 @@ const FILE_REF_INSERT_PATTERN = /^@文件\[([^\]\n]+)\]\s*$/;
 
 type MentionPickerState = {
   readonly mention: ActiveEditorMention | null;
-  readonly scope: MentionScope;
   readonly picked: number;
 };
 
 const EMPTY_MENTION_PICKER: MentionPickerState = {
   mention: null,
-  scope: "all",
   picked: -1,
 };
 
@@ -98,10 +84,6 @@ function fileRefName(filePath: string): string {
   const parts = normalized.split(/[/\\]/);
   return parts.at(-1) || filePath;
 }
-
-/** What the arrows start from: the top match once something is typed, else the first row of a tab. */
-const restHighlight = (next: ActiveEditorMention | null, scope: MentionScope): number =>
-  next !== null && (next.query !== "" || scope !== "all") ? 0 : -1;
 
 /** What the demo sends instead of an upload: the shape alone, nothing stored. */
 function localAttachment(item: ComposerImageAttachment | ComposerFileAttachment): ChatAttachment {
@@ -127,8 +109,6 @@ export function MessengerComposer(props: {
   readonly room: MxRoom;
   readonly actions: MxActions;
   readonly userName: string;
-  /** The T3 sessions someone can `@`, for an assistant to read. */
-  readonly sessions: ReadonlyArray<MxSession>;
   /** Where pictures and files are uploaded; null while the page runs on made-up content. */
   readonly environmentId?: EnvironmentId | null | undefined;
   /** Nothing is uploaded and the sent message keeps local previews. */
@@ -145,6 +125,7 @@ export function MessengerComposer(props: {
   /** Restores recalled message text into this input for editing. */
   readonly onRestoreDraftRef?: (restore: (text: string) => boolean) => void;
   readonly topicRecipient?: string;
+  readonly topicSwitchBackRecipient?: string;
   /** True when the target session has an active turn running (allows choosing queue vs steer). */
   readonly sessionBusy?: boolean;
 }) {
@@ -160,16 +141,13 @@ export function MessengerComposer(props: {
   const [files, setFiles] = useState<ComposerFileAttachment[]>([]);
   const [sending, setSending] = useState(false);
   const [fileRefs, setFileRefs] = useState<ReadonlyArray<{ path: string; name: string }>>([]);
-  const [assistantPickerOpen, setAssistantPickerOpen] = useState(false);
   const trayRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<MessengerPromptEditorHandle>(null);
-  const assistantPickerRef = useRef<HTMLDivElement>(null);
   const draftRevision = useRef(0);
   const editorWrapRef = useRef<HTMLDivElement>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
   const knownAssistants = new Set(space.assistants.map((assistant) => assistant.name));
   const composerHandleRef = useComposerHandleContext();
-  const uiState = useMessengerUiState();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
   const environmentId = props.demo === true ? null : (props.environmentId ?? null);
@@ -189,47 +167,83 @@ export function MessengerComposer(props: {
       ? space.assistants.filter((assistant) => room.members.includes(assistant.id))
       : space.assistants;
   const chiefInChannel = channelAssistants.find((assistant) => assistant.canDispatch);
-  const rememberedAssistantId = uiState.selectedChannelAssistantIds[room.id];
-  const selectedChannelAssistant =
+  const baseChannelAssistant =
     room.kind === "channel" && props.thread === undefined
-      ? ((rememberedAssistantId !== undefined
-          ? channelAssistants.find((assistant) => assistant.id === rememberedAssistantId)
+      ? ((room.autoReplyAssistantId !== undefined
+          ? channelAssistants.find((assistant) => assistant.id === room.autoReplyAssistantId)
           : undefined) ??
         chiefInChannel ??
         channelAssistants[0])
       : undefined;
+  const lastChannelAssistant = (() => {
+    if (room.kind !== "channel" || props.thread !== undefined) return undefined;
+    for (let index = space.messages.length - 1; index >= 0; index -= 1) {
+      const message = space.messages[index];
+      if (message === undefined || message.roomId !== room.id || message.thread !== undefined) {
+        continue;
+      }
+      if (
+        message.kind === "dispatch" ||
+        message.kind === "task-mirror" ||
+        (message.kind === "text" &&
+          message.task !== undefined &&
+          message.by !== ME &&
+          message.by !== message.task.doerId)
+      ) {
+        continue;
+      }
+      if (message.by === ME) {
+        const byId = message.mentions
+          ?.map((id) => channelAssistants.find((assistant) => assistant.id === id))
+          .find((assistant) => assistant !== undefined);
+        if (byId !== undefined) return byId;
+        for (const part of splitBotMentions(message.text)) {
+          if (part.type !== "name") continue;
+          const found = channelAssistants.find((assistant) => assistant.name === part.name);
+          if (found !== undefined) return found;
+        }
+        continue;
+      }
+      const speaker: MxAssistant | undefined = channelAssistants.find(
+        (assistant) => assistant.id === message.by,
+      );
+      if (speaker !== undefined) return speaker;
+    }
+    return undefined;
+  })();
+  const replyToChannelAssistant =
+    room.kind === "channel" && props.thread === undefined && props.replyTo != null
+      ? channelAssistants.find((assistant) => assistant.id === props.replyTo?.by)
+      : undefined;
+  const activeChannelRecipient =
+    room.kind === "channel" && props.thread === undefined
+      ? (replyToChannelAssistant ?? lastChannelAssistant ?? baseChannelAssistant)
+      : undefined;
+  const channelSwitchBackRecipient =
+    activeChannelRecipient !== undefined &&
+    baseChannelAssistant !== undefined &&
+    baseChannelAssistant.id !== activeChannelRecipient.id
+      ? baseChannelAssistant
+      : undefined;
   // DM main timeline stays 1v1; DM topics can `@` any space assistant, while channels stay within their members.
-  const items: ReadonlyArray<MentionItem> = [
-    ...(room.kind === "channel" || props.thread !== undefined
+  const items: ReadonlyArray<MentionItem> =
+    room.kind === "channel" || props.thread !== undefined
       ? assistantMentions(channelAssistants)
-      : []),
-    ...sessionMentions(props.sessions),
-    ...topicMentions(spaceTasks(space), space),
-    ...fileMentions(space, room),
-  ];
-  const scopes: ReadonlyArray<MentionScope> = ["all", ...mentionKinds(items)];
-  const activeScope = scopes.includes(picker.scope) ? picker.scope : "all";
+      : [];
   const open = picker.mention !== null && items.length > 0;
-  const sections = open
-    ? mentionSections(matchMentions(items, picker.mention.query), activeScope)
-    : [];
-  const rows = sections.flatMap((section) => section.items);
+  const rows = open ? matchMentions(items, picker.mention.query) : [];
 
   const clearMention = () => {
-    setPicker((current) => ({ ...current, mention: null, picked: -1 }));
+    setPicker(EMPTY_MENTION_PICKER);
   };
 
   const syncMention = (next: ActiveEditorMention | null, resetHighlight = true) => {
     setPicker((current) => {
-      const fresh = next === null || next.from !== current.mention?.from;
-      if (fresh) {
-        return { mention: next, scope: "all", picked: restHighlight(next, "all") };
-      }
-      const nextScope = scopes.includes(current.scope) ? current.scope : "all";
+      if (next === null) return EMPTY_MENTION_PICKER;
+      const fresh = next.from !== current.mention?.from;
       return {
         mention: next,
-        scope: nextScope,
-        picked: resetHighlight ? restHighlight(next, nextScope) : current.picked,
+        picked: fresh || resetHighlight ? 0 : current.picked,
       };
     });
   };
@@ -483,10 +497,6 @@ export function MessengerComposer(props: {
     editorRef.current?.insertMention(mention.from, mention.to, item);
   };
 
-  const changeScope = (next: MentionScope) => {
-    setPicker((current) => ({ ...current, scope: next, picked: 0 }));
-  };
-
   const send = async (options?: {
     readonly afterDictation?: boolean;
     readonly queue?: boolean;
@@ -504,16 +514,8 @@ export function MessengerComposer(props: {
       return;
     }
     const refsPrefix = fileRefs.map((ref) => `@文件[${ref.path}]`).join(" ");
-    const hasManualAssistantMention = splitBotMentions(trimmed).some(
-      (part) => part.type === "name" && knownAssistants.has(part.name),
-    );
-    const mentionPrefix =
-      selectedChannelAssistant !== undefined && !hasManualAssistantMention
-        ? `@${selectedChannelAssistant.name}`
-        : "";
-    const body = [mentionPrefix, refsPrefix, trimmed].filter((part) => part.length > 0).join(" ");
+    const body = [refsPrefix, trimmed].filter((part) => part.length > 0).join(" ");
     clearMention();
-    setAssistantPickerOpen(false);
     let carried: ReadonlyArray<MxOutgoingAttachment>;
     if (environmentId !== null) {
       const uploaded = getUploadedAttachments({ environmentId, images: staged });
@@ -598,19 +600,6 @@ export function MessengerComposer(props: {
         return true;
       }
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-        const step = event.key === "ArrowRight" ? 1 : scopes.length - 1;
-        if (active.query === "" && scopes.length > 1) {
-          event.preventDefault();
-          setPicker((current) => {
-            const currentScope = scopes.includes(current.scope) ? current.scope : "all";
-            return {
-              mention: active,
-              scope: scopes[(scopes.indexOf(currentScope) + step) % scopes.length] ?? "all",
-              picked: 0,
-            };
-          });
-          return true;
-        }
         clearMention();
         return false;
       }
@@ -624,40 +613,28 @@ export function MessengerComposer(props: {
     return false;
   };
 
+  const effectiveRecipient =
+    props.thread !== undefined ? props.topicRecipient : activeChannelRecipient?.name;
+  const effectiveSwitchBackRecipient =
+    props.thread !== undefined ? props.topicSwitchBackRecipient : channelSwitchBackRecipient?.name;
   const placeholder =
     props.thread !== undefined
-      ? props.topicRecipient === undefined
+      ? effectiveRecipient === undefined
         ? gt`Reply in this topic…`
-        : gt`Keep going, ${{ assistant: props.topicRecipient }} will receive it…`
-      : `发消息到 ${room.title}`;
+        : effectiveSwitchBackRecipient !== undefined &&
+            effectiveSwitchBackRecipient !== effectiveRecipient
+          ? gt`Keep going, ${{ assistant: effectiveRecipient }} will receive it (@${{ previous: effectiveSwitchBackRecipient }} to switch back)…`
+          : gt`Keep going, ${{ assistant: effectiveRecipient }} will receive it…`
+      : effectiveRecipient !== undefined
+        ? effectiveSwitchBackRecipient !== undefined &&
+          effectiveSwitchBackRecipient !== effectiveRecipient
+          ? gt`Keep going, ${{ assistant: effectiveRecipient }} will receive it (@${{ previous: effectiveSwitchBackRecipient }} to switch back)…`
+          : gt`Keep going, ${{ assistant: effectiveRecipient }} will receive it…`
+        : `发消息到 ${room.title}`;
   const canSubmit =
     !sending &&
     !uploadsPending &&
     (speech.blocksSubmission || text.trim() !== "" || staged.length > 0 || fileRefs.length > 0);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the assistant popover on outside click or Escape
-  useEffect(() => {
-    if (!assistantPickerOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (
-        assistantPickerRef.current !== null &&
-        !assistantPickerRef.current.contains(event.target as Node)
-      ) {
-        setAssistantPickerOpen(false);
-      }
-    };
-    const onKeyDownGlobal = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setAssistantPickerOpen(false);
-      }
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDownGlobal);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDownGlobal);
-    };
-  }, [assistantPickerOpen]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes composer tray DOM size to keep --mx-composer-height synced on the parent container
   useEffect(() => {
@@ -680,20 +657,17 @@ export function MessengerComposer(props: {
 
   return (
     <div className="mx-composer-tray" ref={trayRef}>
-      {open && picker.mention !== null && (
-        <MentionPicker
-          id={pickerId}
-          sections={sections}
-          scopes={scopes}
-          scope={activeScope}
-          picked={picker.picked}
-          assistantOf={(id) => assistantOf(space, id)}
-          onScope={changeScope}
-          onPick={choose}
-          onHover={(index) => setPicker((current) => ({ ...current, picked: index }))}
-        />
-      )}
       <ComposerSurface.Shell>
+        {open && picker.mention !== null && (
+          <MentionPicker
+            id={pickerId}
+            items={rows}
+            picked={picker.picked}
+            assistantOf={(id) => assistantOf(space, id)}
+            onPick={choose}
+            onHover={(index) => setPicker((current) => ({ ...current, picked: index }))}
+          />
+        )}
         <ComposerSurface.Host>
           <div className="mx-composer">
             {props.replyTo !== undefined && props.replyTo !== null && (
@@ -872,73 +846,6 @@ export function MessengerComposer(props: {
               >
                 <PaperclipIcon className="translate-y-px" />
               </Button>
-              {selectedChannelAssistant !== undefined && (
-                <div className="mx-composer-assistant-wrap" ref={assistantPickerRef}>
-                  <button
-                    type="button"
-                    className="mx-composer-assistant-btn"
-                    aria-label="选择应答助手"
-                    aria-haspopup="listbox"
-                    aria-expanded={assistantPickerOpen}
-                    data-open={assistantPickerOpen || undefined}
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={() => setAssistantPickerOpen((current) => !current)}
-                  >
-                    <AssistantFace assistant={selectedChannelAssistant} size={18} />
-                    <span className="mx-composer-assistant-name">
-                      {selectedChannelAssistant.name}
-                    </span>
-                    <ChevronDownIcon className="mx-composer-assistant-chevron" aria-hidden="true" />
-                  </button>
-                  {assistantPickerOpen && (
-                    <div
-                      className="mx-composer-assistant-pop"
-                      role="listbox"
-                      aria-label="选择应答助手"
-                      onMouseDown={(event) => event.preventDefault()}
-                    >
-                      <div className="mx-composer-assistant-head">
-                        <span>应答助手</span>
-                        <span>频道内 {channelAssistants.length} 位</span>
-                      </div>
-                      <div className="mx-composer-assistant-list">
-                        {channelAssistants.map((assistant) => {
-                          const selected = assistant.id === selectedChannelAssistant.id;
-                          return (
-                            <button
-                              key={assistant.id}
-                              type="button"
-                              role="option"
-                              aria-selected={selected}
-                              className="mx-composer-assistant-opt"
-                              data-selected={selected || undefined}
-                              onClick={() => {
-                                setChannelSelectedAssistant(room.id, assistant.id);
-                                setAssistantPickerOpen(false);
-                                editorRef.current?.focus();
-                              }}
-                            >
-                              <AssistantFace assistant={assistant} size={22} />
-                              <span className="mx-composer-assistant-opt-info">
-                                <span className="mx-composer-assistant-opt-name">
-                                  {assistant.name}
-                                </span>
-                                {assistant.canDispatch && (
-                                  <span className="mx-composer-assistant-opt-badge">默认</span>
-                                )}
-                              </span>
-                              <CheckIcon
-                                className="mx-composer-assistant-opt-check"
-                                aria-hidden="true"
-                              />
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
               <div className="ms-auto flex items-center gap-1">
                 {speech.state.phase !== "idle" ? (
                   <ComposerSpeechRecordingPill

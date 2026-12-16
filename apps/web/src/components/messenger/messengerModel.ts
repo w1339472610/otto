@@ -166,6 +166,14 @@ export interface MxFileRef {
   name?: string;
 }
 
+/** An existing or reused topic referenced by a reply, for quick jumping below the bubble. */
+export interface MxTopicRef {
+  channelId: string;
+  recordSeq: number;
+  title: string;
+  taskId?: string;
+}
+
 /** What leaves the input with a message: the server's handle on a file, and how to preview it here. */
 export interface MxOutgoingAttachment {
   attachment: ChatAttachment;
@@ -254,6 +262,7 @@ export interface MxMessage {
   files?: MxFile[];
   fileRefs?: MxFileRef[];
   htmlRenders?: ReadonlyArray<HtmlRenderReference>;
+  topicRefs?: ReadonlyArray<MxTopicRef>;
   choice?: MxChoice;
   digest?: MxDigest;
   /** True when a newer main-flow `task-report` for the same task replaced this report. */

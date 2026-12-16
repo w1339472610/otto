@@ -258,6 +258,16 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
               ...(render.heights === undefined ? {} : { heights: render.heights }),
             })),
           }),
+      ...(message.topicRefs === undefined || message.topicRefs.length === 0
+        ? {}
+        : {
+            topicRefs: message.topicRefs.map((ref) => ({
+              channelId: ref.channelId,
+              recordSeq: ref.recordSeq,
+              title: ref.title,
+              ...(ref.taskId === undefined ? {} : { taskId: ref.taskId }),
+            })),
+          }),
     };
   });
 

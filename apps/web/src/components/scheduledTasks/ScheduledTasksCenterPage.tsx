@@ -8,9 +8,11 @@ import {
   type BotChannel,
   type BotRoutine,
   type BotRoutineScheduleKind,
+  type BotSnapshot,
   type EnvironmentId,
   MIN_SCHEDULED_TASK_INTERVAL_MS,
   type ProjectId,
+  resolveEnvironmentMachineKind,
   type ScheduledTask,
   type ScheduledTaskDelivery,
   type ScheduledTaskDeliveryMode,
@@ -43,36 +45,79 @@ import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { providerInstanceEntriesFor } from "~/providerInstances";
 import { useProjects } from "~/state/entities";
-import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import { environmentAtomList, environmentIdsKey } from "~/state/environmentAtomList";
+import {
+  useEnvironments,
+  usePrimaryEnvironmentId,
+  type EnvironmentPresentation,
+} from "~/state/environments";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
-import { useBotSpace } from "../messenger/useBotSpace";
-import { scheduledTaskDefaultModel } from "../settings/scheduledTasksSettings.logic";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { useOptionalSettingsScope } from "../settings/SettingsScopeContext";
+import { SettingsGroup } from "../settings/SettingsGroup";
+import {
+  matchesScheduledTaskScope,
+  scheduledTaskDefaultModel,
+} from "../settings/scheduledTasksSettings.logic";
+import { SettingsPageContainer, SettingsSection } from "../settings/settingsLayout";
+import { settingsScopeEnvironmentLabel } from "../settings/settingsScopeAxis";
+import { useSearchableSetting } from "../settings/settingsSearch";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
+import { Input } from "../ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Label } from "../ui/label";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Switch } from "../ui/switch";
+import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 
 type SidebarFilter =
   | { readonly kind: "all" }
   | { readonly kind: "type"; readonly taskKind: "bot" | "normal" }
   | { readonly kind: "status"; readonly enabled: boolean }
-  | { readonly kind: "assistant"; readonly assistantId: string }
-  | { readonly kind: "channel"; readonly channelId: string };
+  | {
+      readonly kind: "assistant";
+      readonly environmentId: EnvironmentId;
+      readonly assistantId: string;
+    }
+  | {
+      readonly kind: "channel";
+      readonly environmentId: EnvironmentId;
+      readonly channelId: string;
+    };
+
 type TaskKind = "bot" | "normal";
 
 type UnifiedTaskItem =
-  | { readonly kind: "bot"; readonly enabled: boolean; readonly routine: BotRoutine }
-  | { readonly kind: "normal"; readonly enabled: boolean; readonly task: ScheduledTask };
+  | {
+      readonly kind: "bot";
+      readonly environmentId: EnvironmentId;
+      readonly enabled: boolean;
+      readonly routine: BotRoutine;
+    }
+  | {
+      readonly kind: "normal";
+      readonly environmentId: EnvironmentId;
+      readonly enabled: boolean;
+      readonly task: ScheduledTask;
+    };
 
-function isSameFilter(a: SidebarFilter, b: SidebarFilter): boolean {
-  if (a.kind !== b.kind) return false;
-  if (a.kind === "type" && b.kind === "type") return a.taskKind === b.taskKind;
-  if (a.kind === "status" && b.kind === "status") return a.enabled === b.enabled;
-  if (a.kind === "assistant" && b.kind === "assistant") return a.assistantId === b.assistantId;
-  if (a.kind === "channel" && b.kind === "channel") return a.channelId === b.channelId;
-  return true;
+interface ScopedAssistantEntry {
+  readonly environmentId: EnvironmentId;
+  readonly assistant: BotAssistant;
+}
+
+interface ScopedChannelEntry {
+  readonly environmentId: EnvironmentId;
+  readonly channel: BotChannel;
 }
 
 interface UnifiedEditorDraft {
+  readonly environmentId: EnvironmentId;
   readonly kind: TaskKind;
   readonly existingBotRoutine: BotRoutine | null;
   readonly existingNormalTask: ScheduledTask | null;
@@ -91,6 +136,28 @@ interface UnifiedEditorDraft {
   readonly deliveryChannelId: string;
   readonly quiet: boolean;
   readonly syncFeishu: boolean;
+}
+
+const scheduledTasksListAtom = environmentAtomList(
+  "scheduled-tasks-center-tasks",
+  (environmentId) => serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+);
+
+const botSnapshotsListAtom = environmentAtomList("scheduled-tasks-center-bot", (environmentId) =>
+  serverEnvironment.botLive({ environmentId, input: {} }),
+);
+
+function isSameFilter(a: SidebarFilter, b: SidebarFilter): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "type" && b.kind === "type") return a.taskKind === b.taskKind;
+  if (a.kind === "status" && b.kind === "status") return a.enabled === b.enabled;
+  if (a.kind === "assistant" && b.kind === "assistant") {
+    return a.environmentId === b.environmentId && a.assistantId === b.assistantId;
+  }
+  if (a.kind === "channel" && b.kind === "channel") {
+    return a.environmentId === b.environmentId && a.channelId === b.channelId;
+  }
+  return true;
 }
 
 let routineIdSeq = 0;
@@ -119,91 +186,106 @@ function toIsoWithLocalOffset(localValue: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:00${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
 }
 
-function SoftSwitch(props: {
-  readonly checked: boolean;
-  readonly disabled?: boolean;
-  readonly ariaLabel: string;
-  readonly onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={props.checked}
-      aria-label={props.ariaLabel}
-      disabled={props.disabled}
-      onClick={props.onToggle}
-      className={cn(
-        "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-        props.checked ? "border-primary bg-primary" : "border-border/80 bg-foreground/15",
-      )}
-    >
-      <span
-        className={cn(
-          "pointer-events-none block size-3.5 rounded-full shadow-xs transition-transform",
-          props.checked
-            ? "translate-x-4.5 bg-primary-foreground"
-            : "translate-x-0.5 bg-muted-foreground",
-        )}
-      />
-    </button>
-  );
-}
-
 export function ScheduledTasksCenterPage() {
+  const settingsScope = useOptionalSettingsScope();
+  const { environments: allEnvironments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const setting = useSearchableSetting();
+
+  const scopedEnvironments: ReadonlyArray<EnvironmentPresentation> =
+    settingsScope !== null ? settingsScope.environments : allEnvironments;
+  const connectedEnvironments: ReadonlyArray<EnvironmentPresentation> =
+    settingsScope !== null
+      ? settingsScope.connectedEnvironments
+      : allEnvironments.filter((env) => env.connection.phase === "connected");
+  const defaultEnvironmentId =
+    settingsScope?.environment?.environmentId ??
+    connectedEnvironments.find((env) => env.environmentId === primaryEnvironmentId)
+      ?.environmentId ??
+    connectedEnvironments[0]?.environmentId ??
+    primaryEnvironmentId;
+
+  if (settingsScope?.scope.kind === "unavailable") {
+    return (
+      <SettingsPageContainer>
+        <SettingsSection {...setting("scheduled-tasks")} variant="plain">
+          <SettingsGroup>
+            <p className="px-4 py-6 text-sm text-muted-foreground">{settingsScope.scope.message}</p>
+          </SettingsGroup>
+        </SettingsSection>
+      </SettingsPageContainer>
+    );
+  }
+
+  if (defaultEnvironmentId === null || scopedEnvironments.length === 0) {
+    return (
+      <SettingsPageContainer>
+        <SettingsSection {...setting("scheduled-tasks")} variant="plain">
+          <SettingsGroup>
+            <div className="py-10" data-testid="scheduled-tasks-page">
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <Clock3Icon />
+                  </EmptyMedia>
+                  <EmptyTitle>
+                    <T>No connected environment</T>
+                  </EmptyTitle>
+                  <EmptyDescription>
+                    <T>Connect an environment to manage scheduled tasks.</T>
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            </div>
+          </SettingsGroup>
+        </SettingsSection>
+      </SettingsPageContainer>
+    );
+  }
 
   return (
-    <div
-      className="flex min-h-0 flex-1 flex-col bg-background text-foreground"
-      data-testid="scheduled-tasks-page"
-    >
-      {primaryEnvironmentId === null ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-10 text-center">
-          <Clock3Icon className="size-8 text-muted-foreground" />
-          <div className="text-sm font-medium">
-            <T>No connected environment</T>
-          </div>
-          <div className="text-xs text-muted-foreground">
-            <T>Connect an environment to manage scheduled tasks.</T>
-          </div>
-        </div>
-      ) : (
-        <ScheduledTasksCenterContent environmentId={primaryEnvironmentId} />
-      )}
-    </div>
+    <ScheduledTasksCenterContent
+      allEnvironments={allEnvironments}
+      scopedEnvironments={scopedEnvironments}
+      connectedEnvironments={connectedEnvironments}
+      defaultEnvironmentId={defaultEnvironmentId}
+    />
   );
 }
 
-function ScheduledTasksCenterContent(props: { readonly environmentId: EnvironmentId }) {
+function ScheduledTasksCenterContent(props: {
+  readonly allEnvironments: ReadonlyArray<EnvironmentPresentation>;
+  readonly scopedEnvironments: ReadonlyArray<EnvironmentPresentation>;
+  readonly connectedEnvironments: ReadonlyArray<EnvironmentPresentation>;
+  readonly defaultEnvironmentId: EnvironmentId;
+}) {
   const gt = useGT();
-  const { environmentId } = props;
-  const { environments } = useEnvironments();
-  const environment = environments.find((env) => env.environmentId === environmentId);
-  const connected = environment?.connection.phase === "connected";
+  const setting = useSearchableSetting();
+  const settingsScope = useOptionalSettingsScope();
+  const { allEnvironments, scopedEnvironments, connectedEnvironments, defaultEnvironmentId } =
+    props;
 
-  const botSpace = useBotSpace(true);
-  const assistants: ReadonlyArray<BotAssistant> = botSpace.snapshot?.assistants ?? [];
-  const channels: ReadonlyArray<BotChannel> = (botSpace.snapshot?.channels ?? []).filter(
-    (channel) => channel.kind !== "dm",
-  );
-  const routines: ReadonlyArray<BotRoutine> = botSpace.snapshot?.routines ?? [];
+  const connectedEnvironmentIds = connectedEnvironments.map((env) => env.environmentId);
+  const connectedIdsKey = environmentIdsKey(connectedEnvironmentIds);
+  const normalTasksResults = useAtomValue(scheduledTasksListAtom(connectedIdsKey));
+  const botSnapshotsResults = useAtomValue(botSnapshotsListAtom(connectedIdsKey));
 
-  const normalTasksResult = useAtomValue(
-    serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
-  );
-  const normalTasks: ReadonlyArray<ScheduledTask> = AsyncResult.isSuccess(normalTasksResult)
-    ? normalTasksResult.value.tasks
-    : [];
+  const [filter, setFilter] = useState<SidebarFilter>({ kind: "all" });
+  const [query, setQuery] = useState("");
+  const [draft, setDraft] = useState<UnifiedEditorDraft | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const editorEnvironmentId = draft?.environmentId ?? defaultEnvironmentId;
+  const settings = useEnvironmentSettings(editorEnvironmentId);
+  const providers =
+    useAtomValue(serverEnvironment.providersValueAtom(editorEnvironmentId)) ??
+    EMPTY_SERVER_PROVIDERS;
 
   const allProjects = useProjects();
-  const projects = allProjects.filter(
-    (project) => project.environmentId === environmentId && project.archivedAt == null,
-  );
-  const settings = useEnvironmentSettings(environmentId);
-  const providers =
-    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
-
+  const botCommand = useAtomCommand(serverEnvironment.botCommand, {
+    label: "bot space change",
+    reportFailure: false,
+  });
   const upsertNormal = useAtomCommand(serverEnvironment.upsertScheduledTask, {
     label: "scheduled task upsert",
   });
@@ -217,24 +299,84 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
     label: "scheduled task delete",
   });
 
-  const [filter, setFilter] = useState<SidebarFilter>({ kind: "all" });
-  const [query, setQuery] = useState("");
-  const [draft, setDraft] = useState<UnifiedEditorDraft | null>(null);
-  const [saving, setSaving] = useState(false);
+  const botSnapshotsByEnv = new Map<EnvironmentId, BotSnapshot>();
+  const allBotItems: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly routine: BotRoutine;
+  }> = [];
+  const allNormalItems: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly task: ScheduledTask;
+  }> = [];
+  const allAssistants: Array<ScopedAssistantEntry> = [];
+  const allChannels: Array<ScopedChannelEntry> = [];
+
+  for (let index = 0; index < connectedEnvironmentIds.length; index += 1) {
+    const envId = connectedEnvironmentIds[index]!;
+    const botResult = botSnapshotsResults[index];
+    if (botResult && AsyncResult.isSuccess(botResult)) {
+      const snapshot = botResult.value;
+      botSnapshotsByEnv.set(envId, snapshot);
+      for (const assistant of snapshot.assistants) {
+        allAssistants.push({ environmentId: envId, assistant });
+      }
+      for (const channel of snapshot.channels) {
+        if (channel.kind !== "dm") {
+          allChannels.push({ environmentId: envId, channel });
+        }
+      }
+      for (const routine of snapshot.routines ?? []) {
+        allBotItems.push({ environmentId: envId, routine });
+      }
+    }
+    const taskResult = normalTasksResults[index];
+    if (taskResult && AsyncResult.isSuccess(taskResult)) {
+      for (const task of taskResult.value.tasks) {
+        if (
+          settingsScope === null ||
+          matchesScheduledTaskScope(settingsScope.scope, envId, task.projectId)
+        ) {
+          allNormalItems.push({ environmentId: envId, task });
+        }
+      }
+    }
+  }
+
+  const showEnvironmentBadges = scopedEnvironments.length > 1;
+  const environmentById = (envId: EnvironmentId) =>
+    allEnvironments.find((env) => env.environmentId === envId);
+  const environmentLabel = (envId: EnvironmentId) => {
+    const env = environmentById(envId);
+    return env ? settingsScopeEnvironmentLabel(env, allEnvironments) : envId;
+  };
+
+  const assistantsForEnv = (envId: EnvironmentId): ReadonlyArray<BotAssistant> =>
+    botSnapshotsByEnv.get(envId)?.assistants ?? [];
+  const channelsForEnv = (envId: EnvironmentId): ReadonlyArray<BotChannel> =>
+    (botSnapshotsByEnv.get(envId)?.channels ?? []).filter((channel) => channel.kind !== "dm");
+  const projectsForEnv = (envId: EnvironmentId) =>
+    allProjects.filter((project) => project.environmentId === envId && project.archivedAt == null);
+
+  const editorAssistants = assistantsForEnv(editorEnvironmentId);
+  const editorChannels = channelsForEnv(editorEnvironmentId);
+  const editorProjects = projectsForEnv(editorEnvironmentId);
 
   const weekdayLabels = [gt`Sun`, gt`Mon`, gt`Tue`, gt`Wed`, gt`Thu`, gt`Fri`, gt`Sat`] as const;
 
   const activeCount =
-    routines.filter((r) => r.enabled).length + normalTasks.filter((t) => t.enabled).length;
-  const totalCount = routines.length + normalTasks.length;
+    allBotItems.filter((item) => item.routine.enabled).length +
+    allNormalItems.filter((item) => item.task.enabled).length;
+  const totalCount = allBotItems.length + allNormalItems.length;
   const pausedCount = totalCount - activeCount;
 
-  const assistantName = (id: string | undefined) =>
-    assistants.find((a) => a.id === id)?.name ?? id ?? gt`Assistant`;
-  const channelName = (id: string | undefined) =>
-    channels.find((c) => c.id === id)?.name ?? id ?? gt`Channel`;
-  const projectName = (id: ProjectId) =>
-    allProjects.find((p) => p.id === id)?.title ?? gt`Workspace`;
+  const assistantName = (envId: EnvironmentId, id: string | undefined) =>
+    assistantsForEnv(envId).find((a) => a.id === id)?.name ?? id ?? gt`Assistant`;
+  const channelName = (envId: EnvironmentId, id: string | undefined) =>
+    channelsForEnv(envId).find((c) => c.id === id)?.name ?? id ?? gt`Channel`;
+  const projectName = (envId: EnvironmentId, id: ProjectId) =>
+    allProjects.find((p) => p.environmentId === envId && p.id === id)?.title ??
+    allProjects.find((p) => p.id === id)?.title ??
+    gt`Workspace`;
 
   const formatBotSchedule = (routine: BotRoutine): string => {
     if (routine.scheduleKind === "once") {
@@ -277,14 +419,23 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
     return gt`${{ days }} ${{ time: s.timeOfDay }}`;
   };
 
-  const createEmptyDraft = (kind: TaskKind): UnifiedEditorDraft => {
+  const createEmptyDraft = (kind: TaskKind, targetEnvId: EnvironmentId): UnifiedEditorDraft => {
+    const envAssistants = assistantsForEnv(targetEnvId);
+    const envChannels = channelsForEnv(targetEnvId);
+    const envProjects = projectsForEnv(targetEnvId);
     const defaultAssistantId =
-      filter.kind === "assistant" ? filter.assistantId : (assistants[0]?.id ?? "");
-    const defaultChannelId = filter.kind === "channel" ? filter.channelId : (channels[0]?.id ?? "");
-    const defaultProjectId = projects[0]?.id ?? "";
+      filter.kind === "assistant" && filter.environmentId === targetEnvId
+        ? filter.assistantId
+        : (envAssistants[0]?.id ?? "");
+    const defaultChannelId =
+      filter.kind === "channel" && filter.environmentId === targetEnvId
+        ? filter.channelId
+        : (envChannels[0]?.id ?? "");
+    const defaultProjectId = envProjects[0]?.id ?? "";
     const defaultDeliveryMode: ScheduledTaskDeliveryMode =
       filter.kind === "channel" ? "channel" : kind === "bot" ? "assistant" : "thread";
     return {
+      environmentId: targetEnvId,
       kind,
       existingBotRoutine: null,
       existingNormalTask: null,
@@ -306,15 +457,18 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
     };
   };
 
-  const openEditBot = (routine: BotRoutine) => {
+  const openEditBot = (envId: EnvironmentId, routine: BotRoutine) => {
+    const envProjects = projectsForEnv(envId);
+    const envChannels = channelsForEnv(envId);
     setDraft({
+      environmentId: envId,
       kind: "bot",
       existingBotRoutine: routine,
       existingNormalTask: null,
       name: routine.name,
       prompt: routine.prompt,
       assistantId: routine.assistantId,
-      projectId: projects[0]?.id ?? "",
+      projectId: envProjects[0]?.id ?? "",
       botScheduleKind: routine.scheduleKind,
       normalScheduleKind: "fixed_time",
       timeOfDay: routine.time ?? "09:00",
@@ -323,22 +477,25 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
       runAtLocal: toLocalDateTimeInput(routine.runAt),
       deliveryMode: routine.delivery === "channel" ? "channel" : "assistant",
       deliveryAssistantId: routine.assistantId,
-      deliveryChannelId: routine.deliveryChannelId ?? channels[0]?.id ?? "",
+      deliveryChannelId: routine.deliveryChannelId ?? envChannels[0]?.id ?? "",
       quiet: routine.quiet,
       syncFeishu: routine.syncFeishu,
     });
   };
 
-  const openEditNormal = (task: ScheduledTask) => {
+  const openEditNormal = (envId: EnvironmentId, task: ScheduledTask) => {
+    const envAssistants = assistantsForEnv(envId);
+    const envChannels = channelsForEnv(envId);
     const schedule = task.schedule;
     const delivery = task.delivery ?? null;
     setDraft({
+      environmentId: envId,
       kind: "normal",
       existingBotRoutine: null,
       existingNormalTask: task,
       name: task.title,
       prompt: task.prompt,
-      assistantId: assistants[0]?.id ?? "",
+      assistantId: envAssistants[0]?.id ?? "",
       projectId: task.projectId,
       botScheduleKind: "weekdays",
       normalScheduleKind: schedule.type,
@@ -356,15 +513,25 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
           ? toLocalDateTimeInput(schedule.runAt)
           : toLocalDateTimeInput(undefined),
       deliveryMode: delivery?.mode ?? "thread",
-      deliveryAssistantId: delivery?.assistantId ?? assistants[0]?.id ?? "",
-      deliveryChannelId: delivery?.channelId ?? channels[0]?.id ?? "",
+      deliveryAssistantId: delivery?.assistantId ?? envAssistants[0]?.id ?? "",
+      deliveryChannelId: delivery?.channelId ?? envChannels[0]?.id ?? "",
       quiet: false,
       syncFeishu: delivery?.syncFeishu ?? false,
     });
   };
 
-  const handleToggleBot = async (routine: BotRoutine) => {
-    const err = await botSpace.command({
+  const runBotMutation = async (
+    envId: EnvironmentId,
+    input: Parameters<typeof botCommand>[0]["input"],
+  ): Promise<string | null> => {
+    const result = await botCommand({ environmentId: envId, input });
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
+    const failure = squashAtomCommandFailure(result);
+    return failure instanceof Error ? failure.message : String(failure);
+  };
+
+  const handleToggleBot = async (envId: EnvironmentId, routine: BotRoutine) => {
+    const err = await runBotMutation(envId, {
       type: "saveRoutine",
       routine: { ...routine, enabled: !routine.enabled },
     });
@@ -373,8 +540,8 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
     }
   };
 
-  const handleRunBot = async (routine: BotRoutine) => {
-    const err = await botSpace.command({ type: "runRoutineNow", id: routine.id });
+  const handleRunBot = async (envId: EnvironmentId, routine: BotRoutine) => {
+    const err = await runBotMutation(envId, { type: "runRoutineNow", id: routine.id });
     if (err !== null) {
       toastManager.add({ type: "error", title: gt`Failed to run: ${{ err }}` });
     } else {
@@ -382,20 +549,20 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
     }
   };
 
-  const handleDeleteBot = async (routine: BotRoutine) => {
+  const handleDeleteBot = async (envId: EnvironmentId, routine: BotRoutine) => {
     const message = `${gt`Delete "${{ name: routine.name }}"?`}\n${gt`This task will stop running on its schedule.`}`;
     const confirmed =
       (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
     if (!confirmed) return;
-    const err = await botSpace.command({ type: "deleteRoutine", id: routine.id });
+    const err = await runBotMutation(envId, { type: "deleteRoutine", id: routine.id });
     if (err !== null) {
       toastManager.add({ type: "error", title: gt`Failed to delete: ${{ err }}` });
     }
   };
 
-  const handleToggleNormal = async (task: ScheduledTask) => {
+  const handleToggleNormal = async (envId: EnvironmentId, task: ScheduledTask) => {
     const result = await setEnabledNormal({
-      environmentId,
+      environmentId: envId,
       input: { id: task.id, enabled: !task.enabled },
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -406,8 +573,8 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
     }
   };
 
-  const handleRunNormal = async (task: ScheduledTask) => {
-    const result = await runNormal({ environmentId, input: { id: task.id } });
+  const handleRunNormal = async (envId: EnvironmentId, task: ScheduledTask) => {
+    const result = await runNormal({ environmentId: envId, input: { id: task.id } });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
@@ -418,12 +585,12 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
     toastManager.add({ type: "success", title: gt`Triggered "${{ title: task.title }}"` });
   };
 
-  const handleDeleteNormal = async (task: ScheduledTask) => {
+  const handleDeleteNormal = async (envId: EnvironmentId, task: ScheduledTask) => {
     const message = `${gt`Delete "${{ title: task.title }}"?`}\n${gt`This task will stop running. Past run threads will be kept.`}`;
     const confirmed =
       (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
     if (!confirmed) return;
-    const result = await deleteNormal({ environmentId, input: { id: task.id } });
+    const result = await deleteNormal({ environmentId: envId, input: { id: task.id } });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
@@ -434,6 +601,7 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
 
   const handleSave = async () => {
     if (!draft || saving) return;
+    const targetEnvId = draft.environmentId;
     const trimmedName = draft.name.trim();
     const trimmedPrompt = draft.prompt.trim();
     if (!trimmedName || !trimmedPrompt) {
@@ -445,7 +613,7 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
       const targetAssistantId =
         draft.deliveryMode === "assistant" && draft.deliveryAssistantId
           ? draft.deliveryAssistantId
-          : draft.assistantId || assistants[0]?.id;
+          : draft.assistantId || editorAssistants[0]?.id;
       if (!targetAssistantId) {
         toastManager.add({ type: "error", title: gt`Create an assistant in Space first` });
         return;
@@ -483,7 +651,7 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
         updatedAt: nowIso,
       };
       setSaving(true);
-      const err = await botSpace.command({ type: "saveRoutine", routine: nextRoutine });
+      const err = await runBotMutation(targetEnvId, { type: "saveRoutine", routine: nextRoutine });
       setSaving(false);
       if (err !== null) {
         toastManager.add({ type: "error", title: gt`Failed to save: ${{ err }}` });
@@ -494,7 +662,8 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
       return;
     }
 
-    const selectedProject = projects.find((p) => p.id === draft.projectId) ?? projects[0] ?? null;
+    const selectedProject =
+      editorProjects.find((p) => p.id === draft.projectId) ?? editorProjects[0] ?? null;
     if (!selectedProject) {
       toastManager.add({ type: "error", title: gt`Add a workspace project first` });
       return;
@@ -561,7 +730,7 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
       delivery,
     };
     setSaving(true);
-    const result = await upsertNormal({ environmentId, input });
+    const result = await upsertNormal({ environmentId: targetEnvId, input });
     setSaving(false);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       toastManager.add({
@@ -576,7 +745,11 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
 
   const needle = query.trim().toLowerCase();
 
-  const matchesBotFilter = (r: BotRoutine, activeFilter: SidebarFilter): boolean => {
+  const matchesBotFilter = (
+    envId: EnvironmentId,
+    r: BotRoutine,
+    activeFilter: SidebarFilter,
+  ): boolean => {
     switch (activeFilter.kind) {
       case "all":
         return true;
@@ -585,13 +758,21 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
       case "status":
         return r.enabled === activeFilter.enabled;
       case "assistant":
-        return r.assistantId === activeFilter.assistantId;
+        return activeFilter.environmentId === envId && r.assistantId === activeFilter.assistantId;
       case "channel":
-        return r.delivery === "channel" && r.deliveryChannelId === activeFilter.channelId;
+        return (
+          activeFilter.environmentId === envId &&
+          r.delivery === "channel" &&
+          r.deliveryChannelId === activeFilter.channelId
+        );
     }
   };
 
-  const matchesNormalFilter = (t: ScheduledTask, activeFilter: SidebarFilter): boolean => {
+  const matchesNormalFilter = (
+    envId: EnvironmentId,
+    t: ScheduledTask,
+    activeFilter: SidebarFilter,
+  ): boolean => {
     switch (activeFilter.kind) {
       case "all":
         return true;
@@ -601,44 +782,54 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
         return t.enabled === activeFilter.enabled;
       case "assistant":
         return (
-          t.delivery?.mode === "assistant" && t.delivery.assistantId === activeFilter.assistantId
+          activeFilter.environmentId === envId &&
+          t.delivery?.mode === "assistant" &&
+          t.delivery.assistantId === activeFilter.assistantId
         );
       case "channel":
-        return t.delivery?.mode === "channel" && t.delivery.channelId === activeFilter.channelId;
+        return (
+          activeFilter.environmentId === envId &&
+          t.delivery?.mode === "channel" &&
+          t.delivery.channelId === activeFilter.channelId
+        );
     }
   };
 
-  const visibleBot = routines.filter((r) => {
-    if (!matchesBotFilter(r, filter)) return false;
+  const visibleBot = allBotItems.filter(({ environmentId: envId, routine: r }) => {
+    if (!matchesBotFilter(envId, r, filter)) return false;
     if (!needle) return true;
     return (
       r.name.toLowerCase().includes(needle) ||
       r.prompt.toLowerCase().includes(needle) ||
-      assistantName(r.assistantId).toLowerCase().includes(needle) ||
-      channelName(r.deliveryChannelId).toLowerCase().includes(needle)
+      assistantName(envId, r.assistantId).toLowerCase().includes(needle) ||
+      channelName(envId, r.deliveryChannelId).toLowerCase().includes(needle) ||
+      environmentLabel(envId).toLowerCase().includes(needle)
     );
   });
 
-  const visibleNormal = normalTasks.filter((t) => {
-    if (!matchesNormalFilter(t, filter)) return false;
+  const visibleNormal = allNormalItems.filter(({ environmentId: envId, task: t }) => {
+    if (!matchesNormalFilter(envId, t, filter)) return false;
     if (!needle) return true;
     return (
       t.title.toLowerCase().includes(needle) ||
       t.prompt.toLowerCase().includes(needle) ||
-      projectName(t.projectId).toLowerCase().includes(needle) ||
-      assistantName(t.delivery?.assistantId).toLowerCase().includes(needle) ||
-      channelName(t.delivery?.channelId).toLowerCase().includes(needle)
+      projectName(envId, t.projectId).toLowerCase().includes(needle) ||
+      assistantName(envId, t.delivery?.assistantId).toLowerCase().includes(needle) ||
+      channelName(envId, t.delivery?.channelId).toLowerCase().includes(needle) ||
+      environmentLabel(envId).toLowerCase().includes(needle)
     );
   });
 
   const visibleItems: ReadonlyArray<UnifiedTaskItem> = [
-    ...visibleBot.map((routine): UnifiedTaskItem => ({
+    ...visibleBot.map(({ environmentId: envId, routine }): UnifiedTaskItem => ({
       kind: "bot",
+      environmentId: envId,
       enabled: routine.enabled,
       routine,
     })),
-    ...visibleNormal.map((task): UnifiedTaskItem => ({
+    ...visibleNormal.map(({ environmentId: envId, task }): UnifiedTaskItem => ({
       kind: "normal",
+      environmentId: envId,
       enabled: task.enabled,
       task,
     })),
@@ -647,16 +838,30 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
   const pausedItems = visibleItems.filter((item) => !item.enabled);
   const showStatusGroups = activeItems.length > 0 && pausedItems.length > 0;
 
-  const assistantTaskCount = (assistantId: string) =>
-    routines.filter((r) => r.assistantId === assistantId).length +
-    normalTasks.filter(
-      (t) => t.delivery?.mode === "assistant" && t.delivery.assistantId === assistantId,
+  const assistantTaskCount = (envId: EnvironmentId, assistantId: string) =>
+    allBotItems.filter(
+      (item) => item.environmentId === envId && item.routine.assistantId === assistantId,
+    ).length +
+    allNormalItems.filter(
+      (item) =>
+        item.environmentId === envId &&
+        item.task.delivery?.mode === "assistant" &&
+        item.task.delivery.assistantId === assistantId,
     ).length;
 
-  const channelTaskCount = (channelId: string) =>
-    routines.filter((r) => r.delivery === "channel" && r.deliveryChannelId === channelId).length +
-    normalTasks.filter((t) => t.delivery?.mode === "channel" && t.delivery.channelId === channelId)
-      .length;
+  const channelTaskCount = (envId: EnvironmentId, channelId: string) =>
+    allBotItems.filter(
+      (item) =>
+        item.environmentId === envId &&
+        item.routine.delivery === "channel" &&
+        item.routine.deliveryChannelId === channelId,
+    ).length +
+    allNormalItems.filter(
+      (item) =>
+        item.environmentId === envId &&
+        item.task.delivery?.mode === "channel" &&
+        item.task.delivery.channelId === channelId,
+    ).length;
 
   const activeFilterTitle =
     filter.kind === "all"
@@ -670,8 +875,8 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
             ? gt`Active`
             : gt`Paused`
           : filter.kind === "assistant"
-            ? assistantName(filter.assistantId)
-            : `#${channelName(filter.channelId)}`;
+            ? assistantName(filter.environmentId, filter.assistantId)
+            : `#${channelName(filter.environmentId, filter.channelId)}`;
 
   const hasActiveFilterOrQuery = filter.kind !== "all" || needle.length > 0;
 
@@ -683,24 +888,59 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
   };
 
   const openNewTask = () => {
+    const targetEnvId =
+      filter.kind === "assistant" || filter.kind === "channel"
+        ? filter.environmentId
+        : defaultEnvironmentId;
+    const targetAssistants = assistantsForEnv(targetEnvId);
     const defaultKind: TaskKind =
       filter.kind === "type"
         ? filter.taskKind
         : filter.kind === "assistant"
           ? "bot"
-          : assistants.length > 0
+          : targetAssistants.length > 0
             ? "bot"
             : "normal";
-    setDraft(createEmptyDraft(defaultKind));
+    setDraft(createEmptyDraft(defaultKind, targetEnvId));
   };
 
-  const renderTaskCard = (item: UnifiedTaskItem) => {
+  const changeDraftEnvironment = (nextEnvId: EnvironmentId) => {
+    if (!draft || draft.environmentId === nextEnvId) return;
+    const nextAssistants = assistantsForEnv(nextEnvId);
+    const nextChannels = channelsForEnv(nextEnvId);
+    const nextProjects = projectsForEnv(nextEnvId);
+    setDraft({
+      ...draft,
+      environmentId: nextEnvId,
+      assistantId: nextAssistants[0]?.id ?? "",
+      deliveryAssistantId: nextAssistants[0]?.id ?? "",
+      deliveryChannelId: nextChannels[0]?.id ?? "",
+      projectId: nextProjects[0]?.id ?? "",
+    });
+  };
+
+  const renderEnvironmentBadge = (envId: EnvironmentId) => {
+    if (!showEnvironmentBadges) return null;
+    const env = environmentById(envId);
+    return (
+      <Badge size="sm" variant="outline">
+        <EnvironmentMachineIcon
+          aria-hidden
+          kind={resolveEnvironmentMachineKind(env?.serverConfig ?? null)}
+          className="size-3 shrink-0"
+        />
+        <span>{environmentLabel(envId)}</span>
+      </Badge>
+    );
+  };
+
+  const renderTaskRow = (item: UnifiedTaskItem) => {
     if (item.kind === "bot") {
-      const { routine } = item;
+      const { environmentId: envId, routine } = item;
       const targetLabel =
         routine.delivery === "channel" && routine.deliveryChannelId
-          ? gt`To #${{ channel: channelName(routine.deliveryChannelId) }}`
-          : gt`To @${{ assistant: assistantName(routine.assistantId) }}`;
+          ? gt`To #${{ channel: channelName(envId, routine.deliveryChannelId) }}`
+          : gt`To @${{ assistant: assistantName(envId, routine.assistantId) }}`;
       const statusTone =
         routine.lastStatus === "delivered"
           ? "bg-success"
@@ -726,108 +966,99 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
 
       return (
         <div
-          key={`bot-${routine.id}`}
+          key={`bot-${envId}-${routine.id}`}
           className={cn(
-            "group flex flex-col gap-2.5 rounded-xl border px-4 py-3.5 transition-colors",
-            routine.enabled
-              ? "border-border/85 bg-card hover:border-border hover:bg-accent/25"
-              : "border-border/60 bg-muted/25 hover:border-border/85 hover:bg-muted/40",
+            "flex flex-col gap-2.5 px-4 py-3.5 transition-colors hover:bg-muted/20",
+            !routine.enabled && "opacity-75",
           )}
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 flex-1 items-start gap-3">
               <div
                 className={cn(
-                  "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg",
+                  "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border",
                   routine.enabled
-                    ? "bg-primary/14 text-primary"
-                    : "bg-foreground/8 text-muted-foreground",
+                    ? "border-primary/20 bg-primary/10 text-primary"
+                    : "border-border/60 bg-muted/40 text-muted-foreground",
                 )}
               >
-                <BotIcon className="size-4" />
+                <BotIcon className="size-3.5" />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={cn(
-                      "text-sm font-semibold",
-                      routine.enabled ? "text-foreground" : "text-foreground/80",
-                    )}
-                  >
-                    {routine.name}
-                  </span>
-                  <span className="rounded-md bg-primary/12 px-1.5 py-0.5 text-2xs font-medium text-primary">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-sm font-medium text-foreground">{routine.name}</span>
+                  <Badge size="sm" variant="secondary">
                     <T>Assistant</T>
-                  </span>
+                  </Badge>
                   <span className="text-xs text-muted-foreground">
-                    {assistantName(routine.assistantId)}
+                    {assistantName(envId, routine.assistantId)}
                   </span>
+                  {renderEnvironmentBadge(envId)}
                   {!routine.enabled ? (
-                    <span className="rounded-md bg-foreground/8 px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
+                    <Badge size="sm" variant="outline">
                       <T>Paused</T>
-                    </span>
+                    </Badge>
                   ) : null}
                 </div>
-                <div className="mt-1 line-clamp-1 text-xs text-muted-foreground">
-                  {routine.prompt}
-                </div>
+                <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">{routine.prompt}</p>
               </div>
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
                 aria-label={gt`Run now`}
-                onClick={() => void handleRunBot(routine)}
-                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+                onClick={() => void handleRunBot(envId, routine)}
               >
-                <PlayIcon className="size-3.5" />
-              </button>
-              <button
-                type="button"
+                <PlayIcon />
+              </Button>
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
                 aria-label={gt`Edit`}
-                onClick={() => openEditBot(routine)}
-                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+                onClick={() => openEditBot(envId, routine)}
               >
-                <PencilIcon className="size-3.5" />
-              </button>
-              <button
-                type="button"
+                <PencilIcon />
+              </Button>
+              <Button
+                size="icon-xs"
+                variant="ghost-destructive"
                 aria-label={gt`Delete`}
-                onClick={() => void handleDeleteBot(routine)}
-                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
+                onClick={() => void handleDeleteBot(envId, routine)}
               >
-                <Trash2Icon className="size-3.5" />
-              </button>
-              <div className="ml-1.5">
-                <SoftSwitch
+                <Trash2Icon />
+              </Button>
+              <div className="ms-1 flex items-center">
+                <Switch
+                  size="sm"
                   checked={routine.enabled}
-                  ariaLabel={gt`Toggle ${{ name: routine.name }}`}
-                  onToggle={() => void handleToggleBot(routine)}
+                  aria-label={gt`Toggle ${{ name: routine.name }}`}
+                  onCheckedChange={() => void handleToggleBot(envId, routine)}
                 />
               </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pl-0 sm:pl-11">
+          <div className="flex flex-wrap items-center justify-between gap-2 ps-0 sm:ps-10">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-background/70 px-2 py-0.5 text-2xs font-medium text-foreground/90">
-                <Clock3Icon className="size-3 text-muted-foreground" />
-                {formatBotSchedule(routine)}
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-md bg-info/14 px-2 py-0.5 text-2xs font-medium text-foreground">
-                <SendIcon className="size-3 text-info" />
-                {targetLabel}
-              </span>
+              <Badge size="sm" variant="outline">
+                <Clock3Icon />
+                <span>{formatBotSchedule(routine)}</span>
+              </Badge>
+              <Badge size="sm" variant="info">
+                <SendIcon />
+                <span>{targetLabel}</span>
+              </Badge>
               {routine.quiet ? (
-                <span className="rounded-md bg-foreground/6 px-2 py-0.5 text-2xs text-muted-foreground">
+                <Badge size="sm" variant="secondary">
                   <T>Quiet if empty</T>
-                </span>
+                </Badge>
               ) : null}
               {routine.syncFeishu ? (
-                <span className="rounded-md bg-foreground/6 px-2 py-0.5 text-2xs text-muted-foreground">
+                <Badge size="sm" variant="secondary">
                   <T>Feishu sync</T>
-                </span>
+                </Badge>
               ) : null}
             </div>
 
@@ -843,13 +1074,13 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
       );
     }
 
-    const { task } = item;
+    const { environmentId: envId, task } = item;
     const delivery = task.delivery ?? null;
     const deliveryLabel =
       delivery?.mode === "channel" && delivery.channelId
-        ? gt`To #${{ channel: channelName(delivery.channelId) }}`
+        ? gt`To #${{ channel: channelName(envId, delivery.channelId) }}`
         : delivery?.mode === "assistant"
-          ? gt`To @${{ assistant: assistantName(delivery.assistantId) }}`
+          ? gt`To @${{ assistant: assistantName(envId, delivery.assistantId) }}`
           : gt`Thread only`;
     const statusTone =
       task.lastRunStatus === "succeeded"
@@ -874,101 +1105,90 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
 
     return (
       <div
-        key={`normal-${task.id}`}
+        key={`normal-${envId}-${task.id}`}
         className={cn(
-          "group flex flex-col gap-2.5 rounded-xl border px-4 py-3.5 transition-colors",
-          task.enabled
-            ? "border-border/85 bg-card hover:border-border hover:bg-accent/25"
-            : "border-border/60 bg-muted/25 hover:border-border/85 hover:bg-muted/40",
+          "flex flex-col gap-2.5 px-4 py-3.5 transition-colors hover:bg-muted/20",
+          !task.enabled && "opacity-75",
         )}
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-start gap-3">
-            <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-foreground/8 text-muted-foreground">
-              <TerminalIcon className="size-4" />
+            <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/40 text-muted-foreground">
+              <TerminalIcon className="size-3.5" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={cn(
-                    "text-sm font-semibold",
-                    task.enabled ? "text-foreground" : "text-foreground/80",
-                  )}
-                >
-                  {task.title}
-                </span>
-                <span className="rounded-md bg-foreground/8 px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-sm font-medium text-foreground">{task.title}</span>
+                <Badge size="sm" variant="outline">
                   <T>Standard</T>
+                </Badge>
+                <span className="text-xs text-muted-foreground">
+                  {projectName(envId, task.projectId)}
                 </span>
-                <span className="text-xs text-muted-foreground">{projectName(task.projectId)}</span>
+                {renderEnvironmentBadge(envId)}
                 {!task.enabled ? (
-                  <span className="rounded-md bg-foreground/8 px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
+                  <Badge size="sm" variant="outline">
                     <T>Paused</T>
-                  </span>
+                  </Badge>
                 ) : null}
               </div>
-              <div className="mt-1 line-clamp-1 text-xs text-muted-foreground">{task.prompt}</div>
+              <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">{task.prompt}</p>
             </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
               aria-label={gt`Run now`}
-              onClick={() => void handleRunNormal(task)}
-              className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+              onClick={() => void handleRunNormal(envId, task)}
             >
-              <PlayIcon className="size-3.5" />
-            </button>
-            <button
-              type="button"
+              <PlayIcon />
+            </Button>
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
               aria-label={gt`Edit`}
-              onClick={() => openEditNormal(task)}
-              className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+              onClick={() => openEditNormal(envId, task)}
             >
-              <PencilIcon className="size-3.5" />
-            </button>
-            <button
-              type="button"
+              <PencilIcon />
+            </Button>
+            <Button
+              size="icon-xs"
+              variant="ghost-destructive"
               aria-label={gt`Delete`}
-              onClick={() => void handleDeleteNormal(task)}
-              className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
+              onClick={() => void handleDeleteNormal(envId, task)}
             >
-              <Trash2Icon className="size-3.5" />
-            </button>
-            <div className="ml-1.5">
-              <SoftSwitch
+              <Trash2Icon />
+            </Button>
+            <div className="ms-1 flex items-center">
+              <Switch
+                size="sm"
                 checked={task.enabled}
-                ariaLabel={gt`Toggle ${{ title: task.title }}`}
-                onToggle={() => void handleToggleNormal(task)}
+                aria-label={gt`Toggle ${{ title: task.title }}`}
+                onCheckedChange={() => void handleToggleNormal(envId, task)}
               />
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pl-0 sm:pl-11">
+        <div className="flex flex-wrap items-center justify-between gap-2 ps-0 sm:ps-10">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-background/70 px-2 py-0.5 text-2xs font-medium text-foreground/90">
-              <Clock3Icon className="size-3 text-muted-foreground" />
-              {formatNormalSchedule(task)}
-            </span>
-            <span
-              className={cn(
-                "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-2xs font-medium text-foreground",
-                delivery && delivery.mode !== "thread" ? "bg-info/14" : "bg-foreground/6",
-              )}
+            <Badge size="sm" variant="outline">
+              <Clock3Icon />
+              <span>{formatNormalSchedule(task)}</span>
+            </Badge>
+            <Badge
+              size="sm"
+              variant={delivery && delivery.mode !== "thread" ? "info" : "secondary"}
             >
-              {delivery && delivery.mode !== "thread" ? (
-                <SendIcon className="size-3 text-info" />
-              ) : (
-                <InboxIcon className="size-3 text-muted-foreground" />
-              )}
-              {deliveryLabel}
-            </span>
+              {delivery && delivery.mode !== "thread" ? <SendIcon /> : <InboxIcon />}
+              <span>{deliveryLabel}</span>
+            </Badge>
             {delivery?.syncFeishu ? (
-              <span className="rounded-md bg-foreground/6 px-2 py-0.5 text-2xs text-muted-foreground">
+              <Badge size="sm" variant="secondary">
                 <T>Feishu sync</T>
-              </span>
+              </Badge>
             ) : null}
           </div>
 
@@ -996,14 +1216,14 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
       key: "bot",
       filter: { kind: "type", taskKind: "bot" },
       label: gt`Assistant`,
-      count: routines.length,
+      count: allBotItems.length,
       icon: "bot",
     },
     {
       key: "normal",
       filter: { kind: "type", taskKind: "normal" },
       label: gt`Standard`,
-      count: normalTasks.length,
+      count: allNormalItems.length,
       icon: "normal",
     },
   ];
@@ -1031,804 +1251,939 @@ function ScheduledTasksCenterContent(props: { readonly environmentId: Environmen
     },
   ];
 
+  const hasConnectedEnvironment = connectedEnvironments.length > 0;
+  const botScheduleLabels: Record<BotRoutineScheduleKind, string> = {
+    weekdays: gt`Weekdays`,
+    daily: gt`Every day`,
+    weekly: gt`Weekly`,
+    interval: gt`Interval`,
+    once: gt`One-time`,
+  };
+  const normalScheduleLabels: Record<UnifiedEditorDraft["normalScheduleKind"], string> = {
+    fixed_time: gt`Daily fixed time`,
+    interval: gt`Interval`,
+    once: gt`One-time`,
+    webhook: gt`Webhook`,
+  };
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-      {/* Desktop Left Filter Sidebar */}
-      <aside className="hidden w-56 shrink-0 flex-col border-r border-border/80 bg-muted/35 md:flex">
-        <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-border/70 px-4">
-          <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/14 text-primary">
-            <Clock3Icon className="size-4" />
-          </div>
-          <div className="min-w-0">
-            <div className="truncate text-sm font-semibold tracking-tight text-foreground">
-              <T>Scheduled tasks</T>
-            </div>
-            <div className="truncate text-2xs text-muted-foreground">
+    <SettingsPageContainer width="wide">
+      <SettingsSection
+        {...setting("scheduled-tasks")}
+        variant="plain"
+        headerAction={
+          <div className="-me-2 flex items-center gap-2">
+            <span className="hidden text-xs text-muted-foreground sm:inline">
               {gt`${{ count: activeCount }} active`}
-            </div>
+            </span>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              disabled={!hasConnectedEnvironment}
+              onClick={openNewTask}
+            >
+              <PlusIcon className="size-3.5" />
+              <T>New task</T>
+            </Button>
           </div>
-        </div>
-
-        <nav
-          aria-label={gt`Filter scheduled tasks`}
-          className="min-h-0 flex-1 space-y-5 overflow-y-auto px-2.5 py-3"
+        }
+      >
+        <SettingsGroup
+          divided={false}
+          data-testid="scheduled-tasks-page"
+          className="overflow-hidden md:grid md:min-h-[34rem] md:grid-cols-[14.5rem_minmax(0,1fr)]"
         >
-          <div className="space-y-0.5">
-            <div className="px-2.5 pb-1 text-2xs font-semibold tracking-wider text-muted-foreground/80 uppercase">
-              <T>Category</T>
-            </div>
-            {categoryItems.map((item) => {
-              const selected = draft === null && isSameFilter(filter, item.filter);
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => selectSidebarFilter(item.filter)}
-                  className={cn(
-                    "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors",
-                    selected
-                      ? "bg-accent text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:bg-foreground/6 hover:text-foreground",
-                  )}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    {item.icon === "all" ? (
-                      <LayoutGridIcon className="size-3.5 shrink-0" />
-                    ) : item.icon === "bot" ? (
-                      <BotIcon className="size-3.5 shrink-0" />
-                    ) : (
-                      <TerminalIcon className="size-3.5 shrink-0" />
-                    )}
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  <span className="shrink-0 text-2xs tabular-nums opacity-70">{item.count}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="space-y-0.5">
-            <div className="px-2.5 pb-1 text-2xs font-semibold tracking-wider text-muted-foreground/80 uppercase">
-              <T>Status</T>
-            </div>
-            {statusItems.map((item) => {
-              const selected = draft === null && isSameFilter(filter, item.filter);
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => selectSidebarFilter(item.filter)}
-                  className={cn(
-                    "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors",
-                    selected
-                      ? "bg-accent text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:bg-foreground/6 hover:text-foreground",
-                  )}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span
-                      className={cn(
-                        "size-2 shrink-0 rounded-full",
-                        item.enabled ? "bg-success" : "bg-muted-foreground/60",
-                      )}
-                    />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  <span className="shrink-0 text-2xs tabular-nums opacity-70">{item.count}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {assistants.length > 0 ? (
-            <div className="space-y-0.5">
-              <div className="px-2.5 pb-1 text-2xs font-semibold tracking-wider text-muted-foreground/80 uppercase">
-                <T>By assistant</T>
-              </div>
-              {assistants.map((assistant) => {
-                const nextFilter: SidebarFilter = { kind: "assistant", assistantId: assistant.id };
-                const selected = draft === null && isSameFilter(filter, nextFilter);
-                const count = assistantTaskCount(assistant.id);
-                return (
-                  <button
-                    key={assistant.id}
-                    type="button"
-                    onClick={() => selectSidebarFilter(nextFilter)}
-                    className={cn(
-                      "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors",
-                      selected
-                        ? "bg-accent text-foreground shadow-2xs"
-                        : "text-muted-foreground hover:bg-foreground/6 hover:text-foreground",
-                    )}
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <BotIcon className="size-3.5 shrink-0" />
-                      <span className="truncate">{assistant.name}</span>
-                    </span>
-                    <span className="shrink-0 text-2xs tabular-nums opacity-70">{count}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
-
-          {channels.length > 0 ? (
-            <div className="space-y-0.5">
-              <div className="px-2.5 pb-1 text-2xs font-semibold tracking-wider text-muted-foreground/80 uppercase">
-                <T>By channel</T>
-              </div>
-              {channels.map((channel) => {
-                const nextFilter: SidebarFilter = { kind: "channel", channelId: channel.id };
-                const selected = draft === null && isSameFilter(filter, nextFilter);
-                const count = channelTaskCount(channel.id);
-                return (
-                  <button
-                    key={channel.id}
-                    type="button"
-                    onClick={() => selectSidebarFilter(nextFilter)}
-                    className={cn(
-                      "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors",
-                      selected
-                        ? "bg-accent text-foreground shadow-2xs"
-                        : "text-muted-foreground hover:bg-foreground/6 hover:text-foreground",
-                    )}
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <HashIcon className="size-3.5 shrink-0" />
-                      <span className="truncate">{channel.name}</span>
-                    </span>
-                    <span className="shrink-0 text-2xs tabular-nums opacity-70">{count}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
-        </nav>
-      </aside>
-
-      {/* Right Main Pane */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-        {/* Top Bar */}
-        <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border/80 px-4 md:px-5">
-          {draft === null ? (
-            <>
-              <div className="flex min-w-0 items-center gap-2">
-                <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/14 text-primary md:hidden">
-                  <Clock3Icon className="size-4" />
+          {/* Desktop Left Filter Sidebar */}
+          <aside className="hidden flex-col border-r border-border/60 bg-muted/10 md:flex">
+            <nav
+              aria-label={gt`Filter scheduled tasks`}
+              className="min-h-0 flex-1 space-y-5 overflow-y-auto px-2.5 py-3.5"
+            >
+              <div className="space-y-0.5">
+                <div className="px-2.5 pb-1 text-2xs font-medium text-muted-foreground">
+                  <T>Category</T>
                 </div>
-                <h2 className="truncate text-sm font-semibold tracking-tight text-foreground">
-                  {activeFilterTitle}
-                </h2>
-                <span className="rounded-md bg-muted px-1.5 py-0.5 text-2xs font-medium text-muted-foreground tabular-nums">
-                  {visibleItems.length}
-                </span>
-              </div>
-
-              <div className="flex shrink-0 items-center gap-2">
-                <div className="relative hidden w-44 sm:block lg:w-56">
-                  <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <input
-                    type="text"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder={gt`Search tasks, assistants, channels...`}
-                    className="h-8 w-full rounded-lg border border-border/75 bg-muted/45 pr-7 pl-8 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-ring focus:bg-background"
-                  />
-                  {query ? (
+                {categoryItems.map((item) => {
+                  const selected = draft === null && isSameFilter(filter, item.filter);
+                  return (
                     <button
+                      key={item.key}
                       type="button"
-                      aria-label={gt`Clear search`}
-                      onClick={() => setQuery("")}
-                      className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
+                      onClick={() => selectSidebarFilter(item.filter)}
+                      className={cn(
+                        "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors",
+                        selected
+                          ? "bg-accent/70 text-foreground"
+                          : "text-muted-foreground hover:bg-muted/35 hover:text-foreground",
+                      )}
                     >
-                      <XIcon className="size-3" />
+                      <span className="flex min-w-0 items-center gap-2">
+                        {item.icon === "all" ? (
+                          <LayoutGridIcon className="size-3.5 shrink-0" />
+                        ) : item.icon === "bot" ? (
+                          <BotIcon className="size-3.5 shrink-0" />
+                        ) : (
+                          <TerminalIcon className="size-3.5 shrink-0" />
+                        )}
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      <span className="shrink-0 text-2xs tabular-nums opacity-70">
+                        {item.count}
+                      </span>
                     </button>
-                  ) : null}
-                </div>
+                  );
+                })}
+              </div>
 
-                <button
-                  type="button"
-                  onClick={openNewTask}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground shadow-xs transition-opacity hover:opacity-90 active:scale-98"
-                >
-                  <PlusIcon className="size-3.5" strokeWidth={2.3} />
-                  <span>
-                    <T>New task</T>
-                  </span>
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="flex min-w-0 items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setDraft(null)}
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-foreground/6 py-1 pr-2.5 pl-1.5 text-xs font-medium text-foreground transition-colors hover:bg-foreground/12"
-                >
-                  <ChevronLeftIcon className="size-3.5" />
-                  <span>
-                    <T>Back</T>
-                  </span>
-                </button>
-                <span className="truncate text-sm font-semibold text-foreground">
-                  {draft.existingBotRoutine || draft.existingNormalTask ? (
-                    <T>Edit scheduled task</T>
-                  ) : (
-                    <T>New scheduled task</T>
-                  )}
-                </span>
-              </div>
-            </>
-          )}
-        </div>
-
-        {/* Mobile Filter & Search Strip */}
-        {draft === null ? (
-          <div className="flex shrink-0 flex-col gap-2 border-b border-border/70 bg-muted/20 px-4 py-2.5 md:hidden">
-            <div className="relative sm:hidden">
-              <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={gt`Search tasks, assistants, channels...`}
-                className="h-8 w-full rounded-lg border border-border/75 bg-background pr-7 pl-8 text-xs text-foreground outline-none focus:border-ring"
-              />
-            </div>
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-              {categoryItems.map((item) => {
-                const selected = isSameFilter(filter, item.filter);
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => setFilter(item.filter)}
-                    className={cn(
-                      "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
-                      selected
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-muted text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <span>{item.label}</span>
-                    <span className="text-2xs tabular-nums opacity-75">{item.count}</span>
-                  </button>
-                );
-              })}
-              {assistants.map((assistant) => {
-                const nextFilter: SidebarFilter = { kind: "assistant", assistantId: assistant.id };
-                const selected = isSameFilter(filter, nextFilter);
-                return (
-                  <button
-                    key={assistant.id}
-                    type="button"
-                    onClick={() => setFilter(nextFilter)}
-                    className={cn(
-                      "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
-                      selected
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-muted text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <BotIcon className="size-3" />
-                    <span>{assistant.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ) : null}
-
-        {draft === null ? (
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 md:px-5">
-            {!connected ? (
-              <div className="flex h-full min-h-48 items-center justify-center rounded-xl border border-border/60 bg-muted/25 p-6 text-center text-xs text-muted-foreground">
-                <T>Connecting to environment…</T>
-              </div>
-            ) : visibleItems.length === 0 ? (
-              <div className="flex h-full min-h-56 flex-col items-center justify-center gap-2.5 px-6 text-center">
-                <div className="flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-                  <Clock3Icon className="size-5" />
+              <div className="space-y-0.5">
+                <div className="px-2.5 pb-1 text-2xs font-medium text-muted-foreground">
+                  <T>Status</T>
                 </div>
-                <div className="text-sm font-medium text-foreground">
-                  {hasActiveFilterOrQuery ? (
-                    <T>No matching tasks</T>
-                  ) : (
-                    <T>No scheduled tasks yet</T>
-                  )}
-                </div>
-                <div className="max-w-xs text-xs text-muted-foreground">
-                  {hasActiveFilterOrQuery ? (
-                    <T>Try adjusting your search or selected filter.</T>
-                  ) : (
-                    <T>
-                      Create a standard or assistant scheduled task and route its results to any
-                      assistant or channel.
-                    </T>
-                  )}
-                </div>
-                {hasActiveFilterOrQuery ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFilter({ kind: "all" });
-                      setQuery("");
-                    }}
-                    className="mt-1 inline-flex h-8 cursor-pointer items-center rounded-lg border border-border bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent"
-                  >
-                    <T>Clear filters</T>
-                  </button>
-                ) : null}
-              </div>
-            ) : showStatusGroups ? (
-              <div className="space-y-5">
-                <section className="space-y-2.5">
-                  <div className="flex items-center gap-2 px-0.5 text-xs font-medium text-muted-foreground">
-                    <span className="size-1.5 rounded-full bg-success" />
-                    <span>{gt`Active · ${{ count: activeItems.length }}`}</span>
-                  </div>
-                  <div className="space-y-2">{activeItems.map(renderTaskCard)}</div>
-                </section>
-                <section className="space-y-2.5">
-                  <div className="flex items-center gap-2 px-0.5 text-xs font-medium text-muted-foreground">
-                    <span className="size-1.5 rounded-full bg-muted-foreground/60" />
-                    <span>{gt`Paused · ${{ count: pausedItems.length }}`}</span>
-                  </div>
-                  <div className="space-y-2">{pausedItems.map(renderTaskCard)}</div>
-                </section>
-              </div>
-            ) : (
-              <div className="space-y-2">{visibleItems.map(renderTaskCard)}</div>
-            )}
-          </div>
-        ) : (
-          <>
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 md:px-5">
-              {!draft.existingBotRoutine && !draft.existingNormalTask ? (
-                <div className="space-y-1.5">
-                  <div className="text-xs font-semibold text-foreground">
-                    <T>Task type</T>
-                  </div>
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {statusItems.map((item) => {
+                  const selected = draft === null && isSameFilter(filter, item.filter);
+                  return (
                     <button
+                      key={item.key}
                       type="button"
-                      onClick={() =>
-                        setDraft({
-                          ...draft,
-                          kind: "bot",
-                          deliveryMode:
-                            draft.deliveryMode === "thread" ? "assistant" : draft.deliveryMode,
-                          quiet: true,
-                        })
-                      }
+                      onClick={() => selectSidebarFilter(item.filter)}
                       className={cn(
-                        "flex cursor-pointer flex-col gap-1 rounded-xl border p-3 text-left transition-colors",
-                        draft.kind === "bot"
-                          ? "border-primary bg-primary/10"
-                          : "border-border/80 bg-card hover:bg-accent/30",
+                        "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors",
+                        selected
+                          ? "bg-accent/70 text-foreground"
+                          : "text-muted-foreground hover:bg-muted/35 hover:text-foreground",
                       )}
                     >
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                        <BotIcon className="size-4 text-primary" />
-                        <span>
-                          <T>Assistant scheduled task</T>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span
+                          className={cn(
+                            "size-2 shrink-0 rounded-full",
+                            item.enabled ? "bg-success" : "bg-muted-foreground/60",
+                          )}
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      <span className="shrink-0 text-2xs tabular-nums opacity-70">
+                        {item.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {allAssistants.length > 0 ? (
+                <div className="space-y-0.5">
+                  <div className="px-2.5 pb-1 text-2xs font-medium text-muted-foreground">
+                    <T>By assistant</T>
+                  </div>
+                  {allAssistants.map(({ environmentId: envId, assistant }) => {
+                    const nextFilter: SidebarFilter = {
+                      kind: "assistant",
+                      environmentId: envId,
+                      assistantId: assistant.id,
+                    };
+                    const selected = draft === null && isSameFilter(filter, nextFilter);
+                    const count = assistantTaskCount(envId, assistant.id);
+                    return (
+                      <button
+                        key={`${envId}:${assistant.id}`}
+                        type="button"
+                        onClick={() => selectSidebarFilter(nextFilter)}
+                        className={cn(
+                          "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors",
+                          selected
+                            ? "bg-accent/70 text-foreground"
+                            : "text-muted-foreground hover:bg-muted/35 hover:text-foreground",
+                        )}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <BotIcon className="size-3.5 shrink-0" />
+                          <span className="truncate">{assistant.name}</span>
                         </span>
-                      </div>
-                      <div className="text-2xs text-muted-foreground">
-                        <T>Runs with an assistant, memory, and proactive reporting</T>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDraft({
-                          ...draft,
-                          kind: "normal",
-                          quiet: false,
-                        })
-                      }
-                      className={cn(
-                        "flex cursor-pointer flex-col gap-1 rounded-xl border p-3 text-left transition-colors",
-                        draft.kind === "normal"
-                          ? "border-primary bg-primary/10"
-                          : "border-border/80 bg-card hover:bg-accent/30",
-                      )}
-                    >
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                        <TerminalIcon className="size-4 text-muted-foreground" />
-                        <span>
-                          <T>Standard scheduled task</T>
-                        </span>
-                      </div>
-                      <div className="text-2xs text-muted-foreground">
-                        <T>Runs a coding thread in a workspace project or via webhook</T>
-                      </div>
-                    </button>
-                  </div>
+                        <span className="shrink-0 text-2xs tabular-nums opacity-70">{count}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               ) : null}
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-foreground" htmlFor="st-name">
-                    <T>Task name</T>
-                  </label>
-                  <input
-                    id="st-name"
-                    value={draft.name}
-                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                    placeholder={gt`e.g. Morning project briefing`}
-                    className="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs text-foreground outline-none focus:border-primary"
-                  />
+              {allChannels.length > 0 ? (
+                <div className="space-y-0.5">
+                  <div className="px-2.5 pb-1 text-2xs font-medium text-muted-foreground">
+                    <T>By channel</T>
+                  </div>
+                  {allChannels.map(({ environmentId: envId, channel }) => {
+                    const nextFilter: SidebarFilter = {
+                      kind: "channel",
+                      environmentId: envId,
+                      channelId: channel.id,
+                    };
+                    const selected = draft === null && isSameFilter(filter, nextFilter);
+                    const count = channelTaskCount(envId, channel.id);
+                    return (
+                      <button
+                        key={`${envId}:${channel.id}`}
+                        type="button"
+                        onClick={() => selectSidebarFilter(nextFilter)}
+                        className={cn(
+                          "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors",
+                          selected
+                            ? "bg-accent/70 text-foreground"
+                            : "text-muted-foreground hover:bg-muted/35 hover:text-foreground",
+                        )}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <HashIcon className="size-3.5 shrink-0" />
+                          <span className="truncate">{channel.name}</span>
+                        </span>
+                        <span className="shrink-0 text-2xs tabular-nums opacity-70">{count}</span>
+                      </button>
+                    );
+                  })}
                 </div>
+              ) : null}
+            </nav>
+          </aside>
 
-                {draft.kind === "bot" ? (
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-foreground" htmlFor="st-assistant">
-                      <T>Assistant</T>
-                    </label>
-                    <select
-                      id="st-assistant"
-                      value={draft.assistantId}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          assistantId: e.target.value,
-                          deliveryAssistantId: e.target.value,
-                        })
-                      }
-                      className="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs text-foreground outline-none focus:border-primary"
-                    >
-                      {assistants.length === 0 ? (
-                        <option value="">{gt`No assistants available`}</option>
-                      ) : (
-                        assistants.map((assistant) => (
-                          <option key={assistant.id} value={assistant.id}>
-                            {assistant.name}
-                          </option>
-                        ))
-                      )}
-                    </select>
+          {/* Right Main Pane */}
+          <div className="flex min-h-0 min-w-0 flex-col">
+            {/* Top Bar inside Card */}
+            <div className="flex min-h-12 shrink-0 items-center justify-between gap-3 border-b border-border/50 px-4 py-2.5">
+              {draft === null ? (
+                <>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <h3 className="truncate text-sm font-medium text-foreground">
+                      {activeFilterTitle}
+                    </h3>
+                    <Badge size="sm" variant="secondary">
+                      {visibleItems.length}
+                    </Badge>
+                  </div>
+
+                  <div className="hidden w-48 shrink-0 sm:block lg:w-56">
+                    <InputGroup>
+                      <InputGroupAddon align="inline-start">
+                        <SearchIcon className="size-3.5 text-muted-foreground" />
+                      </InputGroupAddon>
+                      <InputGroupInput
+                        size="sm"
+                        type="text"
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                        placeholder={gt`Search tasks, assistants, channels...`}
+                      />
+                      {query ? (
+                        <InputGroupAddon align="inline-end">
+                          <Button
+                            size="icon-micro"
+                            variant="ghost-muted"
+                            aria-label={gt`Clear search`}
+                            onClick={() => setQuery("")}
+                          >
+                            <XIcon />
+                          </Button>
+                        </InputGroupAddon>
+                      ) : null}
+                    </InputGroup>
+                  </div>
+                </>
+              ) : (
+                <div className="flex min-w-0 items-center gap-2">
+                  <Button size="xs" variant="ghost-muted" onClick={() => setDraft(null)}>
+                    <ChevronLeftIcon className="size-3.5" />
+                    <T>Back</T>
+                  </Button>
+                  <span className="truncate text-sm font-medium text-foreground">
+                    {draft.existingBotRoutine || draft.existingNormalTask ? (
+                      <T>Edit scheduled task</T>
+                    ) : (
+                      <T>New scheduled task</T>
+                    )}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Mobile Filter & Search Strip */}
+            {draft === null ? (
+              <div className="flex shrink-0 flex-col gap-2 border-b border-border/50 bg-muted/10 px-4 py-2.5 md:hidden">
+                <div className="sm:hidden">
+                  <InputGroup>
+                    <InputGroupAddon align="inline-start">
+                      <SearchIcon className="size-3.5 text-muted-foreground" />
+                    </InputGroupAddon>
+                    <InputGroupInput
+                      size="sm"
+                      type="text"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder={gt`Search tasks, assistants, channels...`}
+                    />
+                  </InputGroup>
+                </div>
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  {categoryItems.map((item) => {
+                    const selected = isSameFilter(filter, item.filter);
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => setFilter(item.filter)}
+                        className={cn(
+                          "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
+                          selected
+                            ? "bg-accent text-foreground"
+                            : "bg-muted/50 text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <span>{item.label}</span>
+                        <span className="text-2xs tabular-nums opacity-75">{item.count}</span>
+                      </button>
+                    );
+                  })}
+                  {allAssistants.map(({ environmentId: envId, assistant }) => {
+                    const nextFilter: SidebarFilter = {
+                      kind: "assistant",
+                      environmentId: envId,
+                      assistantId: assistant.id,
+                    };
+                    const selected = isSameFilter(filter, nextFilter);
+                    return (
+                      <button
+                        key={`${envId}:${assistant.id}`}
+                        type="button"
+                        onClick={() => setFilter(nextFilter)}
+                        className={cn(
+                          "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
+                          selected
+                            ? "bg-accent text-foreground"
+                            : "bg-muted/50 text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <BotIcon className="size-3" />
+                        <span>{assistant.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            {draft === null ? (
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {!hasConnectedEnvironment ? (
+                  <div className="flex min-h-56 items-center justify-center p-6 text-center text-sm text-muted-foreground">
+                    <T>Connecting to environment…</T>
+                  </div>
+                ) : visibleItems.length === 0 ? (
+                  <div className="flex min-h-64 items-center justify-center p-6">
+                    <Empty>
+                      <EmptyHeader>
+                        <EmptyMedia variant="icon">
+                          <Clock3Icon />
+                        </EmptyMedia>
+                        <EmptyTitle>
+                          {hasActiveFilterOrQuery ? (
+                            <T>No matching tasks</T>
+                          ) : (
+                            <T>No scheduled tasks yet</T>
+                          )}
+                        </EmptyTitle>
+                        <EmptyDescription>
+                          {hasActiveFilterOrQuery ? (
+                            <T>Try adjusting your search or selected filter.</T>
+                          ) : (
+                            <T>
+                              Create a standard or assistant scheduled task and route its results to
+                              any assistant or channel.
+                            </T>
+                          )}
+                        </EmptyDescription>
+                      </EmptyHeader>
+                      {hasActiveFilterOrQuery ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setFilter({ kind: "all" });
+                            setQuery("");
+                          }}
+                        >
+                          <T>Clear filters</T>
+                        </Button>
+                      ) : null}
+                    </Empty>
+                  </div>
+                ) : showStatusGroups ? (
+                  <div className="divide-y divide-border/50">
+                    <div>
+                      <div className="flex items-center gap-2 border-b border-border/40 bg-muted/15 px-4 py-2 text-xs font-medium text-muted-foreground">
+                        <span className="size-1.5 rounded-full bg-success" />
+                        <span>{gt`Active · ${{ count: activeItems.length }}`}</span>
+                      </div>
+                      <div className="divide-y divide-border/50">
+                        {activeItems.map(renderTaskRow)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 border-b border-border/40 bg-muted/15 px-4 py-2 text-xs font-medium text-muted-foreground">
+                        <span className="size-1.5 rounded-full bg-muted-foreground/60" />
+                        <span>{gt`Paused · ${{ count: pausedItems.length }}`}</span>
+                      </div>
+                      <div className="divide-y divide-border/50">
+                        {pausedItems.map(renderTaskRow)}
+                      </div>
+                    </div>
                   </div>
                 ) : (
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-foreground" htmlFor="st-project">
-                      <T>Project</T>
-                    </label>
-                    <select
-                      id="st-project"
-                      value={draft.projectId}
-                      onChange={(e) => setDraft({ ...draft, projectId: e.target.value })}
-                      className="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs text-foreground outline-none focus:border-primary"
-                    >
-                      {projects.length === 0 ? (
-                        <option value="">{gt`No projects available`}</option>
-                      ) : (
-                        projects.map((project) => (
-                          <option key={project.id} value={project.id}>
-                            {project.title}
-                          </option>
-                        ))
-                      )}
-                    </select>
-                  </div>
+                  <div className="divide-y divide-border/50">{visibleItems.map(renderTaskRow)}</div>
                 )}
               </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-foreground" htmlFor="st-freq">
-                    <T>Schedule</T>
-                  </label>
-                  {draft.kind === "bot" ? (
-                    <select
-                      id="st-freq"
-                      value={draft.botScheduleKind}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          botScheduleKind: e.target.value as BotRoutineScheduleKind,
-                        })
-                      }
-                      className="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs text-foreground outline-none focus:border-primary"
-                    >
-                      <option value="weekdays">{gt`Weekdays`}</option>
-                      <option value="daily">{gt`Every day`}</option>
-                      <option value="weekly">{gt`Weekly`}</option>
-                      <option value="interval">{gt`Interval`}</option>
-                      <option value="once">{gt`One-time`}</option>
-                    </select>
-                  ) : (
-                    <select
-                      id="st-freq"
-                      value={draft.normalScheduleKind}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          normalScheduleKind: e.target
-                            .value as UnifiedEditorDraft["normalScheduleKind"],
-                        })
-                      }
-                      className="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs text-foreground outline-none focus:border-primary"
-                    >
-                      <option value="fixed_time">{gt`Daily fixed time`}</option>
-                      <option value="interval">{gt`Interval`}</option>
-                      <option value="once">{gt`One-time`}</option>
-                      <option value="webhook">{gt`Webhook`}</option>
-                    </select>
-                  )}
-                </div>
-
-                <div className="space-y-1.5">
-                  {(draft.kind === "bot" && draft.botScheduleKind === "interval") ||
-                  (draft.kind === "normal" && draft.normalScheduleKind === "interval") ? (
-                    <>
-                      <label
-                        className="text-xs font-semibold text-foreground"
-                        htmlFor="st-interval"
-                      >
-                        <T>Interval (minutes)</T>
-                      </label>
-                      <input
-                        id="st-interval"
-                        type="number"
-                        min={1}
-                        value={draft.intervalMinutes}
-                        onChange={(e) => setDraft({ ...draft, intervalMinutes: e.target.value })}
-                        className="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs text-foreground outline-none focus:border-primary"
-                      />
-                    </>
-                  ) : (draft.kind === "bot" && draft.botScheduleKind === "once") ||
-                    (draft.kind === "normal" && draft.normalScheduleKind === "once") ? (
-                    <>
-                      <label className="text-xs font-semibold text-foreground" htmlFor="st-runat">
-                        <T>Run at</T>
-                      </label>
-                      <input
-                        id="st-runat"
-                        type="datetime-local"
-                        value={draft.runAtLocal}
-                        onChange={(e) => setDraft({ ...draft, runAtLocal: e.target.value })}
-                        className="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs text-foreground outline-none focus:border-primary"
-                      />
-                    </>
-                  ) : draft.kind === "normal" && draft.normalScheduleKind === "webhook" ? (
-                    <>
-                      <div className="text-xs font-semibold text-foreground">
-                        <T>Trigger</T>
+            ) : (
+              <>
+                <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+                  {!draft.existingBotRoutine && !draft.existingNormalTask ? (
+                    <div className="space-y-1.5">
+                      <Label>
+                        <T>Task type</T>
+                      </Label>
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraft({
+                              ...draft,
+                              kind: "bot",
+                              deliveryMode:
+                                draft.deliveryMode === "thread" ? "assistant" : draft.deliveryMode,
+                              quiet: true,
+                            })
+                          }
+                          className={cn(
+                            "flex cursor-pointer flex-col gap-1 rounded-lg border p-3 text-left transition-colors",
+                            draft.kind === "bot"
+                              ? "border-ring bg-accent/50"
+                              : "border-border/60 bg-background/40 hover:bg-muted/25",
+                          )}
+                        >
+                          <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                            <BotIcon className="size-4 text-primary" />
+                            <span>
+                              <T>Assistant scheduled task</T>
+                            </span>
+                          </div>
+                          <div className="text-2xs text-muted-foreground">
+                            <T>Runs with an assistant, memory, and proactive reporting</T>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraft({
+                              ...draft,
+                              kind: "normal",
+                              quiet: false,
+                            })
+                          }
+                          className={cn(
+                            "flex cursor-pointer flex-col gap-1 rounded-lg border p-3 text-left transition-colors",
+                            draft.kind === "normal"
+                              ? "border-ring bg-accent/50"
+                              : "border-border/60 bg-background/40 hover:bg-muted/25",
+                          )}
+                        >
+                          <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                            <TerminalIcon className="size-4 text-muted-foreground" />
+                            <span>
+                              <T>Standard scheduled task</T>
+                            </span>
+                          </div>
+                          <div className="text-2xs text-muted-foreground">
+                            <T>Runs a coding thread in a workspace project or via webhook</T>
+                          </div>
+                        </button>
                       </div>
-                      <div className="flex h-9 items-center rounded-lg border border-border/60 bg-muted/40 px-3 text-xs text-muted-foreground">
-                        <T>Webhook URL is generated after saving</T>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <label className="text-xs font-semibold text-foreground" htmlFor="st-time">
-                        <T>Time</T>
-                      </label>
-                      <div className="flex gap-2">
-                        {draft.kind === "bot" && draft.botScheduleKind === "weekly" ? (
-                          <select
-                            aria-label={gt`Weekday`}
-                            value={draft.weekday}
-                            onChange={(e) =>
-                              setDraft({ ...draft, weekday: Number(e.target.value) })
-                            }
-                            className="h-9 w-24 rounded-lg border border-border bg-card px-2.5 text-xs text-foreground outline-none focus:border-primary"
-                          >
-                            {weekdayLabels.map((label, idx) => (
-                              <option key={label} value={idx}>
-                                {label}
-                              </option>
+                    </div>
+                  ) : null}
+
+                  {connectedEnvironments.length > 1 ? (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="st-environment">
+                        <T>Environment</T>
+                      </Label>
+                      {draft.existingBotRoutine || draft.existingNormalTask ? (
+                        <div className="flex h-8 items-center gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 text-xs text-muted-foreground">
+                          <EnvironmentMachineIcon
+                            aria-hidden
+                            kind={resolveEnvironmentMachineKind(
+                              environmentById(draft.environmentId)?.serverConfig ?? null,
+                            )}
+                            className="size-3.5 shrink-0"
+                          />
+                          <span>{environmentLabel(draft.environmentId)}</span>
+                        </div>
+                      ) : (
+                        <Select
+                          value={draft.environmentId}
+                          onValueChange={(value) => {
+                            if (value) changeDraftEnvironment(value as EnvironmentId);
+                          }}
+                        >
+                          <div className="grid grid-cols-1">
+                            <SelectTrigger id="st-environment" size="sm">
+                              <SelectValue>{environmentLabel(draft.environmentId)}</SelectValue>
+                            </SelectTrigger>
+                          </div>
+                          <SelectPopup>
+                            {connectedEnvironments.map((env) => (
+                              <SelectItem key={env.environmentId} value={env.environmentId}>
+                                {environmentLabel(env.environmentId)}
+                              </SelectItem>
                             ))}
-                          </select>
-                        ) : null}
-                        <input
-                          id="st-time"
-                          type="time"
-                          value={draft.timeOfDay}
-                          onChange={(e) => setDraft({ ...draft, timeOfDay: e.target.value })}
-                          className="h-9 flex-1 rounded-lg border border-border bg-card px-3 text-xs text-foreground outline-none focus:border-primary"
+                          </SelectPopup>
+                        </Select>
+                      )}
+                    </div>
+                  ) : null}
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="st-name">
+                        <T>Task name</T>
+                      </Label>
+                      <Input
+                        id="st-name"
+                        size="sm"
+                        value={draft.name}
+                        onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                        placeholder={gt`e.g. Morning project briefing`}
+                      />
+                    </div>
+
+                    {draft.kind === "bot" ? (
+                      <div className="space-y-1.5">
+                        <Label htmlFor="st-assistant">
+                          <T>Assistant</T>
+                        </Label>
+                        <Select
+                          value={draft.assistantId}
+                          disabled={editorAssistants.length === 0}
+                          onValueChange={(value) => {
+                            if (typeof value === "string") {
+                              setDraft({
+                                ...draft,
+                                assistantId: value,
+                                deliveryAssistantId: value,
+                              });
+                            }
+                          }}
+                        >
+                          <div className="grid grid-cols-1">
+                            <SelectTrigger id="st-assistant" size="sm">
+                              <SelectValue>
+                                {editorAssistants.length === 0
+                                  ? gt`No assistants available`
+                                  : assistantName(draft.environmentId, draft.assistantId)}
+                              </SelectValue>
+                            </SelectTrigger>
+                          </div>
+                          <SelectPopup>
+                            {editorAssistants.map((assistant) => (
+                              <SelectItem key={assistant.id} value={assistant.id}>
+                                {assistant.name}
+                              </SelectItem>
+                            ))}
+                          </SelectPopup>
+                        </Select>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <Label htmlFor="st-project">
+                          <T>Project</T>
+                        </Label>
+                        <Select
+                          value={draft.projectId}
+                          disabled={editorProjects.length === 0}
+                          onValueChange={(value) => {
+                            if (typeof value === "string") {
+                              setDraft({ ...draft, projectId: value });
+                            }
+                          }}
+                        >
+                          <div className="grid grid-cols-1">
+                            <SelectTrigger id="st-project" size="sm">
+                              <SelectValue>
+                                {editorProjects.length === 0
+                                  ? gt`No projects available`
+                                  : (editorProjects.find((p) => p.id === draft.projectId)?.title ??
+                                    gt`Workspace`)}
+                              </SelectValue>
+                            </SelectTrigger>
+                          </div>
+                          <SelectPopup>
+                            {editorProjects.map((project) => (
+                              <SelectItem key={project.id} value={project.id}>
+                                {project.title}
+                              </SelectItem>
+                            ))}
+                          </SelectPopup>
+                        </Select>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="st-freq">
+                        <T>Schedule</T>
+                      </Label>
+                      {draft.kind === "bot" ? (
+                        <Select
+                          value={draft.botScheduleKind}
+                          onValueChange={(value) => {
+                            if (value) {
+                              setDraft({
+                                ...draft,
+                                botScheduleKind: value as BotRoutineScheduleKind,
+                              });
+                            }
+                          }}
+                        >
+                          <div className="grid grid-cols-1">
+                            <SelectTrigger id="st-freq" size="sm">
+                              <SelectValue>{botScheduleLabels[draft.botScheduleKind]}</SelectValue>
+                            </SelectTrigger>
+                          </div>
+                          <SelectPopup>
+                            {(["weekdays", "daily", "weekly", "interval", "once"] as const).map(
+                              (kind) => (
+                                <SelectItem key={kind} value={kind}>
+                                  {botScheduleLabels[kind]}
+                                </SelectItem>
+                              ),
+                            )}
+                          </SelectPopup>
+                        </Select>
+                      ) : (
+                        <Select
+                          value={draft.normalScheduleKind}
+                          onValueChange={(value) => {
+                            if (value) {
+                              setDraft({
+                                ...draft,
+                                normalScheduleKind:
+                                  value as UnifiedEditorDraft["normalScheduleKind"],
+                              });
+                            }
+                          }}
+                        >
+                          <div className="grid grid-cols-1">
+                            <SelectTrigger id="st-freq" size="sm">
+                              <SelectValue>
+                                {normalScheduleLabels[draft.normalScheduleKind]}
+                              </SelectValue>
+                            </SelectTrigger>
+                          </div>
+                          <SelectPopup>
+                            {(["fixed_time", "interval", "once", "webhook"] as const).map(
+                              (kind) => (
+                                <SelectItem key={kind} value={kind}>
+                                  {normalScheduleLabels[kind]}
+                                </SelectItem>
+                              ),
+                            )}
+                          </SelectPopup>
+                        </Select>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {(draft.kind === "bot" && draft.botScheduleKind === "interval") ||
+                      (draft.kind === "normal" && draft.normalScheduleKind === "interval") ? (
+                        <>
+                          <Label htmlFor="st-interval">
+                            <T>Interval (minutes)</T>
+                          </Label>
+                          <Input
+                            id="st-interval"
+                            size="sm"
+                            type="number"
+                            min={1}
+                            value={draft.intervalMinutes}
+                            onChange={(e) =>
+                              setDraft({ ...draft, intervalMinutes: e.target.value })
+                            }
+                          />
+                        </>
+                      ) : (draft.kind === "bot" && draft.botScheduleKind === "once") ||
+                        (draft.kind === "normal" && draft.normalScheduleKind === "once") ? (
+                        <>
+                          <Label htmlFor="st-runat">
+                            <T>Run at</T>
+                          </Label>
+                          <Input
+                            id="st-runat"
+                            size="sm"
+                            type="datetime-local"
+                            value={draft.runAtLocal}
+                            onChange={(e) => setDraft({ ...draft, runAtLocal: e.target.value })}
+                          />
+                        </>
+                      ) : draft.kind === "normal" && draft.normalScheduleKind === "webhook" ? (
+                        <>
+                          <Label>
+                            <T>Trigger</T>
+                          </Label>
+                          <div className="flex h-7.5 items-center rounded-lg border border-border/60 bg-muted/20 px-3 text-xs text-muted-foreground">
+                            <T>Webhook URL is generated after saving</T>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <Label htmlFor="st-time">
+                            <T>Time</T>
+                          </Label>
+                          <div className="flex gap-2">
+                            {draft.kind === "bot" && draft.botScheduleKind === "weekly" ? (
+                              <Select
+                                value={String(draft.weekday)}
+                                onValueChange={(value) => {
+                                  if (value !== null) {
+                                    setDraft({ ...draft, weekday: Number(value) });
+                                  }
+                                }}
+                              >
+                                <div className="grid w-24 shrink-0 grid-cols-1">
+                                  <SelectTrigger aria-label={gt`Weekday`} size="sm">
+                                    <SelectValue>
+                                      {weekdayLabels[draft.weekday] ?? weekdayLabels[1]}
+                                    </SelectValue>
+                                  </SelectTrigger>
+                                </div>
+                                <SelectPopup>
+                                  {weekdayLabels.map((label, idx) => (
+                                    <SelectItem key={label} value={String(idx)}>
+                                      {label}
+                                    </SelectItem>
+                                  ))}
+                                </SelectPopup>
+                              </Select>
+                            ) : null}
+                            <div className="min-w-0 flex-1">
+                              <Input
+                                id="st-time"
+                                size="sm"
+                                type="time"
+                                value={draft.timeOfDay}
+                                onChange={(e) => setDraft({ ...draft, timeOfDay: e.target.value })}
+                              />
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="st-prompt">
+                      <T>Prompt</T>
+                    </Label>
+                    <Textarea
+                      id="st-prompt"
+                      size="sm"
+                      value={draft.prompt}
+                      onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
+                      rows={4}
+                      placeholder={gt`Describe what to check, summarize, or run when triggered...`}
+                    />
+                  </div>
+
+                  <div className="space-y-3 rounded-lg border border-border/60 bg-muted/15 p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-foreground">
+                        <T>Send result to</T>
+                      </span>
+                      <span className="text-2xs text-muted-foreground">
+                        <T>Route output to an assistant or channel</T>
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDraft({ ...draft, deliveryMode: "assistant" })}
+                        className={cn(
+                          "inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors",
+                          draft.deliveryMode === "assistant"
+                            ? "border-ring bg-accent/60 text-foreground"
+                            : "border-border/60 bg-background/50 text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <MessageSquareIcon className="size-3.5" />
+                        <span>
+                          <T>Assistant DM</T>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDraft({ ...draft, deliveryMode: "channel" })}
+                        className={cn(
+                          "inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors",
+                          draft.deliveryMode === "channel"
+                            ? "border-ring bg-accent/60 text-foreground"
+                            : "border-border/60 bg-background/50 text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <HashIcon className="size-3.5" />
+                        <span>
+                          <T>Channel</T>
+                        </span>
+                      </button>
+                      {draft.kind === "normal" ? (
+                        <button
+                          type="button"
+                          onClick={() => setDraft({ ...draft, deliveryMode: "thread" })}
+                          className={cn(
+                            "inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors",
+                            draft.deliveryMode === "thread"
+                              ? "border-ring bg-accent/60 text-foreground"
+                              : "border-border/60 bg-background/50 text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          <InboxIcon className="size-3.5" />
+                          <span>
+                            <T>Thread only</T>
+                          </span>
+                        </button>
+                      ) : null}
+                    </div>
+
+                    {draft.deliveryMode === "assistant" ? (
+                      <div className="space-y-1.5">
+                        <Label htmlFor="st-delivery-assistant">
+                          <T>Target assistant</T>
+                        </Label>
+                        <Select
+                          value={draft.deliveryAssistantId}
+                          disabled={editorAssistants.length === 0}
+                          onValueChange={(value) => {
+                            if (typeof value === "string") {
+                              setDraft({
+                                ...draft,
+                                deliveryAssistantId: value,
+                                ...(draft.kind === "bot" ? { assistantId: value } : {}),
+                              });
+                            }
+                          }}
+                        >
+                          <div className="grid grid-cols-1">
+                            <SelectTrigger id="st-delivery-assistant" size="sm">
+                              <SelectValue>
+                                {editorAssistants.length === 0
+                                  ? gt`No assistants available`
+                                  : `@${assistantName(draft.environmentId, draft.deliveryAssistantId)}`}
+                              </SelectValue>
+                            </SelectTrigger>
+                          </div>
+                          <SelectPopup>
+                            {editorAssistants.map((assistant) => (
+                              <SelectItem key={assistant.id} value={assistant.id}>
+                                @{assistant.name}
+                              </SelectItem>
+                            ))}
+                          </SelectPopup>
+                        </Select>
+                      </div>
+                    ) : null}
+
+                    {draft.deliveryMode === "channel" ? (
+                      <div className="space-y-1.5">
+                        <Label htmlFor="st-delivery-channel">
+                          <T>Target channel</T>
+                        </Label>
+                        <Select
+                          value={draft.deliveryChannelId}
+                          disabled={editorChannels.length === 0}
+                          onValueChange={(value) => {
+                            if (typeof value === "string") {
+                              setDraft({ ...draft, deliveryChannelId: value });
+                            }
+                          }}
+                        >
+                          <div className="grid grid-cols-1">
+                            <SelectTrigger id="st-delivery-channel" size="sm">
+                              <SelectValue>
+                                {editorChannels.length === 0
+                                  ? gt`No channels available`
+                                  : `#${channelName(draft.environmentId, draft.deliveryChannelId)}`}
+                              </SelectValue>
+                            </SelectTrigger>
+                          </div>
+                          <SelectPopup>
+                            {editorChannels.map((channel) => (
+                              <SelectItem key={channel.id} value={channel.id}>
+                                #{channel.name}
+                              </SelectItem>
+                            ))}
+                          </SelectPopup>
+                        </Select>
+                      </div>
+                    ) : null}
+
+                    {draft.kind === "bot" ? (
+                      <div className="flex items-center justify-between gap-3 border-t border-border/50 pt-2.5">
+                        <div>
+                          <div className="text-xs font-medium text-foreground">
+                            <T>Stay quiet when there is nothing new</T>
+                          </div>
+                          <div className="text-2xs text-muted-foreground">
+                            <T>Skip sending a message when no updates or issues are found</T>
+                          </div>
+                        </div>
+                        <Switch
+                          size="sm"
+                          checked={draft.quiet}
+                          aria-label={gt`Stay quiet when there is nothing new`}
+                          onCheckedChange={() => setDraft({ ...draft, quiet: !draft.quiet })}
                         />
                       </div>
-                    </>
-                  )}
-                </div>
-              </div>
+                    ) : null}
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-foreground" htmlFor="st-prompt">
-                  <T>Prompt</T>
-                </label>
-                <textarea
-                  id="st-prompt"
-                  value={draft.prompt}
-                  onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
-                  rows={4}
-                  placeholder={gt`Describe what to check, summarize, or run when triggered...`}
-                  className="w-full resize-y rounded-lg border border-border bg-card px-3 py-2.5 text-xs text-foreground outline-none focus:border-primary"
-                />
-              </div>
-
-              <div className="space-y-3 rounded-xl border border-info/25 bg-info/6 p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-foreground">
-                    <T>Send result to</T>
-                  </span>
-                  <span className="text-2xs text-muted-foreground">
-                    <T>Route output to an assistant or channel</T>
-                  </span>
+                    {draft.deliveryMode !== "thread" ? (
+                      <div className="flex items-center justify-between gap-3 border-t border-border/50 pt-2.5">
+                        <div>
+                          <div className="text-xs font-medium text-foreground">
+                            <T>Also send to Feishu</T>
+                          </div>
+                          <div className="text-2xs text-muted-foreground">
+                            <T>Forward the result to the bound Feishu conversation</T>
+                          </div>
+                        </div>
+                        <Switch
+                          size="sm"
+                          checked={draft.syncFeishu}
+                          aria-label={gt`Also send to Feishu`}
+                          onCheckedChange={() =>
+                            setDraft({ ...draft, syncFeishu: !draft.syncFeishu })
+                          }
+                        />
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDraft({ ...draft, deliveryMode: "assistant" })}
-                    className={cn(
-                      "inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors",
-                      draft.deliveryMode === "assistant"
-                        ? "border-primary bg-primary/14 text-foreground"
-                        : "border-border/60 bg-card text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <MessageSquareIcon className="size-3.5" />
-                    <span>
-                      <T>Assistant DM</T>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDraft({ ...draft, deliveryMode: "channel" })}
-                    className={cn(
-                      "inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors",
-                      draft.deliveryMode === "channel"
-                        ? "border-primary bg-primary/14 text-foreground"
-                        : "border-border/60 bg-card text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <HashIcon className="size-3.5" />
-                    <span>
-                      <T>Channel</T>
-                    </span>
-                  </button>
-                  {draft.kind === "normal" ? (
-                    <button
-                      type="button"
-                      onClick={() => setDraft({ ...draft, deliveryMode: "thread" })}
-                      className={cn(
-                        "inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors",
-                        draft.deliveryMode === "thread"
-                          ? "border-primary bg-primary/14 text-foreground"
-                          : "border-border/60 bg-card text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      <InboxIcon className="size-3.5" />
-                      <span>
-                        <T>Thread only</T>
-                      </span>
-                    </button>
-                  ) : null}
+                <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border/50 px-4 py-3">
+                  <Button size="sm" variant="outline" onClick={() => setDraft(null)}>
+                    <T>Cancel</T>
+                  </Button>
+                  <Button size="sm" disabled={saving} onClick={() => void handleSave()}>
+                    {saving ? <T>Saving…</T> : <T>Save task</T>}
+                  </Button>
                 </div>
-
-                {draft.deliveryMode === "assistant" ? (
-                  <div className="space-y-1">
-                    <label
-                      className="text-xs font-medium text-foreground"
-                      htmlFor="st-delivery-assistant"
-                    >
-                      <T>Target assistant</T>
-                    </label>
-                    <select
-                      id="st-delivery-assistant"
-                      value={draft.deliveryAssistantId}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          deliveryAssistantId: e.target.value,
-                          ...(draft.kind === "bot" ? { assistantId: e.target.value } : {}),
-                        })
-                      }
-                      className="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs text-foreground outline-none focus:border-primary"
-                    >
-                      {assistants.length === 0 ? (
-                        <option value="">{gt`No assistants available`}</option>
-                      ) : (
-                        assistants.map((assistant) => (
-                          <option key={assistant.id} value={assistant.id}>
-                            @{assistant.name}
-                          </option>
-                        ))
-                      )}
-                    </select>
-                  </div>
-                ) : null}
-
-                {draft.deliveryMode === "channel" ? (
-                  <div className="space-y-1">
-                    <label
-                      className="text-xs font-medium text-foreground"
-                      htmlFor="st-delivery-channel"
-                    >
-                      <T>Target channel</T>
-                    </label>
-                    <select
-                      id="st-delivery-channel"
-                      value={draft.deliveryChannelId}
-                      onChange={(e) => setDraft({ ...draft, deliveryChannelId: e.target.value })}
-                      className="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs text-foreground outline-none focus:border-primary"
-                    >
-                      {channels.length === 0 ? (
-                        <option value="">{gt`No channels available`}</option>
-                      ) : (
-                        channels.map((channel) => (
-                          <option key={channel.id} value={channel.id}>
-                            #{channel.name}
-                          </option>
-                        ))
-                      )}
-                    </select>
-                  </div>
-                ) : null}
-
-                {draft.kind === "bot" ? (
-                  <div className="flex items-center justify-between gap-3 border-t border-border/50 pt-2.5">
-                    <div>
-                      <div className="text-xs font-medium text-foreground">
-                        <T>Stay quiet when there is nothing new</T>
-                      </div>
-                      <div className="text-2xs text-muted-foreground">
-                        <T>Skip sending a message when no updates or issues are found</T>
-                      </div>
-                    </div>
-                    <SoftSwitch
-                      checked={draft.quiet}
-                      ariaLabel={gt`Stay quiet when there is nothing new`}
-                      onToggle={() => setDraft({ ...draft, quiet: !draft.quiet })}
-                    />
-                  </div>
-                ) : null}
-
-                {draft.deliveryMode !== "thread" ? (
-                  <div className="flex items-center justify-between gap-3 border-t border-border/50 pt-2.5">
-                    <div>
-                      <div className="text-xs font-medium text-foreground">
-                        <T>Also send to Feishu</T>
-                      </div>
-                      <div className="text-2xs text-muted-foreground">
-                        <T>Forward the result to the bound Feishu conversation</T>
-                      </div>
-                    </div>
-                    <SoftSwitch
-                      checked={draft.syncFeishu}
-                      ariaLabel={gt`Also send to Feishu`}
-                      onToggle={() => setDraft({ ...draft, syncFeishu: !draft.syncFeishu })}
-                    />
-                  </div>
-                ) : null}
-              </div>
-            </div>
-
-            <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border/80 bg-muted/20 px-4 py-3 md:px-5">
-              <button
-                type="button"
-                onClick={() => setDraft(null)}
-                className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-border bg-card px-3.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
-              >
-                <T>Cancel</T>
-              </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void handleSave()}
-                className="inline-flex h-8 cursor-pointer items-center rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground shadow-xs transition-opacity hover:opacity-90 disabled:opacity-50"
-              >
-                {saving ? <T>Saving…</T> : <T>Save task</T>}
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
+              </>
+            )}
+          </div>
+        </SettingsGroup>
+      </SettingsSection>
+    </SettingsPageContainer>
   );
 }

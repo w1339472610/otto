@@ -8,7 +8,6 @@ import { cn } from "~/lib/utils";
 import { environmentAtomList, environmentIdsKey } from "~/state/environmentAtomList";
 import { useEnvironments } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
-import { useBotSpace } from "../messenger/useBotSpace";
 import { SidebarMenuItem } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
@@ -17,13 +16,19 @@ const globalScheduledTasksListAtom = environmentAtomList(
   (environmentId) => serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
 );
 
+const globalBotSnapshotsListAtom = environmentAtomList(
+  "global-bot-routines-count",
+  (environmentId) => serverEnvironment.botLive({ environmentId, input: {} }),
+);
+
 export function useActiveScheduledTasksCount(): number {
   const { environments } = useEnvironments();
   const connectedIds = environments
     .filter((env) => env.connection.phase === "connected")
     .map((env) => env.environmentId);
-  const queries = useAtomValue(globalScheduledTasksListAtom(environmentIdsKey(connectedIds)));
-  const botSpace = useBotSpace(connectedIds.length > 0);
+  const connectedKey = environmentIdsKey(connectedIds);
+  const queries = useAtomValue(globalScheduledTasksListAtom(connectedKey));
+  const botQueries = useAtomValue(globalBotSnapshotsListAtom(connectedKey));
 
   let normalActive = 0;
   for (const result of queries) {
@@ -34,8 +39,12 @@ export function useActiveScheduledTasksCount(): number {
     }
   }
   let botActive = 0;
-  for (const routine of botSpace.snapshot?.routines ?? []) {
-    if (routine.enabled) botActive += 1;
+  for (const result of botQueries) {
+    if (AsyncResult.isSuccess(result)) {
+      for (const routine of result.value.routines ?? []) {
+        if (routine.enabled) botActive += 1;
+      }
+    }
   }
   return normalActive + botActive;
 }

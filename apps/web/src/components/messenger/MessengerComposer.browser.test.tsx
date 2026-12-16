@@ -8,9 +8,7 @@ import {
   ME,
   type MxActions,
   type MxAssistant,
-  type MxMessage,
   type MxRoom,
-  type MxSession,
   type MxSpace,
   type MxTask,
 } from "./messengerModel";
@@ -74,10 +72,6 @@ const space: MxSpace = {
   ],
   now: 0,
 };
-const sessions: ReadonlyArray<MxSession> = [
-  { threadId: "thread-1", title: "修复登录 超时" },
-  { threadId: "thread-2", title: "查天气" },
-];
 
 const actions = (send: MxActions["send"]): MxActions => ({
   openRoom: vi.fn(),
@@ -104,7 +98,6 @@ async function mount(
       <MessengerComposer
         space={space}
         room={room}
-        sessions={sessions}
         actions={actions(send)}
         userName="你"
         {...(onQuoteRef === undefined ? {} : { onQuoteRef })}
@@ -119,20 +112,17 @@ async function mount(
   return { screen, input };
 }
 
-it("offers assistants, sessions, and topics after an @ in a channel and inserts the first on Enter", async () => {
+it("offers only a flat list of assistants after an @ in a channel and inserts the first on Enter", async () => {
   const { screen, input } = await mount(channel);
 
   await userEvent.keyboard("@");
 
-  const picker = screen.getByRole("listbox", { name: "可 @ 的对象" });
+  const picker = screen.getByRole("listbox", { name: "可 @ 的助手" });
   await expect.element(picker).toBeVisible();
-  await expect.element(screen.getByRole("tab", { name: "全部" })).toBeVisible();
-  await expect.element(screen.getByRole("tab", { name: "助手" })).toBeVisible();
-  await expect.element(screen.getByRole("tab", { name: "会话" })).toBeVisible();
-  await expect.element(screen.getByRole("tab", { name: "话题" })).toBeVisible();
+  await expect.element(screen.getByRole("tablist")).not.toBeInTheDocument();
   await expect.element(screen.getByRole("option", { name: /主管/ })).toBeVisible();
-  await expect.element(screen.getByRole("option", { name: "查天气（会话）" })).toBeVisible();
-  await expect.element(screen.getByRole("option", { name: "查天气（话题）" })).toBeVisible();
+  await expect.element(screen.getByRole("option", { name: /开发助手/ })).toBeVisible();
+  await expect.element(screen.getByRole("option", { name: /查天气/ })).not.toBeInTheDocument();
 
   await userEvent.keyboard("{Enter}");
 
@@ -143,151 +133,57 @@ it("offers assistants, sessions, and topics after an @ in a channel and inserts 
   await expect.element(input).toHaveFocus();
 });
 
-it("filters while the person types, moves with the arrows, and inserts the highlighted row", async () => {
+it("filters assistants while typing, moves with the arrows, and inserts the highlighted row", async () => {
   const send = vi.fn();
   const { screen, input } = await mount(channel, send);
 
-  await userEvent.keyboard("@天气");
+  await userEvent.keyboard("@开发");
 
   await expect
-    .element(screen.getByRole("option", { name: "查天气（会话）" }))
+    .element(screen.getByRole("option", { name: /开发助手/ }))
     .toHaveAttribute("aria-selected", "true");
   await expect.element(screen.getByRole("option", { name: /主管/ })).not.toBeInTheDocument();
 
-  await userEvent.keyboard("{ArrowDown}{Enter}");
-
-  const chip = input.element().querySelector('[data-raw="@话题[查天气]"]');
-  expect(chip).not.toBeNull();
-  await expect.element(chip as HTMLElement).toHaveTextContent("查天气");
-  await expect.element(chip as HTMLElement).not.toHaveTextContent("@话题[");
-
-  // `userEvent.keyboard` uses a bracket pair for one literal `[`.
-  await userEvent.keyboard("@会话[[[[");
-  await expect.element(screen.getByRole("listbox")).not.toBeInTheDocument();
-  expect(input.element().textContent).toContain("@会话[[");
-  await userEvent.keyboard("{Enter}");
-  expect(send).toHaveBeenCalledExactlyOnceWith(
-    channel.id,
-    "@主管 @话题[查天气] @会话[[",
-    undefined,
-    undefined,
-  );
-});
-
-it("renders a session mention as an inline chip and deletes it atomically on Backspace", async () => {
-  const send = vi.fn();
-  const { screen, input } = await mount(channel, send);
-
-  await userEvent.keyboard("@修复登录");
-  await expect
-    .element(screen.getByRole("option", { name: "修复登录 超时（会话）" }))
-    .toHaveAttribute("aria-selected", "true");
-
   await userEvent.keyboard("{Enter}");
 
-  const chip = input
-    .element()
-    .querySelector('[data-kind="session"][data-raw="@会话[修复登录 超时]"]');
+  const chip = input.element().querySelector('[data-raw="@开发助手"]');
   expect(chip).not.toBeNull();
-  await expect.element(chip as HTMLElement).toHaveTextContent("修复登录 超时");
-  await expect.element(chip as HTMLElement).not.toHaveTextContent("@会话[");
-
-  await userEvent.keyboard("请看一下{Enter}");
-  expect(send).toHaveBeenCalledExactlyOnceWith(
-    channel.id,
-    "@主管 @会话[修复登录 超时] 请看一下",
-    undefined,
-    undefined,
-  );
+  await expect.element(chip as HTMLElement).toHaveTextContent("@开发助手");
 
   // Backspace after the trailing space removes the whole mention chip in one step.
-  await userEvent.keyboard("@修复登录{Enter}");
-  expect(input.element().querySelector('[data-raw="@会话[修复登录 超时]"]')).not.toBeNull();
   await userEvent.keyboard("{Backspace}{Backspace}");
-  expect(input.element().querySelector('[data-raw="@会话[修复登录 超时]"]')).toBeNull();
+  expect(input.element().querySelector('[data-raw="@开发助手"]')).toBeNull();
+
+  await userEvent.keyboard("@{ArrowDown}{Enter}看看{Enter}");
+  expect(send).toHaveBeenCalledExactlyOnceWith(channel.id, "@开发助手 看看", undefined, undefined);
 });
 
-it("switches tabs with the arrows while nothing is typed", async () => {
+it("closes the picker on Escape and arrow left/right", async () => {
   const { screen, input } = await mount(channel);
 
-  await userEvent.keyboard("@{ArrowRight}");
-
-  await expect
-    .element(screen.getByRole("tab", { name: "助手" }))
-    .toHaveAttribute("aria-selected", "true");
-  await expect
-    .element(screen.getByRole("option", { name: /主管/ }))
-    .toHaveAttribute("aria-selected", "true");
-  await expect.element(screen.getByRole("option", { name: /修复登录/ })).not.toBeInTheDocument();
-
-  await userEvent.keyboard("{Enter}");
-
-  await expect
-    .element(input.element().querySelector('[data-raw="@主管"]') as HTMLElement | null)
-    .toHaveTextContent("@主管");
-});
-
-it("opens a kind's tab from its 全部 N link and inserts the row clicked without losing focus", async () => {
-  const { screen, input } = await mount(channel);
-  const many: MxSpace = {
-    ...space,
-    messages: [
-      ...space.messages,
-      ...Array.from({ length: 3 }, (_, index): MxMessage => ({
-        seq: 10 + index,
-        roomId: channel.id,
-        by: lead.id,
-        at: 0,
-        text: "",
-        kind: "dispatch",
-        task: { ...weather, id: `extra-${index}`, title: `再看一次 ${index + 1}` },
-      })),
-    ],
-  };
-  await screen.rerender(
-    <div className="mx-root">
-      <MessengerComposer
-        space={many}
-        room={channel}
-        sessions={sessions}
-        actions={actions(vi.fn())}
-        userName="你"
-      />
-    </div>,
-  );
-  await userEvent.click(input);
   await userEvent.keyboard("@");
+  await expect.element(screen.getByRole("listbox")).toBeVisible();
 
-  const more = screen.getByRole("button", { name: /全部 4/ });
-  await expect.element(more).toBeVisible();
-  await userEvent.click(more);
-
-  await expect
-    .element(screen.getByRole("tab", { name: "话题" }))
-    .toHaveAttribute("aria-selected", "true");
-  await userEvent.click(screen.getByRole("option", { name: "再看一次 3（已完成）" }));
-
-  await expect
-    .element(input.element().querySelector('[data-raw="@话题[再看一次 3]"]') as HTMLElement | null)
-    .toHaveTextContent("再看一次 3");
-  await expect.element(input).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}");
   await expect.element(screen.getByRole("listbox")).not.toBeInTheDocument();
-});
 
-it("offers only sessions and topics in a private chat, and closes on Escape", async () => {
-  const { screen, input } = await mount(dm);
-
-  await userEvent.keyboard("@");
-
-  await expect.element(screen.getByRole("tab", { name: "助手" })).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("tab", { name: "会话" })).toBeVisible();
-  await expect.element(screen.getByRole("option", { name: /主管/ })).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("option", { name: /修复登录/ })).toBeVisible();
+  await userEvent.keyboard(" @");
+  await expect.element(screen.getByRole("listbox")).toBeVisible();
 
   await userEvent.keyboard("{Escape}");
-
   await expect.element(screen.getByRole("listbox")).not.toBeInTheDocument();
-  await expect.element(input).toHaveTextContent("@");
+  await expect.element(input).toHaveTextContent("@ @");
+});
+
+it("does not open the picker in a private chat", async () => {
+  const send = vi.fn();
+  const { screen } = await mount(dm, send);
+
+  await userEvent.keyboard("@");
+  await expect.element(screen.getByRole("listbox")).not.toBeInTheDocument();
+
+  await userEvent.keyboard("{Enter}");
+  expect(send).toHaveBeenCalledExactlyOnceWith(dm.id, "@", undefined, undefined);
 });
 
 it("sends what was typed when nothing matches", async () => {
@@ -297,12 +193,7 @@ it("sends what was typed when nothing matches", async () => {
   await userEvent.keyboard("@没有这个名字{Enter}");
 
   await expect.element(screen.getByRole("option")).not.toBeInTheDocument();
-  expect(send).toHaveBeenCalledExactlyOnceWith(
-    channel.id,
-    "@主管 @没有这个名字",
-    undefined,
-    undefined,
-  );
+  expect(send).toHaveBeenCalledExactlyOnceWith(channel.id, "@没有这个名字", undefined, undefined);
   await expect.element(input).toHaveTextContent("");
 });
 
@@ -317,7 +208,6 @@ it("keeps the next topic draft when the previous send is acknowledged", async ()
       <MessengerComposer
         space={space}
         room={channel}
-        sessions={sessions}
         actions={actions(send)}
         userName="你"
         thread={1}
@@ -362,7 +252,7 @@ it("inserts a quoted selection as an inline citation chip, edits it via popover,
 
   expect(send).toHaveBeenCalledExactlyOnceWith(
     channel.id,
-    "@主管 改成引用第二段话 帮我看看",
+    "改成引用第二段话 帮我看看",
     undefined,
     undefined,
   );
@@ -416,45 +306,48 @@ it("shows a single attachment entry point", async () => {
   await expect.element(screen.getByRole("button", { name: "表情" })).not.toBeInTheDocument();
 });
 
-it("shows the assistant selector in channels, defaults to chief, remembers per-channel selection, and hides it in DMs", async () => {
-  const selectorChannel: MxRoom = { ...channel, id: "c-selector" };
+it("hides the assistant selector in channels, defaults placeholder to chief, and follows the last replying assistant with a switch-back hint", async () => {
   const send = vi.fn();
-  const { screen, input } = await mount(selectorChannel, send);
+  const { screen } = await mount(channel, send);
 
-  const trigger = screen.getByRole("button", { name: "选择应答助手" });
-  await expect.element(trigger).toBeVisible();
-  await expect.element(trigger).toHaveTextContent("主管");
-  await expect.element(screen.getByText("发消息到 大厅")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "选择应答助手" }))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByText("Keep going, 主管 will receive it…")).toBeVisible();
 
   await userEvent.keyboard("帮忙写一个网页{Enter}");
-  expect(send).toHaveBeenLastCalledWith(
-    selectorChannel.id,
-    "@主管 帮忙写一个网页",
-    undefined,
-    undefined,
+  expect(send).toHaveBeenLastCalledWith(channel.id, "帮忙写一个网页", undefined, undefined);
+
+  // After another assistant replies in the main channel, placeholder follows it and hints how to switch back.
+  const switchedSpace: MxSpace = {
+    ...space,
+    messages: [
+      ...space.messages,
+      {
+        seq: 99,
+        roomId: channel.id,
+        by: dev.id,
+        at: 2_000,
+        text: "网页初版写好了",
+        kind: "answer",
+      },
+    ],
+  };
+  await using switchedScreen = await render(
+    <div className="mx-root">
+      <MessengerComposer
+        space={switchedSpace}
+        room={channel}
+        actions={actions(send)}
+        userName="你"
+      />
+    </div>,
   );
-
-  await userEvent.click(trigger);
-  const listbox = screen.getByRole("listbox", { name: "选择应答助手" });
-  await expect.element(listbox).toBeVisible();
-  await userEvent.click(listbox.getByRole("option", { name: /开发助手/ }));
-  await expect.element(trigger).toHaveTextContent("开发助手");
-  await expect.element(listbox).not.toBeInTheDocument();
-
-  await userEvent.click(input);
-  await userEvent.keyboard("再改一下配色{Enter}");
-  expect(send).toHaveBeenLastCalledWith(
-    selectorChannel.id,
-    "@开发助手 再改一下配色",
-    undefined,
-    undefined,
-  );
-
-  // Remembers the last selected assistant when returning to the same channel.
-  const { screen: remounted } = await mount(selectorChannel, send);
   await expect
-    .element(remounted.getByRole("button", { name: "选择应答助手" }))
-    .toHaveTextContent("开发助手");
+    .element(
+      switchedScreen.getByText("Keep going, 开发助手 will receive it (@主管 to switch back)…"),
+    )
+    .toBeVisible();
 
   // Single-bot DM does not show the assistant selector and sends plain text without @mention.
   const dmSend = vi.fn();
@@ -478,13 +371,7 @@ it("overlays the conversation bottom without clipping the scroll area or coverin
             回到最新
           </button>
         </div>
-        <MessengerComposer
-          space={space}
-          room={dm}
-          sessions={sessions}
-          actions={actions(vi.fn())}
-          userName="你"
-        />
+        <MessengerComposer space={space} room={dm} actions={actions(vi.fn())} userName="你" />
       </div>
     </div>,
     { router: "/" },
@@ -539,12 +426,7 @@ it("restores recalled message text into the composer for editing and preserves e
   expect(restore!("撤回的内容")).toBe(true);
   await expect.element(input).toHaveTextContent("草稿撤回的内容");
   await userEvent.keyboard("{Enter}");
-  expect(send).toHaveBeenLastCalledWith(
-    channel.id,
-    "@主管 草稿\n\n撤回的内容",
-    undefined,
-    undefined,
-  );
+  expect(send).toHaveBeenLastCalledWith(channel.id, "草稿\n\n撤回的内容", undefined, undefined);
 });
 
 it("steers by default on Enter and queues on Mod+Enter when sessionBusy is true", async () => {
@@ -554,7 +436,6 @@ it("steers by default on Enter and queues on Mod+Enter when sessionBusy is true"
       <MessengerComposer
         space={space}
         room={channel}
-        sessions={sessions}
         actions={actions(send)}
         userName="你"
         thread={8}

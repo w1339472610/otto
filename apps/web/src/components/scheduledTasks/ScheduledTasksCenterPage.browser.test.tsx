@@ -21,7 +21,9 @@ import { render } from "../../../test/render";
 import { fakeTimers } from "../../../test/render";
 import { ScheduledTasksCenterPage } from "./ScheduledTasksCenterPage";
 const environmentId = EnvironmentId.make("laptop");
+const secondaryEnvironmentId = EnvironmentId.make("vps");
 const projectId = ProjectId.make("proj-1");
+const secondaryProjectId = ProjectId.make("proj-2");
 
 const mockAssistants: ReadonlyArray<BotAssistant> = [
   {
@@ -162,19 +164,61 @@ const mockBotSnapshot: BotSnapshot = {
 } as unknown as BotSnapshot;
 
 const tasksAtom = Atom.make(AsyncResult.success({ tasks: mockTasks }));
+const secondaryTasksAtom = Atom.make(
+  AsyncResult.success({
+    tasks: [
+      {
+        ...mockTasks[1]!,
+        id: ScheduledTaskId.make("vps-backup"),
+        title: "VPS 数据库备份",
+        prompt: "备份生产数据库到对象存储。",
+        enabled: true,
+        projectId: secondaryProjectId,
+      },
+    ],
+  }),
+);
+const botSnapshotAtom = Atom.make(AsyncResult.success(mockBotSnapshot));
+const emptyBotSnapshotAtom = Atom.make(
+  AsyncResult.success({
+    ...mockBotSnapshot,
+    assistants: [],
+    channels: [],
+    routines: [],
+  } as unknown as BotSnapshot),
+);
 const providersAtom = Atom.make([]);
+const envState = vi.hoisted(() => ({ multiEnv: false }));
 
 vi.mock("~/state/environments", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/environments")>()),
   useEnvironments: () => ({
-    environments: [
-      {
-        environmentId,
-        label: "MacBook Pro",
-        entry: { enabled: true },
-        connection: { phase: "connected" },
-      },
-    ],
+    environments: envState.multiEnv
+      ? [
+          {
+            environmentId,
+            label: "MacBook Pro",
+            entry: { enabled: true },
+            connection: { phase: "connected" },
+            serverConfig: null,
+          },
+          {
+            environmentId: secondaryEnvironmentId,
+            label: "Remote VPS",
+            entry: { enabled: true },
+            connection: { phase: "connected" },
+            serverConfig: null,
+          },
+        ]
+      : [
+          {
+            environmentId,
+            label: "MacBook Pro",
+            entry: { enabled: true },
+            connection: { phase: "connected" },
+            serverConfig: null,
+          },
+        ],
   }),
   usePrimaryEnvironmentId: () => environmentId,
 }));
@@ -190,6 +234,14 @@ vi.mock("~/state/entities", async (importOriginal) => ({
       archivedAt: null,
       pinnedAt: null,
     },
+    {
+      id: secondaryProjectId,
+      environmentId: secondaryEnvironmentId,
+      title: "vps-infra",
+      workspaceRoot: "/srv/vps-infra",
+      archivedAt: null,
+      pinnedAt: null,
+    },
   ],
 }));
 
@@ -198,21 +250,16 @@ vi.mock("~/hooks/useSettings", async (importOriginal) => ({
   useEnvironmentSettings: () => DEFAULT_UNIFIED_SETTINGS,
 }));
 
-vi.mock("../messenger/useBotSpace", () => ({
-  useBotSpace: () => ({
-    snapshot: mockBotSnapshot,
-    error: null,
-    command: vi.fn().mockResolvedValue(null),
-  }),
-}));
-
 vi.mock("~/state/server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("~/state/server")>();
   return {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
-      scheduledTasksLive: () => tasksAtom,
+      scheduledTasksLive: ({ environmentId: envId }: { environmentId: EnvironmentId }) =>
+        envId === secondaryEnvironmentId ? secondaryTasksAtom : tasksAtom,
+      botLive: ({ environmentId: envId }: { environmentId: EnvironmentId }) =>
+        envId === secondaryEnvironmentId ? emptyBotSnapshotAtom : botSnapshotAtom,
       providersValueAtom: () => providersAtom,
     },
   };
@@ -223,7 +270,8 @@ vi.mock("~/state/use-atom-command", () => ({
 }));
 
 describe("ScheduledTasksCenterPage", () => {
-  it("renders full-height two-pane page with sidebar filters and editor", async () => {
+  it("renders settings-styled two-pane page with sidebar filters and editor", async () => {
+    envState.multiEnv = false;
     using _darkMode = {
       [Symbol.dispose]: () => document.documentElement.classList.remove("dark"),
     };
@@ -243,46 +291,59 @@ describe("ScheduledTasksCenterPage", () => {
     const pageEl = document.querySelector<HTMLElement>('[data-testid="scheduled-tasks-page"]');
     expect(pageEl).not.toBeNull();
     const initialRect = pageEl!.getBoundingClientRect();
-    expect(initialRect.width).toBeGreaterThanOrEqual(800);
-    expect(initialRect.height).toBeGreaterThanOrEqual(550);
+    expect(initialRect.width).toBeGreaterThanOrEqual(700);
+    expect(initialRect.height).toBeGreaterThanOrEqual(500);
 
     await expect.element(page.getByText("工作日研发早报")).toBeVisible();
     await expect.element(page.getByText("CI 失败自动排查")).toBeVisible();
     await expect.element(page.getByText("夜间依赖安全扫描")).toBeVisible();
     await expect.element(page.getByText(/45m ago/)).toBeVisible();
 
-    // Filter by specific assistant in left sidebar and verify fixed size does not change
+    // Filter by specific assistant in left sidebar
     const nav = page.getByRole("navigation", { name: "Filter scheduled tasks" });
     await userEvent.click(nav.getByRole("button", { name: /Mira（主管助手）/ }));
     await expect.element(page.getByText("工作日研发早报")).toBeVisible();
     await expect.element(page.getByText("长跑任务停顿巡检")).not.toBeInTheDocument();
-    const filteredRect = pageEl!.getBoundingClientRect();
-    expect(Math.round(filteredRect.width)).toBe(Math.round(initialRect.width));
-    expect(Math.round(filteredRect.height)).toBe(Math.round(initialRect.height));
 
     // Filter by paused status
     await userEvent.click(nav.getByRole("button", { name: /Paused/ }));
     await expect.element(page.getByText("夜间依赖安全扫描")).toBeVisible();
     await expect.element(page.getByText("工作日研发早报")).not.toBeInTheDocument();
-    const pausedRect = pageEl!.getBoundingClientRect();
-    expect(Math.round(pausedRect.width)).toBe(Math.round(initialRect.width));
-    expect(Math.round(pausedRect.height)).toBe(Math.round(initialRect.height));
 
     // Filter by channel
     await userEvent.click(nav.getByRole("button", { name: /CI-构建监控/ }));
     await expect.element(page.getByText("CI 失败自动排查")).toBeVisible();
     await expect.element(page.getByText("工作日研发早报")).not.toBeInTheDocument();
 
-    // Return to All tasks and open editor; verify dimensions remain fixed
+    // Return to All tasks and open editor
     await userEvent.click(nav.getByRole("button", { name: /All tasks/ }));
     await expect.element(page.getByText("工作日研发早报")).toBeVisible();
 
     await userEvent.click(page.getByRole("button", { name: "New task" }));
     await expect.element(page.getByText("Send result to")).toBeVisible();
-    const editorRect = pageEl!.getBoundingClientRect();
-    expect(Math.round(editorRect.width)).toBe(Math.round(initialRect.width));
-    expect(Math.round(editorRect.height)).toBe(Math.round(initialRect.height));
 
     await userEvent.click(page.getByRole("button", { name: "Back" }));
+  });
+
+  it("shows tasks across multiple connected environments and lets new tasks pick an environment", async () => {
+    envState.multiEnv = true;
+    using _clock = fakeTimers({ now: new Date("2026-09-02T09:00:00.000Z").getTime() });
+    const registry = AtomRegistry.make();
+
+    await page.viewport(1200, 800);
+    await using _screen = await render(
+      <div className="flex h-dvh flex-col">
+        <RegistryContext.Provider value={registry}>
+          <ScheduledTasksCenterPage />
+        </RegistryContext.Provider>
+      </div>,
+    );
+
+    await expect.element(page.getByText("工作日研发早报")).toBeVisible();
+    await expect.element(page.getByText("VPS 数据库备份")).toBeVisible();
+    await expect.element(page.getByText("Remote VPS")).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "New task" }));
+    await expect.element(page.getByLabelText("Environment")).toBeVisible();
   });
 });
