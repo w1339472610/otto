@@ -13,6 +13,8 @@ import {
   resolveTopicState,
   roomLatestSeq,
   roomMessage,
+  spaceMessageTopics,
+  spaceSettledTopics,
   spaceSubscribedTopics,
   spaceTasks,
   summarizeWorkStepGroup,
@@ -581,5 +583,107 @@ describe("isTopicSubscribed / spaceSubscribedTopics", () => {
     expect(isTopicSubscribed(space, "dm-xiaohei", 1)).toBe(true);
     expect(isTopicSubscribed(space, "ch-lobby", 10)).toBe(false);
     expect(spaceSubscribedTopics(space).map((topic) => topic.key)).toEqual(["dm-xiaohei:1"]);
+  });
+
+  it("shows a live unsubscribed topic in message topics without adding idle ones", () => {
+    const space = baseSpace({
+      messages: [
+        { seq: 1, roomId: "dm-xiaohei", by: "xiaohei", at: 100, text: "后台任务", kind: "answer" },
+        {
+          seq: 2,
+          roomId: "dm-xiaohei",
+          by: "xiaohei",
+          at: 120,
+          text: "正在处理",
+          kind: "answer",
+          thread: 1,
+          state: "working",
+        },
+        { seq: 10, roomId: "ch-lobby", by: "dev", at: 200, text: "普通通知", kind: "answer" },
+        {
+          seq: 11,
+          roomId: "ch-lobby",
+          by: "dev",
+          at: 220,
+          text: "已完成回复",
+          kind: "answer",
+          thread: 10,
+        },
+      ],
+    });
+
+    expect(spaceMessageTopics(space).map((topic) => topic.key)).toEqual(["dm-xiaohei:1"]);
+  });
+
+  it("moves archived topics out of message/subscribed lists into spaceSettledTopics", () => {
+    const space = baseSpace({
+      messages: [
+        {
+          seq: 10,
+          roomId: "ch-lobby",
+          by: "dev",
+          at: 200,
+          text: "发布检查",
+          kind: "dispatch",
+          task: {
+            id: "task-settled",
+            roomId: "ch-lobby",
+            recordSeq: 10,
+            title: "发布检查",
+            brief: "发布检查",
+            requesterId: ME,
+            doerId: "dev",
+            status: "done",
+            archived: true,
+            startedAt: 200,
+          },
+        },
+        {
+          seq: 11,
+          roomId: "ch-lobby",
+          by: ME,
+          at: 220,
+          text: "已确认",
+          kind: "text",
+          thread: 10,
+        },
+        {
+          seq: 20,
+          roomId: "ch-lobby",
+          by: "dev",
+          at: 250,
+          text: "活跃话题",
+          kind: "dispatch",
+          task: {
+            id: "task-active",
+            roomId: "ch-lobby",
+            recordSeq: 20,
+            title: "活跃话题",
+            brief: "活跃话题",
+            requesterId: ME,
+            doerId: "dev",
+            status: "done",
+            archived: false,
+            startedAt: 250,
+          },
+        },
+        {
+          seq: 21,
+          roomId: "ch-lobby",
+          by: ME,
+          at: 260,
+          text: "继续跟进",
+          kind: "text",
+          thread: 20,
+        },
+      ],
+      topicSubscriptions: {
+        "ch-lobby:10": true,
+      },
+    });
+
+    expect(spaceMessageTopics(space).map((topic) => topic.key)).toEqual(["ch-lobby:20"]);
+    expect(spaceSubscribedTopics(space).map((topic) => topic.key)).toEqual(["ch-lobby:20"]);
+    expect(spaceSettledTopics(space).map((topic) => topic.key)).toEqual(["ch-lobby:10"]);
   });
 });

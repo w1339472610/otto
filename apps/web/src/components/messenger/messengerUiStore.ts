@@ -10,6 +10,7 @@ export type BotSidebarTabKey =
   | "dm"
   | "channel"
   | "topic"
+  | "settled"
   | "solved";
 
 export type ModeSlideDirection = "to-bot" | "to-sessions";
@@ -67,6 +68,7 @@ const DEFAULT_VISIBLE_TABS: Record<BotSidebarTabKey, boolean> = {
   dm: true,
   channel: true,
   topic: true,
+  settled: true,
   solved: true,
 };
 

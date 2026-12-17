@@ -382,3 +382,61 @@ it("notifies onCreatedAssistant with the new assistant id after saving a new ass
     expect(onCreatedAssistant).toHaveBeenCalledExactlyOnceWith(saved.assistant.id);
   }
 });
+
+it("renders the acrylic clip badge without status clutter, cycles runtime mode via IC chip, and switches curved tabs", async () => {
+  await page.viewport(390, 844);
+  const commands: Array<BotCommand> = [];
+  const botSpace: BotSpaceConnection = {
+    snapshot: makeSnapshot(),
+    error: null,
+    command: async (input) => {
+      commands.push(input);
+      return null;
+    },
+  };
+
+  await using screen = await render(
+    <AssistantsDrawer
+      space={SPACE}
+      botSpace={botSpace}
+      providers={[]}
+      activeAssistantId="lead"
+      onLeaveCreate={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+
+  await expect.element(screen.getByText("TRIMA // PASS")).toBeVisible();
+  await expect.element(screen.getByText("待命中")).not.toBeInTheDocument();
+
+  const chipButton = screen.getByRole("button", { name: /切换运行权限，当前：完全访问/ });
+  await userEvent.click(chipButton);
+  await expect
+    .element(screen.getByRole("button", { name: /切换运行权限，当前：每步需确认/ }))
+    .toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "保存" }));
+  expect(commands.at(-1)).toMatchObject({
+    type: "saveAssistant",
+    assistant: {
+      id: "lead",
+      runtimeMode: "approval-required",
+    },
+  });
+
+  const detailTab = screen.getByRole("tab", { name: "详情" });
+  const routinesTab = screen.getByRole("tab", { name: "例行" });
+  const sessionsTab = screen.getByRole("tab", { name: "会话" });
+  await expect.element(detailTab).toHaveAttribute("aria-selected", "true");
+
+  await userEvent.click(routinesTab);
+  await expect.element(routinesTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(detailTab).toHaveAttribute("aria-selected", "false");
+
+  await userEvent.click(sessionsTab);
+  await expect.element(sessionsTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByText("暂无已关联的频道会话")).toBeVisible();
+
+  const drawer = screen.getByRole("complementary", { name: "助手设置" }).element();
+  expect(drawer.scrollWidth).toBeLessThanOrEqual(drawer.clientWidth + 1);
+});

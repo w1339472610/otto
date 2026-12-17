@@ -66,6 +66,49 @@ it("starts a chat with the assistant picked from the new menu", async () => {
   await expect.element(screen.getByRole("menu")).not.toBeInTheDocument();
 });
 
+it("shows a live unsubscribed topic beside conversations in Messages", async () => {
+  const topicSpace: MxSpace = {
+    assistants: [assistant],
+    rooms: [room],
+    messages: [
+      { seq: 1, roomId: room.id, by: assistant.id, at: 1, text: "修复后台任务", kind: "answer" },
+      {
+        seq: 2,
+        roomId: room.id,
+        by: assistant.id,
+        at: 2,
+        text: "正在处理",
+        kind: "answer",
+        thread: 1,
+        state: "working",
+      },
+    ],
+    now: 0,
+  };
+  const onOpenThread = vi.fn();
+
+  await using screen = await render(
+    <MessengerList
+      space={topicSpace}
+      now={0}
+      roomId={room.id}
+      onOpenRoom={vi.fn()}
+      onOpenThread={onOpenThread}
+      onOpenSettings={vi.fn()}
+      onCreateChannel={vi.fn()}
+      onCreateAssistant={vi.fn()}
+      onDeleteRoom={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  await expect.element(screen.getByText("修复后台任务")).toBeVisible();
+  const topicRow = screen.getByText("修复后台任务").element().closest(".mx-v2-row");
+  expect(topicRow).toBeInstanceOf(HTMLElement);
+  topicRow!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(room.id, 1);
+});
+
 it("keeps collapsing and pinning a room independent", async () => {
   togglePinRoom(room.id);
   using _unpin = {
@@ -355,4 +398,145 @@ it("toggles the inline search field from the single-row header", async () => {
 
   await userEvent.click(screen.getByRole("button", { name: "关闭搜索" }));
   expect(screen.getByRole("searchbox", { name: "搜索" }).query()).toBeNull();
+});
+
+it("renders topic rows with overlapping participant avatars, hover settle action, and 已收尾 category", async () => {
+  setGroupRailOpen(false);
+  using _resetRail = {
+    [Symbol.dispose]: () => {
+      setGroupRailOpen(false);
+    },
+  };
+
+  const dev: MxAssistant = {
+    id: "dev",
+    name: "开发助手",
+    tagline: "写代码",
+    canDispatch: false,
+    ink: "#f08324",
+    shape: "capsule",
+  };
+
+  const topicSpace: MxSpace = {
+    assistants: [assistant, dev],
+    rooms: [room],
+    messages: [
+      {
+        seq: 1,
+        roomId: room.id,
+        by: assistant.id,
+        at: 100,
+        text: "活跃的话题任务",
+        kind: "dispatch",
+        task: {
+          id: "t-active",
+          roomId: room.id,
+          recordSeq: 1,
+          title: "活跃的话题任务",
+          brief: "活跃的话题任务",
+          requesterId: assistant.id,
+          doerId: dev.id,
+          status: "done",
+          archived: false,
+          startedAt: 100,
+        },
+      },
+      {
+        seq: 2,
+        roomId: room.id,
+        by: ME,
+        at: 110,
+        text: "跟进一下",
+        kind: "text",
+        thread: 1,
+      },
+      {
+        seq: 10,
+        roomId: room.id,
+        by: assistant.id,
+        at: 200,
+        text: "已收尾的话题任务",
+        kind: "dispatch",
+        task: {
+          id: "t-settled",
+          roomId: room.id,
+          recordSeq: 10,
+          title: "已收尾的话题任务",
+          brief: "已收尾的话题任务",
+          requesterId: ME,
+          doerId: assistant.id,
+          status: "done",
+          archived: true,
+          startedAt: 200,
+        },
+      },
+      {
+        seq: 11,
+        roomId: room.id,
+        by: ME,
+        at: 210,
+        text: "好的，收尾吧",
+        kind: "text",
+        thread: 10,
+      },
+    ],
+    now: 300,
+  };
+
+  const onOpenThread = vi.fn();
+  const onArchiveTask = vi.fn();
+
+  await using screen = await render(
+    <MessengerList
+      space={topicSpace}
+      now={300}
+      roomId={room.id}
+      onOpenRoom={vi.fn()}
+      onOpenThread={onOpenThread}
+      onOpenSettings={vi.fn()}
+      onCreateChannel={vi.fn()}
+      onCreateAssistant={vi.fn()}
+      onArchiveTask={onArchiveTask}
+      onDeleteRoom={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  // Active topic renders diagonal participant pair, corner topic badge, and soft preview pill.
+  await expect.element(screen.getByText("活跃的话题任务")).toBeVisible();
+  const activeRow = screen.getByText("活跃的话题任务").element().closest(".mx-v2-row");
+  expect(activeRow).toBeInstanceOf(HTMLElement);
+  expect(activeRow?.getAttribute("data-kind")).toBe("topic");
+  expect(activeRow?.querySelector(".mx-topic-face-pair")).not.toBeNull();
+  expect(activeRow?.querySelector(".mx-topic-corner-badge")).not.toBeNull();
+  expect(activeRow?.querySelector(".mx-v2-topic-pill")?.textContent).toBe("话题");
+
+  // Hover settle button archives the topic task without opening the thread.
+  const settleBtn = activeRow?.querySelector('button[aria-label="收尾话题"]');
+  expect(settleBtn).toBeInstanceOf(HTMLButtonElement);
+  settleBtn!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(onArchiveTask).toHaveBeenCalledWith("t-active", true);
+  expect(onOpenThread).not.toHaveBeenCalled();
+
+  // Settled topic is hidden from 消息.
+  expect(screen.getByText("已收尾的话题任务").query()).toBeNull();
+
+  // Open the category rail and switch to 已收尾.
+  await userEvent.click(screen.getByRole("button", { name: "展开分组" }));
+  const settledTab = screen.getByRole("tab", { name: /已收尾/ });
+  await expect.element(settledTab).toBeVisible();
+  await userEvent.click(settledTab);
+
+  // Settled topic appears in 已收尾, supports reopen button, and opens its thread on row click.
+  await expect.element(screen.getByText("已收尾的话题任务")).toBeVisible();
+  const settledRow = screen.getByText("已收尾的话题任务").element().closest(".mx-v2-row");
+  expect(settledRow?.querySelector(".mx-topic-face[data-settled]")).not.toBeNull();
+  expect(settledRow?.querySelector(".mx-topic-corner-badge[data-settled]")).not.toBeNull();
+  const reopenBtn = settledRow?.querySelector('button[aria-label="重新打开话题"]');
+  expect(reopenBtn).toBeInstanceOf(HTMLButtonElement);
+  reopenBtn!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(onArchiveTask).toHaveBeenCalledWith("t-settled", false);
+
+  settledRow!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(room.id, 10);
 });

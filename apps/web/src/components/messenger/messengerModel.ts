@@ -760,7 +760,7 @@ export interface MxSubscribedTopic {
 }
 
 /** Subscribed topics across the space (both task threads and message reply threads), newest first. */
-export function spaceSubscribedTopics(space: MxSpace): Array<MxSubscribedTopic> {
+function spaceTopicViews(space: MxSpace): Array<MxSubscribedTopic> {
   const candidates = new Map<string, { roomId: string; recordSeq: number; task?: MxTask }>();
 
   for (const { task, recordSeq } of spaceTasks(space)) {
@@ -802,22 +802,7 @@ export function spaceSubscribedTopics(space: MxSpace): Array<MxSubscribedTopic> 
       root,
       ...(entry.task !== undefined ? { tasks: [entry.task] } : {}),
     });
-    const explicit = space.topicSubscriptions?.[key];
-    if (
-      !isTopicSubscribed(space, entry.roomId, entry.recordSeq, {
-        root,
-        replies: topicState.replies,
-      })
-    ) {
-      continue;
-    }
     const effectiveStatus = topicState.status ?? entry.task?.status;
-    // Keep archived tasks out unless the user explicitly subscribed to them.
-    if (topicState.archived && explicit !== true) continue;
-    // Skip inactive non-explicit entries that have neither replies nor running work.
-    if (explicit !== true && topicState.replies.length === 0 && effectiveStatus !== "running") {
-      continue;
-    }
     const primaryTask = entry.task ?? topicState.primaryTask;
     const title = primaryTask?.title ?? (root ? oneLine(root.text) : "") ?? "话题";
     const lastReply = topicState.replies.at(-1);
@@ -837,6 +822,52 @@ export function spaceSubscribedTopics(space: MxSpace): Array<MxSubscribedTopic> 
 
   topics.sort((left, right) => right.lastAt - left.lastAt);
   return topics;
+}
+
+export function spaceSubscribedTopics(space: MxSpace): Array<MxSubscribedTopic> {
+  return spaceTopicViews(space).filter((topic) => {
+    if (topic.topicState.archived) return false;
+    const explicit = space.topicSubscriptions?.[topic.key];
+    if (
+      !isTopicSubscribed(space, topic.roomId, topic.recordSeq, {
+        root: topic.root,
+        replies: topic.topicState.replies,
+      })
+    ) {
+      return false;
+    }
+    // Skip inactive non-explicit entries that have neither replies nor running work.
+    if (
+      explicit !== true &&
+      topic.topicState.replies.length === 0 &&
+      topic.effectiveStatus !== "running"
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
+
+/** Topics worth showing beside conversations: active subscribed topics plus any topic that is still live. */
+export function spaceMessageTopics(space: MxSpace): Array<MxSubscribedTopic> {
+  return spaceTopicViews(space).filter((topic) => {
+    if (topic.topicState.archived) return false;
+    if (space.topicSubscriptions?.[topic.key] === true) return true;
+    if (
+      isTopicSubscribed(space, topic.roomId, topic.recordSeq, {
+        root: topic.root,
+        replies: topic.topicState.replies,
+      })
+    ) {
+      return true;
+    }
+    return topic.topicState.live;
+  });
+}
+
+/** Topics that have been settled (all tasks archived and no live reply), newest first. */
+export function spaceSettledTopics(space: MxSpace): Array<MxSubscribedTopic> {
+  return spaceTopicViews(space).filter((topic) => topic.topicState.archived);
 }
 
 export function hhmm(at: number): string {

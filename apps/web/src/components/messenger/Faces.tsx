@@ -624,6 +624,94 @@ export function RoomFace(props: {
   );
 }
 
+/** Dedicated topic avatar: diagonally overlapping participating assistants (or single inset assistant). */
+export function TopicFace(props: {
+  readonly assistants: ReadonlyArray<MxAssistant>;
+  readonly size?: number;
+  readonly settled?: boolean | undefined;
+}) {
+  const { assistants, size = 36, settled = false } = props;
+  const shown = assistants.slice(0, 2);
+
+  if (shown.length >= 2) {
+    const miniSize = Math.round(size * 0.62);
+    const first = shown[0]!;
+    const second = shown[1]!;
+    return (
+      <span
+        className="mx-face mx-topic-face mx-topic-face-pair"
+        data-settled={settled || undefined}
+        style={{ width: size, height: size }}
+        aria-hidden
+      >
+        <span className="mx-topic-face-first">
+          <BotFace
+            seed={first.id}
+            ink={first.ink}
+            shape={first.avatarShape ?? first.shape}
+            eyes={first.avatarEyes}
+            emoji={first.avatarEmoji}
+            image={first.avatarImage}
+            size={miniSize}
+          />
+        </span>
+        <span className="mx-topic-face-second">
+          <BotFace
+            seed={second.id}
+            ink={second.ink}
+            shape={second.avatarShape ?? second.shape}
+            eyes={second.avatarEyes}
+            emoji={second.avatarEmoji}
+            image={second.avatarImage}
+            size={miniSize}
+          />
+        </span>
+      </span>
+    );
+  }
+
+  if (shown.length === 1) {
+    const single = shown[0]!;
+    const insetSize = Math.round(size * 0.82);
+    return (
+      <span
+        className="mx-face mx-topic-face"
+        data-settled={settled || undefined}
+        style={{ width: size, height: size }}
+        aria-hidden
+      >
+        <BotFace
+          seed={single.id}
+          ink={single.ink}
+          shape={single.avatarShape ?? single.shape}
+          eyes={single.avatarEyes}
+          emoji={single.avatarEmoji}
+          image={single.avatarImage}
+          size={insetSize}
+        />
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className="mx-face mx-topic-face mx-topic-face-fallback"
+      data-settled={settled || undefined}
+      style={{ width: size, height: size, borderRadius: Math.round(size * 0.28) }}
+      aria-hidden
+    >
+      <svg
+        viewBox="0 0 16 16"
+        width={Math.round(size * 0.48)}
+        height={Math.round(size * 0.48)}
+        fill="currentColor"
+      >
+        <path d="M8 2C4.1 2 1 4.6 1 7.8C1 9.5 1.8 11 3.2 12L2.4 14.8L5.5 13.4C6.3 13.6 7.1 13.7 8 13.7C11.9 13.7 15 11.1 15 7.8C15 4.6 11.9 2 8 2Z" />
+      </svg>
+    </span>
+  );
+}
+
 /** Whoever said it. */
 export function IdentityFace(props: {
   readonly id: string;

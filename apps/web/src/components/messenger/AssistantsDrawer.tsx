@@ -33,7 +33,7 @@ import {
   XIcon,
   ZapIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { type CSSProperties, type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
@@ -50,9 +50,10 @@ import {
   proactiveSummary,
   RoutineEditorSubpage,
 } from "./BotProactiveSubpages";
-import { AssistantFace, BotFace } from "./Faces";
+import { AssistantFace, BotFace, botLook } from "./Faces";
 import { FeishuBotPanel, feishuStatusSummary } from "./FeishuBotPanel";
 import { usePrimarySettings } from "~/hooks/useSettings";
+import { observeResize } from "~/lib/observeResize";
 import { useFlash } from "./messengerContext";
 import { assistantOf, type MxSpace } from "./messengerModel";
 import type { BotSpaceConnection } from "./useBotSpace";
@@ -73,6 +74,148 @@ const RUNTIME_MODE_WORD: Record<RuntimeMode, string> = {
 const FOLLOW_DEFAULT = "__default__";
 
 type RootTab = "detail" | "routines" | "sessions";
+
+interface ArcTabItem {
+  readonly id: RootTab;
+  readonly label: string;
+  readonly dot?: boolean;
+  readonly count?: number;
+}
+
+function CurvedTabBar(props: {
+  readonly items: ReadonlyArray<ArcTabItem>;
+  readonly active: RootTab;
+  readonly onSelect: (tab: RootTab) => void;
+}) {
+  const { items, active, onSelect } = props;
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const pathRef = useRef<SVGPathElement | null>(null);
+  const btnRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const heightsRef = useRef<Array<number>>([]);
+  const animRef = useRef<number>(0);
+
+  const itemCount = items.length;
+  const activeIndex = Math.max(
+    0,
+    items.findIndex((item) => item.id === active),
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs SVG folder-arc path geometry and resize observer with tab DOM layout
+  useLayoutEffect(() => {
+    const bar = barRef.current;
+    const path = pathRef.current;
+    if (bar === null || path === null) return;
+
+    const draw = (heights: ReadonlyArray<number>) => {
+      const y = 45.4;
+      let d = `M0 ${y}`;
+      heights.forEach((p, i) => {
+        const btn = btnRefs.current[i];
+        if (!btn || p <= 0.002) return;
+        const l = btn.offsetLeft + 0.5;
+        const r = l + btn.offsetWidth - 1;
+        const top = y - 43.6 * p;
+        const f = 11.5;
+        const rad = 12;
+        d +=
+          ` H${l - f}` +
+          ` c${f * 0.58} 0 ${f} ${-f * 0.42 * p} ${f} ${-f * p}` +
+          ` V${top + rad * p}` +
+          ` c0 ${-rad * 0.58 * p} ${rad * 0.42} ${-rad * p} ${rad} ${-rad * p}` +
+          ` H${r - rad}` +
+          ` c${rad * 0.58} 0 ${rad} ${rad * 0.42 * p} ${rad} ${rad * p}` +
+          ` V${y - f * p}` +
+          ` c0 ${f * 0.58 * p} ${f * 0.42} ${f * p} ${f} ${f * p}`;
+      });
+      path.setAttribute("d", `${d} H${bar.clientWidth}`);
+    };
+
+    const prev =
+      heightsRef.current.length === itemCount
+        ? heightsRef.current.slice()
+        : Array.from({ length: itemCount }, (_, i) => (i === activeIndex ? 1 : 0));
+    const reduce =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    cancelAnimationFrame(animRef.current);
+    const start = performance.now();
+    const step = (now: number) => {
+      const p = reduce ? 1 : Math.max(0, Math.min(1, (now - start) / 220));
+      const next = prev.map((v, i) => {
+        const target = i === activeIndex ? 1 : 0;
+        const t = i === activeIndex ? Math.max(0, (p - 0.1) / 0.9) : Math.min(1, p / 0.78);
+        const ease = t * t * (3 - 2 * t);
+        return v + (target - v) * ease;
+      });
+      heightsRef.current = next;
+      draw(next);
+      if (p < 1) {
+        animRef.current = requestAnimationFrame(step);
+      }
+    };
+    step(start);
+
+    const stopResize = observeResize(bar, () => draw(heightsRef.current));
+    return () => {
+      cancelAnimationFrame(animRef.current);
+      stopResize();
+    };
+  }, [activeIndex, itemCount]);
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (items.length <= 1) return;
+    let nextIndex: number | undefined;
+    if (event.key === "ArrowRight") nextIndex = (activeIndex + 1) % items.length;
+    else if (event.key === "ArrowLeft") nextIndex = (activeIndex + items.length - 1) % items.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = items.length - 1;
+    if (nextIndex === undefined) return;
+    const target = items[nextIndex];
+    if (!target) return;
+    event.preventDefault();
+    onSelect(target.id);
+    btnRefs.current[nextIndex]?.focus({ preventScroll: true });
+  };
+
+  return (
+    <div
+      ref={barRef}
+      role="tablist"
+      aria-label="助手设置页签"
+      className="mx-botset-arc-tabs"
+      onKeyDown={handleKeyDown}
+    >
+      <svg className="mx-botset-arc-svg" aria-hidden="true">
+        <path ref={pathRef} />
+      </svg>
+      {items.map((item, idx) => {
+        const selected = item.id === active;
+        return (
+          <button
+            key={item.id}
+            ref={(el) => {
+              btnRefs.current[idx] = el;
+            }}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            tabIndex={selected ? 0 : -1}
+            className="mx-botset-arc-tab"
+            data-on={selected}
+            onClick={() => onSelect(item.id)}
+          >
+            <span>{item.label}</span>
+            {item.dot && <span className="mx-botset-pill-dot" />}
+            {item.count !== undefined && item.count > 0 && (
+              <span className="mx-botset-arc-count">{item.count}</span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 function blankAssistant(): BotAssistant {
   return {
@@ -142,6 +285,13 @@ function AssistantEditor(props: {
   const [savingNotes, setSavingNotes] = useState(false);
   const [tidyingNotes, setTidyingNotes] = useState(false);
   const [undoingHistoryId, setUndoingHistoryId] = useState<string | null>(null);
+  const [badgeSwingTick, setBadgeSwingTick] = useState(0);
+  const look = botLook(draft.id, draft.avatarInk, draft.avatarShape);
+  const workspaceShort =
+    draft.workspaceRoot.trim() !== ""
+      ? (draft.workspaceRoot.trim().split(/[/\\]/).filter(Boolean).pop() ??
+        draft.workspaceRoot.trim())
+      : "独立工作目录";
   const globalBackgroundModel = usePrimarySettings((settings) => settings.backgroundModelSelection);
   const inheritedBackgroundModel: BotModelSelection | null =
     props.botSpace.snapshot?.proactive?.backgroundModel ??
@@ -351,6 +501,22 @@ function AssistantEditor(props: {
     flash("已开始在后台整理跨会话记忆，完成后将自动更新");
   };
 
+  const cycleRuntimeMode = () => {
+    if (modes.length <= 1) return;
+    const idx = modes.indexOf(draft.runtimeMode);
+    const nextMode = modes[(idx + 1) % modes.length] ?? modes[0]!;
+    set("runtimeMode", nextMode);
+    setBadgeSwingTick((tick) => tick + 1);
+  };
+
+  const tabItems: ReadonlyArray<ArcTabItem> = isNew
+    ? [{ id: "detail", label: "详情" }]
+    : [
+        { id: "detail", label: "详情" },
+        { id: "routines", label: "例行", dot: activeRoutinesCount > 0 },
+        { id: "sessions", label: "会话", count: ownBindings.length },
+      ];
+
   return (
     <>
       <div className="mx-botset-top">
@@ -411,335 +577,372 @@ function AssistantEditor(props: {
         </div>
       </div>
 
-      <div className="mx-botset-scroll">
+      <div className="mx-botset-scroll" data-root={subpage === null ? "true" : undefined}>
         {subpage === null ? (
           <>
             <div className="mx-botset-hero">
-              <button
-                type="button"
-                className="mx-botset-avbtn"
-                aria-label="更换头像与名称"
-                onClick={() => setSubpage("profile")}
+              <div
+                key={badgeSwingTick}
+                className={
+                  badgeSwingTick > 0
+                    ? "mx-botset-badge-rig mx-botset-badge-swing"
+                    : "mx-botset-badge-rig"
+                }
+                style={{ "--mx-badge-ink": look.ink } as CSSProperties}
               >
-                <BotFace
-                  seed={draft.id}
-                  ink={draft.avatarInk}
-                  shape={draft.avatarShape}
-                  eyes={draft.avatarEyes}
-                  emoji={draft.avatarEmoji}
-                  image={draft.avatarImage}
-                  size={58}
-                />
-                <span className="mx-botset-avdot">
-                  <PencilIcon />
-                </span>
-              </button>
-              <div className="mx-botset-name">{draft.name || "未命名助手"}</div>
-              <div className="mx-botset-tag">{draft.tagline || "点击头像编辑简介"}</div>
-            </div>
+                <div className="mx-botset-clip-bar" aria-hidden="true">
+                  <i />
+                  <span>TRIMA // PASS</span>
+                  <i />
+                </div>
 
-            <div className="mx-botset-pills">
-              <button
-                type="button"
-                className="mx-botset-pill"
-                data-on={tab === "detail"}
-                onClick={() => setTab("detail")}
-              >
-                详情
-              </button>
-              {!isNew && (
-                <button
-                  type="button"
-                  className="mx-botset-pill"
-                  data-on={tab === "routines"}
-                  onClick={() => setTab("routines")}
-                >
-                  <span>例行</span>
-                  {activeRoutinesCount > 0 && <span className="mx-botset-pill-dot" />}
-                </button>
-              )}
-              {!isNew && (
-                <button
-                  type="button"
-                  className="mx-botset-pill"
-                  data-on={tab === "sessions"}
-                  onClick={() => setTab("sessions")}
-                >
-                  会话
-                </button>
-              )}
-            </div>
-
-            {tab === "detail" && (
-              <div className="mx-botset-sections">
-                <div className="mx-botset-section">
-                  <div className="mx-botset-section-label">模型与权限</div>
-                  <div className="mx-botset-group">
-                    <div className="mx-botset-row mx-botset-row-static">
-                      {provider !== undefined ? (
-                        <ProviderInstanceIcon
-                          driverKind={provider.driver}
-                          displayName={provider.displayName ?? provider.instanceId}
-                          accentColor={provider.accentColor}
-                          acpRegistryIconUrl={provider.iconUrl}
-                          className="mx-botset-ic"
-                          iconClassName="size-4"
-                          indicatorBackground="var(--mx-panel)"
-                        />
-                      ) : (
-                        <BotIcon className="mx-botset-ic" />
-                      )}
-                      <span className="mx-botset-lbl">模型提供方</span>
-                      <span className="mx-botset-sel-wrap">
-                        <select
-                          className="mx-botset-sel"
-                          value={selection?.instanceId ?? FOLLOW_DEFAULT}
-                          onChange={(event) => {
-                            const value = event.target.value;
-                            if (value === FOLLOW_DEFAULT) {
-                              set("modelSelection", null);
-                              return;
-                            }
-                            const nextProvider = usable.find(
-                              (candidate) => candidate.instanceId === value,
-                            );
-                            const defaultModel =
-                              nextProvider?.models.find((model) => model.isDefault)?.slug ??
-                              nextProvider?.models[0]?.slug ??
-                              "";
-                            if (defaultModel !== "") {
-                              set("modelSelection", { instanceId: value, model: defaultModel });
-                            }
-                          }}
-                        >
-                          <option value={FOLLOW_DEFAULT}>跟随默认</option>
-                          {usable.map((candidate) => (
-                            <option key={candidate.instanceId} value={candidate.instanceId}>
-                              {candidate.displayName ?? candidate.instanceId}
-                            </option>
-                          ))}
-                        </select>
-                        <ChevronsUpDownIcon className="mx-botset-sel-chev" aria-hidden="true" />
+                <div className="mx-botset-acrylic">
+                  <div className="mx-botset-acrylic-inner">
+                    <div className="mx-botset-badge-head">
+                      <span className="mx-botset-trima-mark">
+                        <svg width="16" height="14" viewBox="0 0 16 14" fill="none" aria-hidden>
+                          <rect
+                            x="1"
+                            y="1.5"
+                            width="14"
+                            height="11"
+                            rx="5.5"
+                            stroke="currentColor"
+                            strokeWidth="1.5"
+                          />
+                          <ellipse cx="5.8" cy="7" rx="1.35" ry="2.35" fill="currentColor" />
+                          <ellipse cx="10.2" cy="7" rx="1.35" ry="2.35" fill="currentColor" />
+                        </svg>
+                        <span>TRIMA</span>
                       </span>
                     </div>
 
-                    {provider !== undefined && selection !== null && (
-                      <div className="mx-botset-row mx-botset-row-static">
-                        <ProviderInstanceIcon
-                          driverKind={provider.driver}
-                          displayName={provider.displayName ?? provider.instanceId}
-                          accentColor={provider.accentColor}
-                          acpRegistryIconUrl={provider.iconUrl}
-                          className="mx-botset-ic"
-                          iconClassName="size-4"
-                          indicatorBackground="var(--mx-panel)"
-                        />
-                        <span className="mx-botset-lbl">模型</span>
-                        <span className="mx-botset-sel-wrap">
-                          <select
-                            className="mx-botset-sel"
-                            value={selection.model}
-                            onChange={(event) =>
-                              set("modelSelection", {
-                                instanceId: selection.instanceId,
-                                model: event.target.value,
-                              })
-                            }
-                          >
-                            {provider.models.map((model) => (
-                              <option key={model.slug} value={model.slug}>
-                                {model.name}
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronsUpDownIcon className="mx-botset-sel-chev" aria-hidden="true" />
-                        </span>
+                    <div className="mx-botset-badge-body">
+                      <div className="mx-botset-badge-info">
+                        <div className="mx-botset-name">{draft.name || "未命名助手"}</div>
+                        <div className="mx-botset-tag">{draft.tagline || "点击头像编辑简介"}</div>
+                        <div className="mx-botset-badge-code">
+                          ID: {draft.id} · {workspaceShort}
+                        </div>
                       </div>
-                    )}
 
-                    {provider !== undefined && selection !== null && reasoningDescriptor && (
+                      <button
+                        type="button"
+                        className="mx-botset-avbtn"
+                        aria-label="更换头像与名称"
+                        onClick={() => setSubpage("profile")}
+                      >
+                        <BotFace
+                          seed={draft.id}
+                          ink={draft.avatarInk}
+                          shape={draft.avatarShape}
+                          eyes={draft.avatarEyes}
+                          emoji={draft.avatarEmoji}
+                          image={draft.avatarImage}
+                          size={54}
+                        />
+                        <span className="mx-botset-avdot">
+                          <PencilIcon />
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className="mx-botset-badge-perf" aria-hidden="true" />
+
+                    <button
+                      type="button"
+                      className="mx-botset-chip-bar"
+                      aria-label={`切换运行权限，当前：${RUNTIME_MODE_WORD[draft.runtimeMode]}`}
+                      onClick={cycleRuntimeMode}
+                    >
+                      <span className="mx-botset-chip-left">
+                        <span className="mx-botset-ic-chip" aria-hidden="true" />
+                        <span>运行权限</span>
+                      </span>
+                      <span className="mx-botset-chip-right">
+                        <span>{RUNTIME_MODE_WORD[draft.runtimeMode]}</span>
+                        <ChevronsUpDownIcon className="mx-botset-chip-chev" aria-hidden="true" />
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <CurvedTabBar items={tabItems} active={tab} onSelect={setTab} />
+
+            <div className="mx-botset-panel">
+              {tab === "detail" && (
+                <div className="mx-botset-sections">
+                  <div className="mx-botset-section">
+                    <div className="mx-botset-section-label">模型与权限</div>
+                    <div className="mx-botset-group">
                       <div className="mx-botset-row mx-botset-row-static">
-                        <BrainIcon className="mx-botset-ic" />
-                        <span className="mx-botset-lbl">思考程度</span>
+                        {provider !== undefined ? (
+                          <ProviderInstanceIcon
+                            driverKind={provider.driver}
+                            displayName={provider.displayName ?? provider.instanceId}
+                            accentColor={provider.accentColor}
+                            acpRegistryIconUrl={provider.iconUrl}
+                            className="mx-botset-ic"
+                            iconClassName="size-4"
+                            indicatorBackground="var(--mx-panel)"
+                          />
+                        ) : (
+                          <BotIcon className="mx-botset-ic" />
+                        )}
+                        <span className="mx-botset-lbl">模型提供方</span>
                         <span className="mx-botset-sel-wrap">
                           <select
                             className="mx-botset-sel"
-                            aria-label="思考程度"
-                            value={reasoningValue ?? FOLLOW_DEFAULT}
-                            onChange={(event) => setReasoning(event.target.value)}
+                            value={selection?.instanceId ?? FOLLOW_DEFAULT}
+                            onChange={(event) => {
+                              const value = event.target.value;
+                              if (value === FOLLOW_DEFAULT) {
+                                set("modelSelection", null);
+                                return;
+                              }
+                              const nextProvider = usable.find(
+                                (candidate) => candidate.instanceId === value,
+                              );
+                              const defaultModel =
+                                nextProvider?.models.find((model) => model.isDefault)?.slug ??
+                                nextProvider?.models[0]?.slug ??
+                                "";
+                              if (defaultModel !== "") {
+                                set("modelSelection", { instanceId: value, model: defaultModel });
+                              }
+                            }}
                           >
                             <option value={FOLLOW_DEFAULT}>跟随默认</option>
-                            {reasoningChoices.map((choice) => (
-                              <option key={choice.id} value={choice.id}>
-                                {choice.label}
+                            {usable.map((candidate) => (
+                              <option key={candidate.instanceId} value={candidate.instanceId}>
+                                {candidate.displayName ?? candidate.instanceId}
                               </option>
                             ))}
                           </select>
                           <ChevronsUpDownIcon className="mx-botset-sel-chev" aria-hidden="true" />
                         </span>
                       </div>
-                    )}
 
-                    <div className="mx-botset-row mx-botset-row-static">
-                      <ShieldIcon className="mx-botset-ic" />
-                      <span className="mx-botset-lbl">运行权限</span>
-                      <span className="mx-botset-sel-wrap">
-                        <select
-                          className="mx-botset-sel"
-                          value={draft.runtimeMode}
-                          onChange={(event) =>
-                            set("runtimeMode", event.target.value as RuntimeMode)
-                          }
+                      {provider !== undefined && selection !== null && (
+                        <div className="mx-botset-row mx-botset-row-static">
+                          <ProviderInstanceIcon
+                            driverKind={provider.driver}
+                            displayName={provider.displayName ?? provider.instanceId}
+                            accentColor={provider.accentColor}
+                            acpRegistryIconUrl={provider.iconUrl}
+                            className="mx-botset-ic"
+                            iconClassName="size-4"
+                            indicatorBackground="var(--mx-panel)"
+                          />
+                          <span className="mx-botset-lbl">模型</span>
+                          <span className="mx-botset-sel-wrap">
+                            <select
+                              className="mx-botset-sel"
+                              value={selection.model}
+                              onChange={(event) =>
+                                set("modelSelection", {
+                                  instanceId: selection.instanceId,
+                                  model: event.target.value,
+                                })
+                              }
+                            >
+                              {provider.models.map((model) => (
+                                <option key={model.slug} value={model.slug}>
+                                  {model.name}
+                                </option>
+                              ))}
+                            </select>
+                            <ChevronsUpDownIcon className="mx-botset-sel-chev" aria-hidden="true" />
+                          </span>
+                        </div>
+                      )}
+
+                      {provider !== undefined && selection !== null && reasoningDescriptor && (
+                        <div className="mx-botset-row mx-botset-row-static">
+                          <BrainIcon className="mx-botset-ic" />
+                          <span className="mx-botset-lbl">思考程度</span>
+                          <span className="mx-botset-sel-wrap">
+                            <select
+                              className="mx-botset-sel"
+                              aria-label="思考程度"
+                              value={reasoningValue ?? FOLLOW_DEFAULT}
+                              onChange={(event) => setReasoning(event.target.value)}
+                            >
+                              <option value={FOLLOW_DEFAULT}>跟随默认</option>
+                              {reasoningChoices.map((choice) => (
+                                <option key={choice.id} value={choice.id}>
+                                  {choice.label}
+                                </option>
+                              ))}
+                            </select>
+                            <ChevronsUpDownIcon className="mx-botset-sel-chev" aria-hidden="true" />
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="mx-botset-row mx-botset-row-static">
+                        <ShieldIcon className="mx-botset-ic" />
+                        <span className="mx-botset-lbl">运行权限</span>
+                        <span className="mx-botset-sel-wrap">
+                          <select
+                            className="mx-botset-sel"
+                            value={draft.runtimeMode}
+                            onChange={(event) =>
+                              set("runtimeMode", event.target.value as RuntimeMode)
+                            }
+                          >
+                            {modes.map((mode) => (
+                              <option key={mode} value={mode}>
+                                {RUNTIME_MODE_WORD[mode]}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronsUpDownIcon className="mx-botset-sel-chev" aria-hidden="true" />
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mx-botset-section">
+                    <div className="mx-botset-section-label">能力与配置</div>
+                    <div className="mx-botset-group">
+                      <button
+                        type="button"
+                        className="mx-botset-row"
+                        onClick={() => setSubpage("job")}
+                      >
+                        <FileTextIcon className="mx-botset-ic" />
+                        <span className="mx-botset-lbl">职责说明</span>
+                        <span className="mx-botset-val">
+                          {draft.job.trim() !== "" ? `${draft.job.trim().length} 字` : "未填写"}
+                        </span>
+                        <ChevronRightIcon className="mx-botset-chev" />
+                      </button>
+
+                      <button
+                        type="button"
+                        className="mx-botset-row"
+                        onClick={() => setSubpage("rules")}
+                      >
+                        <ZapIcon className="mx-botset-ic" />
+                        <span className="mx-botset-lbl">做法与规矩</span>
+                        <span className="mx-botset-val">
+                          {rulesCount > 0 ? `${rulesCount} 条` : "还没有"}
+                        </span>
+                        <ChevronRightIcon className="mx-botset-chev" />
+                      </button>
+
+                      {!isNew && (
+                        <button
+                          type="button"
+                          className="mx-botset-row"
+                          onClick={() => setSubpage("memory")}
                         >
-                          {modes.map((mode) => (
-                            <option key={mode} value={mode}>
-                              {RUNTIME_MODE_WORD[mode]}
-                            </option>
-                          ))}
-                        </select>
-                        <ChevronsUpDownIcon className="mx-botset-sel-chev" aria-hidden="true" />
-                      </span>
+                          <BrainIcon className="mx-botset-ic" />
+                          <span className="mx-botset-lbl">它记住了什么</span>
+                          <span className="mx-botset-val">
+                            {draft.memoryEnabled === false
+                              ? "已关闭"
+                              : notesRaw.trim() !== ""
+                                ? "已记录"
+                                : "还没有"}
+                          </span>
+                          <ChevronRightIcon className="mx-botset-chev" />
+                        </button>
+                      )}
+
+                      {!isNew && (
+                        <button
+                          type="button"
+                          className="mx-botset-row"
+                          onClick={() => setSubpage("proactive")}
+                        >
+                          <BellIcon className="mx-botset-ic" />
+                          <span className="mx-botset-lbl">主动提醒与任务接管</span>
+                          <span className="mx-botset-val">
+                            {proactiveSummary(props.botSpace.snapshot?.proactive)}
+                          </span>
+                          <ChevronRightIcon className="mx-botset-chev" />
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        className="mx-botset-row"
+                        onClick={() => setSubpage("workspace")}
+                      >
+                        <FolderCogIcon className="mx-botset-ic" />
+                        <span className="mx-botset-lbl">工作目录与调度</span>
+                        <span className="mx-botset-val">{dispatch}</span>
+                        <ChevronRightIcon className="mx-botset-chev" />
+                      </button>
+
+                      {!isNew && (
+                        <button
+                          type="button"
+                          className="mx-botset-row"
+                          onClick={() => setSubpage("connect")}
+                        >
+                          <PlugIcon className="mx-botset-ic" />
+                          <span className="mx-botset-lbl">外部接入</span>
+                          <span className="mx-botset-val">{feishuLabel}</span>
+                          <ChevronRightIcon className="mx-botset-chev" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
+              )}
 
-                <div className="mx-botset-section">
-                  <div className="mx-botset-section-label">能力与配置</div>
-                  <div className="mx-botset-group">
-                    <button
-                      type="button"
-                      className="mx-botset-row"
-                      onClick={() => setSubpage("job")}
-                    >
-                      <FileTextIcon className="mx-botset-ic" />
-                      <span className="mx-botset-lbl">职责说明</span>
-                      <span className="mx-botset-val">
-                        {draft.job.trim() !== "" ? `${draft.job.trim().length} 字` : "未填写"}
-                      </span>
-                      <ChevronRightIcon className="mx-botset-chev" />
-                    </button>
+              {tab === "routines" && !isNew && (
+                <BotRoutinesTab
+                  assistantId={base.id}
+                  botSpace={props.botSpace}
+                  channels={props.channels}
+                  onCreate={() => {
+                    setEditingRoutine(null);
+                    setSubpage("routine-edit");
+                  }}
+                  onEdit={(routine) => {
+                    setEditingRoutine(routine);
+                    setSubpage("routine-edit");
+                  }}
+                />
+              )}
 
-                    <button
-                      type="button"
-                      className="mx-botset-row"
-                      onClick={() => setSubpage("rules")}
-                    >
-                      <ZapIcon className="mx-botset-ic" />
-                      <span className="mx-botset-lbl">做法与规矩</span>
-                      <span className="mx-botset-val">
-                        {rulesCount > 0 ? `${rulesCount} 条` : "还没有"}
-                      </span>
-                      <ChevronRightIcon className="mx-botset-chev" />
-                    </button>
-
-                    {!isNew && (
-                      <button
-                        type="button"
-                        className="mx-botset-row"
-                        onClick={() => setSubpage("memory")}
-                      >
-                        <BrainIcon className="mx-botset-ic" />
-                        <span className="mx-botset-lbl">它记住了什么</span>
-                        <span className="mx-botset-val">
-                          {draft.memoryEnabled === false
-                            ? "已关闭"
-                            : notesRaw.trim() !== ""
-                              ? "已记录"
-                              : "还没有"}
-                        </span>
-                        <ChevronRightIcon className="mx-botset-chev" />
-                      </button>
-                    )}
-
-                    {!isNew && (
-                      <button
-                        type="button"
-                        className="mx-botset-row"
-                        onClick={() => setSubpage("proactive")}
-                      >
-                        <BellIcon className="mx-botset-ic" />
-                        <span className="mx-botset-lbl">主动提醒与任务接管</span>
-                        <span className="mx-botset-val">
-                          {proactiveSummary(props.botSpace.snapshot?.proactive)}
-                        </span>
-                        <ChevronRightIcon className="mx-botset-chev" />
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      className="mx-botset-row"
-                      onClick={() => setSubpage("workspace")}
-                    >
-                      <FolderCogIcon className="mx-botset-ic" />
-                      <span className="mx-botset-lbl">工作目录与调度</span>
-                      <span className="mx-botset-val">{dispatch}</span>
-                      <ChevronRightIcon className="mx-botset-chev" />
-                    </button>
-
-                    {!isNew && (
-                      <button
-                        type="button"
-                        className="mx-botset-row"
-                        onClick={() => setSubpage("connect")}
-                      >
-                        <PlugIcon className="mx-botset-ic" />
-                        <span className="mx-botset-lbl">外部接入</span>
-                        <span className="mx-botset-val">{feishuLabel}</span>
-                        <ChevronRightIcon className="mx-botset-chev" />
-                      </button>
-                    )}
-                  </div>
+              {tab === "sessions" && !isNew && (
+                <div className="mx-botset-sections">
+                  {ownBindings.length === 0 ? (
+                    <div className="px-2 py-3 text-xs text-muted-foreground">
+                      暂无已关联的频道会话
+                    </div>
+                  ) : (
+                    <div className="mx-botset-group">
+                      {ownBindings.map((binding) => {
+                        const channel = props.channels.find(
+                          (candidate) => candidate.id === binding.channelId,
+                        );
+                        return (
+                          <button
+                            key={`${binding.channelId}:${binding.threadId}`}
+                            type="button"
+                            className="mx-botset-row"
+                            onClick={() => openThread(binding.threadId)}
+                          >
+                            <span className="mx-botset-lbl">
+                              {channel?.name ?? binding.channelId}
+                            </span>
+                            <ExternalLinkIcon className="mx-botset-chev" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
-
-            {tab === "routines" && !isNew && (
-              <BotRoutinesTab
-                assistantId={base.id}
-                botSpace={props.botSpace}
-                channels={props.channels}
-                onCreate={() => {
-                  setEditingRoutine(null);
-                  setSubpage("routine-edit");
-                }}
-                onEdit={(routine) => {
-                  setEditingRoutine(routine);
-                  setSubpage("routine-edit");
-                }}
-              />
-            )}
-
-            {tab === "sessions" && !isNew && (
-              <div className="mx-botset-sections">
-                {ownBindings.length === 0 ? (
-                  <div className="px-2 py-3 text-xs text-muted-foreground">
-                    暂无已关联的频道会话
-                  </div>
-                ) : (
-                  <div className="mx-botset-group">
-                    {ownBindings.map((binding) => {
-                      const channel = props.channels.find(
-                        (candidate) => candidate.id === binding.channelId,
-                      );
-                      return (
-                        <button
-                          key={`${binding.channelId}:${binding.threadId}`}
-                          type="button"
-                          className="mx-botset-row"
-                          onClick={() => openThread(binding.threadId)}
-                        >
-                          <span className="mx-botset-lbl">
-                            {channel?.name ?? binding.channelId}
-                          </span>
-                          <ExternalLinkIcon className="mx-botset-chev" />
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
+              )}
+            </div>
           </>
         ) : subpage === "profile" ? (
           <ProfileSubpage draft={draft} isNew={isNew} set={set} onError={flash} />

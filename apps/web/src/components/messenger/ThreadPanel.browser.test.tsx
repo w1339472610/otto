@@ -602,7 +602,7 @@ it("hides the reopen/archive action while an assistant is actively replying in a
   expect(screen.getByRole("button", { name: "收尾" }).query()).toBeNull();
 });
 
-it("renders Feishu-aligned origin subtitle, composite avatar, and subscribe toggle", async () => {
+it("renders Feishu-aligned origin subtitle and subscribe toggle", async () => {
   const setTopicSubscription = vi.fn();
   const actions: MxActions = {
     ...makeActions(),
@@ -646,9 +646,6 @@ it("renders Feishu-aligned origin subtitle, composite avatar, and subscribe togg
     </div>,
     { router: false },
   );
-
-  expect(document.querySelector(".mx-thread-avatar-main")).not.toBeNull();
-  expect(document.querySelector(".mx-thread-avatar-badge .mx-face")).not.toBeNull();
 
   const originBtn = screen.getByRole("button", { name: "主管和吴春霖的会话" });
   await expect.element(originBtn).toBeVisible();

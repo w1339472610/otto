@@ -7,7 +7,6 @@ import {
   ChevronLeftIcon,
   CircleCheckIcon,
   Maximize2Icon,
-  MessageSquareTextIcon,
   Minimize2Icon,
   MoreHorizontalIcon,
   RotateCcwIcon,
@@ -28,7 +27,6 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 
-import { AssistantFace, RoomFace } from "./Faces";
 import { LoadEarlierMessages } from "./LoadEarlierMessages";
 import { MessageItem, Star, TASK_WORDS } from "./MessageItem";
 import { MessengerComposer } from "./MessengerComposer";
@@ -262,18 +260,6 @@ export function ThreadPanel(props: {
           <ChevronLeftIcon />
         </button>
         <div className="mx-thread-head-left">
-          <div className="mx-thread-avatar" aria-hidden="true">
-            <span className="mx-thread-avatar-main">
-              <MessageSquareTextIcon />
-            </span>
-            <span className="mx-thread-avatar-badge">
-              {props.room.kind === "dm" ? (
-                <AssistantFace assistant={dmAssistant} size={16} />
-              ) : (
-                <RoomFace room={props.room} assistants={space.assistants} size={16} />
-              )}
-            </span>
-          </div>
           <div className="mx-thread-head-main">
             <div className="mx-thread-title-row">
               <h2 className="mx-thread-heading">话题</h2>

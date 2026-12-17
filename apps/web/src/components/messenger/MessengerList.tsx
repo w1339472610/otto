@@ -1,4 +1,5 @@
 import {
+  ArchiveIcon,
   ArrowLeftIcon,
   AtSignIcon,
   BellOffIcon,
@@ -31,18 +32,21 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInput } from "../ui/sidebar";
 import { SidebarSearchField } from "../sidebar/SidebarSearchField";
 import { CreateChannelDialog } from "./CreateChannelDialog";
-import { AssistantFace, isLobbyRoom, RoomFace } from "./Faces";
+import { AssistantFace, isLobbyRoom, RoomFace, TopicFace } from "./Faces";
 import {
   assistantOf,
   listTime,
   oneLine,
   roomMessages,
   roomPreview,
+  spaceSettledTopics,
   spaceSubscribedTopics,
+  spaceMessageTopics,
   speakerName,
   type MxAssistant,
   type MxRoom,
   type MxSpace,
+  type MxSubscribedTopic,
 } from "./messengerModel";
 import {
   setGroupRailOpen,
@@ -58,6 +62,15 @@ import {
 
 type ScopeTab = "all" | BotSidebarTabKey;
 
+type MessageListRow =
+  | { readonly kind: "room"; readonly key: string; readonly at: number; readonly room: MxRoom }
+  | {
+      readonly kind: "topic";
+      readonly key: string;
+      readonly at: number;
+      readonly topic: MxSubscribedTopic;
+    };
+
 interface ContextMenuState {
   readonly x: number;
   readonly y: number;
@@ -65,7 +78,13 @@ interface ContextMenuState {
 }
 
 const PRIMARY_GROUP_KEYS: ReadonlyArray<BotSidebarTabKey> = ["unread", "waiting", "mention"];
-const CATEGORY_GROUP_KEYS: ReadonlyArray<BotSidebarTabKey> = ["dm", "channel", "topic", "solved"];
+const CATEGORY_GROUP_KEYS: ReadonlyArray<BotSidebarTabKey> = [
+  "dm",
+  "channel",
+  "topic",
+  "settled",
+  "solved",
+];
 
 const GROUP_LABELS: Readonly<Record<ScopeTab, string>> = {
   all: "消息",
@@ -75,6 +94,7 @@ const GROUP_LABELS: Readonly<Record<ScopeTab, string>> = {
   dm: "助手",
   channel: "频道",
   topic: "话题",
+  settled: "已收尾",
   solved: "已完成",
 };
 
@@ -106,6 +126,7 @@ export function MessengerList(props: {
   readonly space: MxSpace;
   readonly now: number;
   readonly roomId: string | undefined;
+  readonly activeThreadKey?: string | undefined;
   readonly onOpenRoom: (roomId: string) => void;
   readonly onOpenThread: (roomId: string, seq: number) => void;
   readonly onOpenSettings: (roomId: string) => void;
@@ -270,11 +291,15 @@ export function MessengerList(props: {
   );
 
   const allSubscribedTopics = spaceSubscribedTopics(space);
-  const topics = allSubscribedTopics.filter(({ title, roomId }) => {
+  const allSettledTopics = spaceSettledTopics(space);
+  const matchesTopic = ({ title, roomId }: MxSubscribedTopic) => {
     if (matches(title)) return true;
     const originRoom = space.rooms.find((room) => room.id === roomId);
     return originRoom !== undefined && matches(originRoom.title);
-  });
+  };
+  const messageTopics = spaceMessageTopics(space).filter(matchesTopic);
+  const topics = allSubscribedTopics.filter(matchesTopic);
+  const settledTopics = allSettledTopics.filter(matchesTopic);
 
   const openRoomContextMenu = (event: ReactMouseEvent, room: MxRoom) => {
     event.preventDefault();
@@ -405,8 +430,184 @@ export function MessengerList(props: {
     </div>
   );
 
+  const renderTopicRow = ({
+    key,
+    roomId,
+    recordSeq,
+    title,
+    root,
+    task,
+    topicState,
+    effectiveStatus,
+    lastAt,
+  }: MxSubscribedTopic) => {
+    const isSelected = props.activeThreadKey === key;
+    const isSettled = topicState.archived;
+    const isWorking = !isSettled && effectiveStatus === "running";
+    const isWaiting = !isSettled && !isWorking && effectiveStatus === "waiting";
+    const last = topicState.replies.at(-1);
+
+    const participantIds = new Set<string>();
+    const addParticipant = (id: string | undefined) => {
+      if (id !== undefined && id !== "me") participantIds.add(id);
+    };
+    addParticipant(root?.by);
+    for (const item of topicState.tasks) {
+      addParticipant(item.requesterId);
+      addParticipant(item.doerId);
+    }
+    addParticipant(task?.doerId);
+    for (const reply of topicState.replies) {
+      addParticipant(reply.by);
+    }
+    addParticipant(topicState.activeActorId);
+
+    const participants = [...participantIds]
+      .map((id) => assistantOf(space, id))
+      .filter((assistant): assistant is MxAssistant => assistant !== undefined);
+
+    const actor =
+      assistantOf(space, topicState.activeActorId ?? task?.doerId ?? last?.by ?? root?.by) ??
+      participants[0];
+
+    const previewLine =
+      last !== undefined
+        ? `${speakerName(space, last.by, "你")}：${oneLine(last.text)}`
+        : isWorking
+          ? `${actor?.name ?? "助手"}：工作中`
+          : oneLine(root?.text ?? "");
+
+    const canArchive =
+      props.onArchiveTask !== undefined &&
+      topicState.tasks.length > 0 &&
+      (isSettled
+        ? topicState.tasks.some((item) => item.archived === true)
+        : topicState.tasks.some((item) => item.archived !== true));
+
+    const toggleTopicArchive = (event: ReactMouseEvent) => {
+      event.stopPropagation();
+      if (props.onArchiveTask === undefined || topicState.tasks.length === 0) return;
+      const nextArchived = !isSettled;
+      const targets = topicState.tasks.filter((item) =>
+        nextArchived ? item.archived !== true : item.archived === true,
+      );
+      for (const target of targets.length > 0 ? targets : topicState.tasks) {
+        props.onArchiveTask(target.id, nextArchived);
+      }
+    };
+
+    return (
+      <div
+        key={key}
+        className="mx-v2-row"
+        data-kind="topic"
+        data-settled={isSettled || undefined}
+        data-on={isSelected || undefined}
+        onClick={() => props.onOpenThread(roomId, recordSeq)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            props.onOpenThread(roomId, recordSeq);
+          }
+        }}
+      >
+        <div className="mx-v2-row-avatar">
+          <TopicFace assistants={participants} size={36} settled={isSettled} />
+          {isWorking ? (
+            <span className="mx-felt-badge mx-felt-working" aria-label="后台执行中">
+              <i />
+              <i />
+              <i />
+            </span>
+          ) : isWaiting ? (
+            <span className="mx-felt-badge mx-felt-waiting" aria-label="等你拍板">
+              !
+            </span>
+          ) : (
+            <span
+              className="mx-topic-corner-badge"
+              data-settled={isSettled || undefined}
+              aria-hidden
+            >
+              {isSettled ? (
+                <svg viewBox="0 0 12 12" width="8" height="8" fill="none">
+                  <path
+                    d="M2.5 6.2L5 8.6L9.6 3.6"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 12 12" width="8" height="8" fill="currentColor">
+                  <path d="M6 1.5C3.2 1.5 1 3.3 1 5.6C1 6.8 1.6 7.9 2.6 8.6L2 10.6L4.3 9.6C4.8 9.7 5.4 9.8 6 9.8C8.8 9.8 11 8 11 5.6C11 3.3 8.8 1.5 6 1.5Z" />
+                </svg>
+              )}
+            </span>
+          )}
+        </div>
+        <div className="mx-v2-row-main">
+          <div className="mx-v2-row-top">
+            <span className="mx-v2-row-title">{title}</span>
+            <span className="mx-v2-row-time">{listTime(lastAt, now)}</span>
+            {canArchive && (
+              <SharedTooltipTrigger
+                side="right"
+                label={isSettled ? "重新打开话题" : "收尾话题"}
+                render={
+                  <button
+                    type="button"
+                    className="mx-v2-solve-btn"
+                    aria-label={isSettled ? "重新打开话题" : "收尾话题"}
+                    onClick={toggleTopicArchive}
+                  >
+                    {isSettled ? (
+                      <>
+                        <RotateCcwIcon className="size-3.5" />
+                        <span>恢复</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckIcon className="size-3.5" />
+                        <span>收尾</span>
+                      </>
+                    )}
+                  </button>
+                }
+              />
+            )}
+          </div>
+          <div className="mx-v2-row-preview mx-v2-row-preview-topic">
+            <span className="mx-v2-topic-pill" data-settled={isSettled || undefined}>
+              话题
+            </span>
+            <span className="mx-v2-row-preview-text">{previewLine}</span>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const allMessageRows: ReadonlyArray<MessageListRow> = [
+    ...allActiveRooms.map((room): MessageListRow => ({
+      kind: "room",
+      key: room.id,
+      at: latest(room),
+      room,
+    })),
+    ...messageTopics.map((topic): MessageListRow => ({
+      kind: "topic",
+      key: topic.key,
+      at: topic.lastAt,
+      topic,
+    })),
+  ].toSorted((left, right) => right.at - left.at);
+
   const groupCounts: Readonly<Record<ScopeTab, number>> = {
-    all: allActiveRooms.length,
+    all: allMessageRows.length,
     unread: sortedRooms.filter(
       (room) =>
         !ui.solvedRoomIds.includes(room.id) &&
@@ -421,6 +622,7 @@ export function MessengerList(props: {
     dm: sortedRooms.filter((room) => room.kind === "dm").length + freshAssistants.length,
     channel: sortedRooms.filter((room) => room.kind === "channel").length,
     topic: allSubscribedTopics.length,
+    settled: allSettledTopics.length,
     solved: sortedRooms.filter((room) => ui.solvedRoomIds.includes(room.id)).length,
   };
 
@@ -440,6 +642,8 @@ export function MessengerList(props: {
         return <HashIcon className="mx-v2-group-ico" />;
       case "topic":
         return <MessageCircleIcon className="mx-v2-group-ico" />;
+      case "settled":
+        return <ArchiveIcon className="mx-v2-group-ico" />;
       case "solved":
         return <CheckCircle2Icon className="mx-v2-group-ico" />;
     }
@@ -790,8 +994,12 @@ export function MessengerList(props: {
         <div className="mx-v2-scroll">
           {effectiveScope === "all" && (
             <>
-              {allActiveRooms.map((room) => renderRoomRow(room, { allowSolve: true }))}
-              {allActiveRooms.length === 0 && (
+              {allMessageRows.map((row) =>
+                row.kind === "room"
+                  ? renderRoomRow(row.room, { allowSolve: true })
+                  : renderTopicRow(row.topic),
+              )}
+              {allMessageRows.length === 0 && (
                 <div className="mx-v2-empty-hint">
                   {needle !== "" ? "没有匹配的对话" : "当前活跃对话已全部收起"}
                 </div>
@@ -847,68 +1055,15 @@ export function MessengerList(props: {
 
           {effectiveScope === "topic" && (
             <>
-              {topics.map(
-                ({
-                  key,
-                  roomId,
-                  recordSeq,
-                  title,
-                  root,
-                  task,
-                  topicState,
-                  effectiveStatus,
-                  lastAt,
-                }) => {
-                  const originRoom = space.rooms.find((room) => room.id === roomId);
-                  const last = topicState.replies.at(-1);
-                  const actor = assistantOf(
-                    space,
-                    topicState.activeActorId ?? task?.doerId ?? last?.by ?? root?.by,
-                  );
-                  const previewLine =
-                    last !== undefined
-                      ? `${speakerName(space, last.by, "你")}：${oneLine(last.text)}`
-                      : effectiveStatus === "running"
-                        ? `${actor?.name ?? "助手"}：工作中`
-                        : oneLine(root?.text ?? "");
-                  return (
-                    <div
-                      key={key}
-                      className="mx-v2-row"
-                      onClick={() => props.onOpenThread(roomId, recordSeq)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          props.onOpenThread(roomId, recordSeq);
-                        }
-                      }}
-                    >
-                      <div className="mx-v2-row-avatar">
-                        {actor !== undefined ? (
-                          <AssistantFace
-                            assistant={actor}
-                            size={32}
-                            working={effectiveStatus === "running"}
-                            animate
-                          />
-                        ) : (
-                          <RoomFace room={originRoom} assistants={space.assistants} size={32} />
-                        )}
-                      </div>
-                      <div className="mx-v2-row-main">
-                        <div className="mx-v2-row-top">
-                          <span className="mx-v2-row-title">{title}</span>
-                          <span className="mx-v2-row-time">{listTime(lastAt, now)}</span>
-                        </div>
-                        <div className="mx-v2-row-preview">{previewLine}</div>
-                      </div>
-                    </div>
-                  );
-                },
-              )}
+              {topics.map(renderTopicRow)}
               {topics.length === 0 && <div className="mx-v2-empty-hint">暂无订阅的话题</div>}
+            </>
+          )}
+
+          {effectiveScope === "settled" && (
+            <>
+              {settledTopics.map(renderTopicRow)}
+              {settledTopics.length === 0 && <div className="mx-v2-empty-hint">暂无已收尾话题</div>}
             </>
           )}
 

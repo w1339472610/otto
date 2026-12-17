@@ -26,13 +26,17 @@ import { useBotSpace } from "./useBotSpace";
 
 function parseSpaceSearch(searchStr: string): {
   readonly channel?: string;
+  readonly thread?: number;
   readonly mock?: "1";
 } {
   const params = new URLSearchParams(searchStr);
   const channel = params.get("channel") ?? undefined;
+  const rawThread = params.get("thread");
+  const parsedThread = rawThread !== null && rawThread !== "" ? Number(rawThread) : Number.NaN;
   const mock = params.get("mock");
   return {
     ...(channel ? { channel } : {}),
+    ...(Number.isFinite(parsedThread) ? { thread: parsedThread } : {}),
     ...(mock === "1" ? { mock: "1" } : {}),
   };
 }
@@ -323,6 +327,11 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
           space={space}
           now={now}
           roomId={activeRoom?.id}
+          activeThreadKey={
+            activeRoom !== undefined && parsed.thread !== undefined
+              ? `${activeRoom.id}:${parsed.thread}`
+              : undefined
+          }
           onOpenRoom={handleOpenRoom}
           onOpenThread={handleOpenThread}
           onOpenSettings={handleOpenSettingsForRoom}
