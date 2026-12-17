@@ -69,7 +69,9 @@ import {
 import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
 import { TaskDispatchRelay } from "./TaskDispatchRelay";
 import {
+  briefingGreetingZh,
   buildSnoozePresets,
+  formatBriefingDateZh,
   formatSnoozeUntilZh,
   partitionDigestItems,
   shownDigestRowCount,
@@ -1063,7 +1065,7 @@ function MessageArtifacts(props: {
 const DIGEST_PREVIEW_LIMIT = 5;
 
 interface DigestUndoState {
-  readonly itemId: string;
+  readonly itemIds: ReadonlyArray<string>;
   readonly label: string;
   readonly undoAction: "restore" | "done";
 }
@@ -1112,21 +1114,21 @@ function DigestSnoozeMenu(props: {
   );
 }
 
-/** Aggregated proactive reminder / daily briefing card (four-tier triage + inline wrap-up & snooze). */
+/** Aggregated proactive reminder / daily briefing card (left-rail editorial brief + inline hover wrap-up & snooze). */
 function DigestCard(props: {
   readonly space: MxSpace;
   readonly roomId: string;
   readonly seq: number;
+  readonly at?: number;
   readonly digest: MxDigest;
   readonly actions: MxActions;
 }) {
-  const { space, roomId, seq, digest, actions } = props;
-  const [expandedNeedsAll, setExpandedNeedsAll] = useState(false);
+  const { space, roomId, seq, at, digest, actions } = props;
+  const [expandedAttentionAll, setExpandedAttentionAll] = useState(false);
   const [expandedWhenHandled, setExpandedWhenHandled] = useState(false);
   const [openAuto, setOpenAuto] = useState(false);
   const [openLow, setOpenLow] = useState(false);
   const [openHandled, setOpenHandled] = useState(false);
-  const [openRowKey, setOpenRowKey] = useState<string | null>(null);
   const [lastUndo, setLastUndo] = useState<DigestUndoState | null>(null);
 
   const canAct = actions.actDigestItem !== undefined;
@@ -1134,16 +1136,16 @@ function DigestCard(props: {
     digest.kind === "briefing" &&
     digest.items.some((item) => item.tier !== undefined || item.id !== undefined);
 
-  const { needsYou, autoClosed, low, handled } = partitionDigestItems(digest.items);
+  const { needsYou, urgent, attention, autoClosed, low, handled } = partitionDigestItems(
+    digest.items,
+  );
   const isAllHandled = isTriagedBriefing && needsYou.length === 0;
   const isCollapsed = isAllHandled && !expandedWhenHandled;
-  const approvalCount = needsYou.filter((item) => item.approval === true).length;
-  const baseCap = Math.max(DIGEST_PREVIEW_LIMIT, approvalCount);
-  const visibleNeedsLimit = expandedNeedsAll
-    ? needsYou.length
-    : shownDigestRowCount(needsYou.length, baseCap);
-  const visibleNeeds = needsYou.slice(0, visibleNeedsLimit);
-  const hiddenNeedsCount = needsYou.length - visibleNeeds.length;
+  const visibleAttentionLimit = expandedAttentionAll
+    ? attention.length
+    : shownDigestRowCount(attention.length, DIGEST_PREVIEW_LIMIT);
+  const visibleAttention = attention.slice(0, visibleAttentionLimit);
+  const hiddenAttentionCount = attention.length - visibleAttention.length;
 
   const navigateItem = (item: MxDigestItem): (() => void) | undefined => {
     if (item.taskId !== undefined) {
@@ -1173,17 +1175,42 @@ function DigestCard(props: {
     if (!canAct || item.id === undefined) return;
     actions.actDigestItem?.(roomId, seq, item.id, action, snoozedUntil);
     if (action === "done") {
-      setLastUndo({ itemId: item.id, label: "已收尾", undoAction: "restore" });
+      setLastUndo({ itemIds: [item.id], label: "已收尾", undoAction: "restore" });
       setExpandedWhenHandled(false);
     } else if (action === "snooze") {
-      setLastUndo({ itemId: item.id, label: "已延后", undoAction: "restore" });
+      setLastUndo({ itemIds: [item.id], label: "已延后", undoAction: "restore" });
       setExpandedWhenHandled(false);
     } else if (action === "reopen_auto") {
-      setLastUndo({ itemId: item.id, label: "已撤回收尾", undoAction: "done" });
+      setLastUndo({ itemIds: [item.id], label: "已撤回收尾", undoAction: "done" });
     } else {
       setLastUndo(null);
     }
-    setOpenRowKey((prev) => (prev === item.id ? null : prev));
+  };
+
+  const runBatchDone = (batchItems: ReadonlyArray<MxDigestItem>) => {
+    if (!canAct) return;
+    const ids: Array<string> = [];
+    for (const item of batchItems) {
+      if (item.id === undefined) continue;
+      actions.actDigestItem?.(roomId, seq, item.id, "done", undefined);
+      ids.push(item.id);
+    }
+    if (ids.length > 0) {
+      setLastUndo({
+        itemIds: ids,
+        label: `已批量收尾 ${ids.length} 项`,
+        undoAction: "restore",
+      });
+      setExpandedWhenHandled(false);
+    }
+  };
+
+  const triggerUndo = () => {
+    if (lastUndo === null || !canAct) return;
+    for (const itemId of lastUndo.itemIds) {
+      actions.actDigestItem?.(roomId, seq, itemId, lastUndo.undoAction, undefined);
+    }
+    setLastUndo(null);
   };
 
   const headerParts: Array<string> = [];
@@ -1197,353 +1224,413 @@ function DigestCard(props: {
     if (low.length > 0) headerParts.push(`${low.length} 项低优`);
   }
 
-  const renderCompactRow = (
-    item: MxDigestItem,
-    idx: number,
-    group: "needs" | "auto" | "low" | "handled",
-  ) => {
-    const key =
-      item.id ?? `${group}:${item.taskId ?? item.channelId ?? ""}:${item.seq ?? ""}:${idx}`;
-    const isExpanded = openRowKey === key;
-    const onOpen = navigateItem(item);
-    const tone =
-      group === "auto"
-        ? "auto"
-        : group === "handled"
-          ? "muted"
-          : item.approval === true
-            ? "error"
-            : (item.tone ?? (digest.kind === "stall" ? "warn" : "info"));
-    const actionable = canAct && item.id !== undefined;
-    const hasDetails =
-      item.reason !== undefined || item.detail !== undefined || onOpen !== undefined || actionable;
+  // Non-triaged digest (e.g. stall reminders): keep compact interactive list.
+  if (!isTriagedBriefing) {
+    return (
+      <section className="mx-digest" data-kind={digest.kind}>
+        <header>
+          <span className="mx-digest-kind" data-kind={digest.kind}>
+            {digest.kind === "stall" ? <BellIcon /> : <BotIcon />}
+          </span>
+          <div className="mx-digest-head-text">
+            <h4>{digest.title}</h4>
+            <span className="mx-digest-summary">
+              {digest.summary ?? `${digest.items.length} 项`}
+            </span>
+          </div>
+          <span className="mx-state-pill" data-s={digest.kind === "stall" ? "waiting" : "brand"}>
+            {digest.items.length} 项
+          </span>
+        </header>
+        <div className="mx-digest-list">
+          {digest.items.map((item, idx) => {
+            const key =
+              item.id ?? `stall:${item.taskId ?? item.channelId ?? ""}:${item.seq ?? ""}:${idx}`;
+            const onOpen = navigateItem(item);
+            const tone = item.tone ?? (digest.kind === "stall" ? "warn" : "info");
+            return (
+              <div key={key} className="mx-digest-item">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  className="mx-digest-row"
+                  onClick={() => onOpen?.()}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      onOpen?.();
+                    }
+                  }}
+                >
+                  <span className="mx-digest-dot-only" data-tone={tone} />
+                  <span className="mx-digest-title" data-tip={item.title}>
+                    {item.title}
+                  </span>
+                  <span className="mx-digest-tail">
+                    {item.meta !== undefined && <span className="mx-digest-meta">{item.meta}</span>}
+                    {onOpen !== undefined && <ChevronRightIcon className="mx-digest-chev" />}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    );
+  }
 
-    const rightMeta =
-      group === "handled"
-        ? item.status === "snoozed"
-          ? `延至 ${formatSnoozeUntilZh(item.snoozedUntil, space.now)}`
-          : "已收尾"
-        : group === "auto"
-          ? "自动"
-          : item.meta;
+  const timestampMs = at ?? space.now;
+  const greeting = briefingGreetingZh(timestampMs);
+  const dateLabel = formatBriefingDateZh(timestampMs);
+
+  const renderBriefEntry = (item: MxDigestItem, idx: number, band: "urgent" | "attention") => {
+    const key =
+      item.id ?? `${band}:${item.taskId ?? item.channelId ?? ""}:${item.seq ?? ""}:${idx}`;
+    const onOpen = navigateItem(item);
+    const actionable = canAct && item.id !== undefined;
+    const primaryCopy = item.detail?.trim() || item.reason?.trim() || "";
+    const secondaryCopy =
+      item.detail?.trim() && item.reason?.trim() && item.detail.trim() !== item.reason.trim()
+        ? item.reason.trim()
+        : "";
+    const channelTitle =
+      item.channelId !== undefined
+        ? space.rooms.find((room) => room.id === item.channelId)?.title
+        : undefined;
+    const linkLabel = channelTitle ?? "查看关联话题";
 
     return (
       <div
         key={key}
-        className="mx-digest-item"
-        data-group={group}
-        data-expanded={isExpanded ? "true" : undefined}
+        className="mx-brief-entry"
+        data-band={band}
         data-approval={item.approval === true ? "true" : undefined}
       >
-        <div
-          role="button"
-          tabIndex={0}
-          className="mx-digest-row"
-          onClick={() => {
-            if (isTriagedBriefing && hasDetails) {
-              setOpenRowKey((prev) => (prev === key ? null : key));
-            } else {
-              onOpen?.();
-            }
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              if (isTriagedBriefing && hasDetails) {
-                setOpenRowKey((prev) => (prev === key ? null : key));
-              } else {
-                onOpen?.();
-              }
-            }
-          }}
-        >
-          <span className="mx-digest-dot-only" data-tone={tone} />
-          <span className="mx-digest-title" data-tip={item.title}>
-            {item.title}
-          </span>
-          {item.approval === true && group === "needs" && (
-            <span className="mx-digest-tag" data-tone="approval">
-              审批
-            </span>
+        <div className="mx-brief-prose">
+          <strong className="mx-brief-entry-title">{item.title}</strong>
+          {primaryCopy !== "" && <span className="mx-brief-entry-text">：{primaryCopy}</span>}
+          {secondaryCopy !== "" && (
+            <span className="mx-brief-entry-reason">（{secondaryCopy}）</span>
           )}
-          <span className="mx-digest-tail">
-            {rightMeta !== undefined && (
-              <span className="mx-digest-meta" data-group={group}>
-                {rightMeta}
-              </span>
-            )}
-            {actionable && (
-              <span
-                className="mx-digest-hover-actions"
-                onClick={(event) => event.stopPropagation()}
-              >
-                {(group === "needs" || group === "low") && (
-                  <>
-                    <button
-                      type="button"
-                      className="mx-digest-icon-btn"
-                      data-tip="收尾"
-                      aria-label="收尾"
-                      onClick={() => runAction(item, "done")}
-                    >
-                      <CheckIcon className="size-3.5" />
-                    </button>
-                    <DigestSnoozeMenu
-                      nowMs={space.now}
-                      iconOnly
-                      onPick={(untilIso) => runAction(item, "snooze", untilIso)}
-                    />
-                  </>
-                )}
-                {group === "auto" && (
-                  <button
-                    type="button"
-                    className="mx-digest-text-btn"
-                    aria-label="撤回收尾"
-                    onClick={() => runAction(item, "reopen_auto")}
-                  >
-                    <RotateCcwIcon className="size-3" />
-                    <span>撤回收尾</span>
-                  </button>
-                )}
-                {group === "handled" && (
-                  <button
-                    type="button"
-                    className="mx-digest-text-btn"
-                    aria-label={item.status === "snoozed" ? "取消延后" : "恢复"}
-                    onClick={() => runAction(item, "restore")}
-                  >
-                    <RotateCcwIcon className="size-3" />
-                    <span>{item.status === "snoozed" ? "取消延后" : "恢复"}</span>
-                  </button>
-                )}
-              </span>
-            )}
-            {!isTriagedBriefing && onOpen !== undefined && (
-              <ChevronRightIcon className="mx-digest-chev" />
-            )}
-          </span>
         </div>
-
-        {isExpanded && (
-          <div className="mx-digest-expand">
-            {item.reason !== undefined && (
-              <p className="mx-digest-reason">
-                <span className="mx-digest-reason-label">
-                  {group === "auto" ? "自动收尾依据" : "判定依据"}
-                </span>
-                <span>{item.reason}</span>
-              </p>
+        <div className="mx-brief-entry-foot">
+          <div className="mx-brief-ref-group">
+            {onOpen !== undefined ? (
+              <button type="button" className="mx-brief-ref" onClick={onOpen}>
+                {item.taskId !== undefined ? (
+                  <FileTextIcon className="mx-brief-ref-icon" />
+                ) : (
+                  <MessageSquareIcon className="mx-brief-ref-icon" />
+                )}
+                <span className="mx-brief-ref-title">{linkLabel}</span>
+              </button>
+            ) : null}
+            {item.meta !== undefined && (
+              <span className="mx-brief-meta">
+                {onOpen !== undefined ? `· ${item.meta}` : item.meta}
+              </span>
             )}
-            {item.detail !== undefined && item.detail !== item.reason && (
-              <p className="mx-digest-expand-detail">{item.detail}</p>
-            )}
-            <div className="mx-digest-expand-actions">
-              {actionable && (group === "needs" || group === "low") && (
-                <>
-                  <button
-                    type="button"
-                    className="mx-digest-action-btn"
-                    data-primary="true"
-                    onClick={() => runAction(item, "done")}
-                  >
-                    <CheckIcon className="size-3" />
-                    <span>收尾</span>
-                  </button>
-                  <DigestSnoozeMenu
-                    nowMs={space.now}
-                    triggerClassName="mx-digest-action-btn"
-                    triggerLabel="稍后"
-                    onPick={(untilIso) => runAction(item, "snooze", untilIso)}
-                  />
-                </>
-              )}
-              {actionable && group === "auto" && (
-                <button
-                  type="button"
-                  className="mx-digest-action-btn"
-                  onClick={() => runAction(item, "reopen_auto")}
-                >
-                  <RotateCcwIcon className="size-3" />
-                  <span>撤回收尾</span>
-                </button>
-              )}
-              {actionable && group === "handled" && (
-                <button
-                  type="button"
-                  className="mx-digest-action-btn"
-                  onClick={() => runAction(item, "restore")}
-                >
-                  <RotateCcwIcon className="size-3" />
-                  <span>{item.status === "snoozed" ? "取消延后" : "恢复"}</span>
-                </button>
-              )}
-              {onOpen !== undefined && (
-                <button type="button" className="mx-digest-action-btn" onClick={onOpen}>
-                  <span>打开话题</span>
-                  <ChevronRightIcon className="size-3" />
-                </button>
-              )}
+          </div>
+          {actionable && (
+            <div className="mx-brief-actions">
+              <button
+                type="button"
+                className="mx-brief-act"
+                data-primary="true"
+                aria-label="收尾"
+                onClick={() => runAction(item, "done")}
+              >
+                <CheckIcon className="size-3" />
+                <span>收尾</span>
+              </button>
+              <DigestSnoozeMenu
+                nowMs={space.now}
+                triggerClassName="mx-brief-act"
+                triggerLabel="稍后"
+                onPick={(untilIso) => runAction(item, "snooze", untilIso)}
+              />
             </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const renderFooterRow = (item: MxDigestItem, idx: number, group: "auto" | "low" | "handled") => {
+    const key =
+      item.id ?? `${group}:${item.taskId ?? item.channelId ?? ""}:${item.seq ?? ""}:${idx}`;
+    const onOpen = navigateItem(item);
+    const actionable = canAct && item.id !== undefined;
+    const note =
+      group === "handled"
+        ? item.status === "snoozed"
+          ? `延至 ${formatSnoozeUntilZh(item.snoozedUntil, space.now)}`
+          : "已收尾"
+        : (item.reason ?? item.detail ?? item.meta);
+
+    return (
+      <div key={key} className="mx-brief-fold-row" data-group={group}>
+        <div className="mx-brief-fold-main">
+          {onOpen !== undefined ? (
+            <button type="button" className="mx-brief-fold-title" onClick={onOpen}>
+              {item.title}
+            </button>
+          ) : (
+            <span className="mx-brief-fold-title">{item.title}</span>
+          )}
+          {note !== undefined && note !== "" && (
+            <span className="mx-brief-fold-note">· {note}</span>
+          )}
+        </div>
+        {actionable && (
+          <div className="mx-brief-fold-actions">
+            {group === "auto" && (
+              <button
+                type="button"
+                className="mx-brief-act"
+                aria-label="撤回收尾"
+                onClick={() => runAction(item, "reopen_auto")}
+              >
+                <RotateCcwIcon className="size-3" />
+                <span>撤回收尾</span>
+              </button>
+            )}
+            {group === "low" && (
+              <>
+                <button
+                  type="button"
+                  className="mx-brief-act"
+                  aria-label="收尾"
+                  onClick={() => runAction(item, "done")}
+                >
+                  <CheckIcon className="size-3" />
+                  <span>收尾</span>
+                </button>
+                <DigestSnoozeMenu
+                  nowMs={space.now}
+                  triggerClassName="mx-brief-act"
+                  triggerLabel="稍后"
+                  onPick={(untilIso) => runAction(item, "snooze", untilIso)}
+                />
+              </>
+            )}
+            {group === "handled" && (
+              <button
+                type="button"
+                className="mx-brief-act"
+                aria-label={item.status === "snoozed" ? "取消延后" : "恢复"}
+                onClick={() => runAction(item, "restore")}
+              >
+                <RotateCcwIcon className="size-3" />
+                <span>{item.status === "snoozed" ? "取消延后" : "恢复"}</span>
+              </button>
+            )}
           </div>
         )}
       </div>
     );
   };
 
+  const hasFooterDisclosures = autoClosed.length > 0 || low.length > 0 || handled.length > 0;
+
   return (
     <section
-      className="mx-digest"
+      className="mx-digest mx-brief"
       data-kind={digest.kind}
       data-settled={isAllHandled || undefined}
       data-open={!isCollapsed || undefined}
     >
-      <header
-        role={isAllHandled ? "button" : undefined}
-        tabIndex={isAllHandled ? 0 : undefined}
-        aria-expanded={isAllHandled ? !isCollapsed : undefined}
-        onClick={isAllHandled ? () => setExpandedWhenHandled((value) => !value) : undefined}
-        onKeyDown={
-          isAllHandled
-            ? (event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  setExpandedWhenHandled((value) => !value);
-                }
-              }
-            : undefined
-        }
-      >
-        <span
-          className="mx-digest-kind"
-          data-kind={digest.kind}
-          data-settled={isAllHandled || undefined}
+      {isAllHandled ? (
+        <header
+          className="mx-brief-settled-head"
+          role="button"
+          tabIndex={0}
+          aria-expanded={!isCollapsed}
+          onClick={() => setExpandedWhenHandled((value) => !value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              setExpandedWhenHandled((value) => !value);
+            }
+          }}
         >
-          {isAllHandled ? <CheckIcon /> : digest.kind === "stall" ? <BellIcon /> : <BotIcon />}
-        </span>
-        <div className="mx-digest-head-text">
-          <h4>{digest.title}</h4>
-          <span className="mx-digest-summary">
-            {isTriagedBriefing
-              ? headerParts.join(" · ")
-              : (digest.summary ?? `${digest.items.length} 项`)}
+          <span className="mx-digest-kind" data-kind={digest.kind} data-settled>
+            <CheckIcon />
           </span>
-        </div>
-        {lastUndo !== null && canAct ? (
-          <button
-            type="button"
-            className="mx-digest-undo"
-            onClick={(event) => {
-              event.stopPropagation();
-              actions.actDigestItem?.(roomId, seq, lastUndo.itemId, lastUndo.undoAction);
-              setLastUndo(null);
-            }}
-          >
-            <Undo2Icon className="size-3" />
-            <span>撤销{lastUndo.label}</span>
-          </button>
-        ) : !isTriagedBriefing ? (
-          <span className="mx-state-pill" data-s={digest.kind === "stall" ? "waiting" : "brand"}>
-            {digest.items.length} 项
-          </span>
-        ) : null}
-        {isAllHandled && (
+          <div className="mx-digest-head-text">
+            <h4>{digest.title}</h4>
+            <span className="mx-digest-summary">{headerParts.join(" · ")}</span>
+          </div>
+          {lastUndo !== null && canAct && (
+            <button
+              type="button"
+              className="mx-brief-undo"
+              onClick={(event) => {
+                event.stopPropagation();
+                triggerUndo();
+              }}
+            >
+              <Undo2Icon className="size-3" />
+              <span>撤销</span>
+            </button>
+          )}
           <ChevronRightIcon
             className="mx-digest-fold-chev"
             data-open={!isCollapsed ? "true" : undefined}
           />
-        )}
-      </header>
+        </header>
+      ) : (
+        <header className="mx-brief-head">
+          <div className="mx-brief-greeting">
+            {greeting}，今天有 {needsYou.length} 件事需要你处理。
+          </div>
+          <div className="mx-brief-date">
+            {digest.title}
+            {dateLabel !== "" ? ` · ${dateLabel}` : ""}
+          </div>
+        </header>
+      )}
 
       {!isCollapsed && (
-        <div className="mx-digest-list">
-          {visibleNeeds.length > 0 ? (
-            visibleNeeds.map((item, idx) => renderCompactRow(item, idx, "needs"))
-          ) : isTriagedBriefing &&
-            autoClosed.length === 0 &&
-            low.length === 0 &&
-            handled.length === 0 ? (
+        <div className="mx-brief-body">
+          {urgent.length > 0 || attention.length > 0 ? (
+            <div className="mx-brief-bands">
+              {urgent.length > 0 && (
+                <div className="mx-brief-band" data-band="urgent">
+                  <div className="mx-brief-rail">
+                    <span className="mx-brief-rail-label" data-tone="error">
+                      <span className="mx-brief-rail-dot" data-tone="error" />
+                      <span>阻断</span>
+                    </span>
+                    {urgent.length > 1 && canAct && (
+                      <button
+                        type="button"
+                        className="mx-brief-rail-batch"
+                        onClick={() => runBatchDone(urgent)}
+                      >
+                        全部收尾
+                      </button>
+                    )}
+                  </div>
+                  <div className="mx-brief-band-items">
+                    {urgent.map((item, idx) => renderBriefEntry(item, idx, "urgent"))}
+                  </div>
+                </div>
+              )}
+
+              {attention.length > 0 && (
+                <div className="mx-brief-band" data-band="attention">
+                  <div className="mx-brief-rail">
+                    <span className="mx-brief-rail-label" data-tone="warn">
+                      <span className="mx-brief-rail-dot" data-tone="warn" />
+                      <span>待处理</span>
+                    </span>
+                    {attention.length > 1 && canAct && (
+                      <button
+                        type="button"
+                        className="mx-brief-rail-batch"
+                        onClick={() => runBatchDone(attention)}
+                      >
+                        全部收尾
+                      </button>
+                    )}
+                  </div>
+                  <div className="mx-brief-band-items">
+                    {visibleAttention.map((item, idx) => renderBriefEntry(item, idx, "attention"))}
+                    {hiddenAttentionCount > 0 && (
+                      <button
+                        type="button"
+                        className="mx-brief-more"
+                        onClick={() => setExpandedAttentionAll((value) => !value)}
+                      >
+                        {expandedAttentionAll
+                          ? "收起其余事项"
+                          : `展开其余 ${hiddenAttentionCount} 项`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : !hasFooterDisclosures ? (
             <div className="mx-digest-clear">暂无需要你立即接手的事项</div>
           ) : null}
 
-          {hiddenNeedsCount > 0 && (
-            <button
-              type="button"
-              className="mx-digest-fold-toggle"
-              onClick={() => setExpandedNeedsAll((value) => !value)}
-            >
-              <ChevronRightIcon
-                className="mx-digest-fold-chev"
-                data-open={expandedNeedsAll ? "true" : undefined}
-              />
-              <span>
-                {expandedNeedsAll ? "收起多余需接手项" : `展开其余 ${hiddenNeedsCount} 项需接手`}
-              </span>
-            </button>
-          )}
-
-          {autoClosed.length > 0 && (
-            <div className="mx-digest-fold-group">
-              <button
-                type="button"
-                className="mx-digest-fold-toggle"
-                onClick={() => setOpenAuto((value) => !value)}
-              >
-                <ChevronRightIcon
-                  className="mx-digest-fold-chev"
-                  data-open={openAuto ? "true" : undefined}
-                />
-                <span className="mx-digest-dot-only" data-tone="auto" />
-                <span>{autoClosed.length} 项 Agent 已自动收尾</span>
-              </button>
-              {openAuto && (
-                <div className="mx-digest-fold-body">
-                  {autoClosed.map((item, idx) => renderCompactRow(item, idx, "auto"))}
+          {(hasFooterDisclosures || (lastUndo !== null && canAct && !isAllHandled)) && (
+            <footer className="mx-brief-footer">
+              {hasFooterDisclosures && (
+                <div className="mx-brief-fold-triggers">
+                  {autoClosed.length > 0 && (
+                    <button
+                      type="button"
+                      className="mx-brief-fold-trigger"
+                      aria-expanded={openAuto}
+                      onClick={() => setOpenAuto((value) => !value)}
+                    >
+                      <span>✦ {autoClosed.length} 项 Agent 已自动收尾</span>
+                      <ChevronRightIcon
+                        className="mx-digest-fold-chev"
+                        data-open={openAuto ? "true" : undefined}
+                      />
+                    </button>
+                  )}
+                  {low.length > 0 && (
+                    <button
+                      type="button"
+                      className="mx-brief-fold-trigger"
+                      aria-expanded={openLow}
+                      onClick={() => setOpenLow((value) => !value)}
+                    >
+                      <span>{low.length} 项低优与知会</span>
+                      <ChevronRightIcon
+                        className="mx-digest-fold-chev"
+                        data-open={openLow ? "true" : undefined}
+                      />
+                    </button>
+                  )}
+                  {handled.length > 0 && (
+                    <button
+                      type="button"
+                      className="mx-brief-fold-trigger"
+                      aria-expanded={openHandled}
+                      onClick={() => setOpenHandled((value) => !value)}
+                    >
+                      <span>{handled.length} 项已处理</span>
+                      <ChevronRightIcon
+                        className="mx-digest-fold-chev"
+                        data-open={openHandled ? "true" : undefined}
+                      />
+                    </button>
+                  )}
                 </div>
               )}
-            </div>
-          )}
 
-          {low.length > 0 && (
-            <div className="mx-digest-fold-group">
-              <button
-                type="button"
-                className="mx-digest-fold-toggle"
-                onClick={() => setOpenLow((value) => !value)}
-              >
-                <ChevronRightIcon
-                  className="mx-digest-fold-chev"
-                  data-open={openLow ? "true" : undefined}
-                />
-                <span>{low.length} 项低优与知会</span>
-              </button>
-              {openLow && (
-                <div className="mx-digest-fold-body">
-                  {low.map((item, idx) => renderCompactRow(item, idx, "low"))}
+              {openAuto && autoClosed.length > 0 && (
+                <div className="mx-brief-fold-list">
+                  {autoClosed.map((item, idx) => renderFooterRow(item, idx, "auto"))}
                 </div>
               )}
-            </div>
-          )}
-
-          {handled.length > 0 && (
-            <div className="mx-digest-fold-group">
-              <button
-                type="button"
-                className="mx-digest-fold-toggle"
-                onClick={() => setOpenHandled((value) => !value)}
-              >
-                <ChevronRightIcon
-                  className="mx-digest-fold-chev"
-                  data-open={openHandled ? "true" : undefined}
-                />
-                <span>{handled.length} 项已处理</span>
-              </button>
-              {openHandled && (
-                <div className="mx-digest-fold-body">
-                  {handled.map((item, idx) => renderCompactRow(item, idx, "handled"))}
+              {openLow && low.length > 0 && (
+                <div className="mx-brief-fold-list">
+                  {low.map((item, idx) => renderFooterRow(item, idx, "low"))}
                 </div>
               )}
-            </div>
+              {openHandled && handled.length > 0 && (
+                <div className="mx-brief-fold-list">
+                  {handled.map((item, idx) => renderFooterRow(item, idx, "handled"))}
+                </div>
+              )}
+
+              {lastUndo !== null && canAct && !isAllHandled && (
+                <div className="mx-brief-toast">
+                  <span>{lastUndo.label}</span>
+                  <button type="button" className="mx-brief-undo" onClick={triggerUndo}>
+                    <Undo2Icon className="size-3" />
+                    <span>撤销</span>
+                  </button>
+                </div>
+              )}
+            </footer>
           )}
         </div>
       )}
@@ -2463,6 +2550,7 @@ export function MessageItem(props: MessageItemProps) {
           space={space}
           roomId={message.roomId}
           seq={message.seq}
+          at={message.at}
           digest={message.digest}
           actions={actions}
         />

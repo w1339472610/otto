@@ -109,6 +109,8 @@ export function shownDigestRowCount(total: number, cap: number): number {
 
 export interface PartitionedDigest {
   readonly needsYou: ReadonlyArray<MxDigestItem>;
+  readonly urgent: ReadonlyArray<MxDigestItem>;
+  readonly attention: ReadonlyArray<MxDigestItem>;
   readonly autoClosed: ReadonlyArray<MxDigestItem>;
   readonly low: ReadonlyArray<MxDigestItem>;
   readonly handled: ReadonlyArray<MxDigestItem>;
@@ -135,5 +137,30 @@ export function partitionDigestItems(items: ReadonlyArray<MxDigestItem>): Partit
   }
 
   needsYou.sort((a, b) => (a.approval === true ? 0 : 1) - (b.approval === true ? 0 : 1));
-  return { needsYou, autoClosed, low, handled };
+  const urgent: Array<MxDigestItem> = [];
+  const attention: Array<MxDigestItem> = [];
+  for (const item of needsYou) {
+    if (item.approval === true || item.tone === "error") {
+      urgent.push(item);
+    } else {
+      attention.push(item);
+    }
+  }
+  return { needsYou, urgent, attention, autoClosed, low, handled };
+}
+
+export function formatBriefingDateZh(timestampMs: number): string {
+  const d = new Date(timestampMs);
+  if (!Number.isFinite(d.getTime())) return "";
+  const weekday = WEEKDAYS_ZH[d.getDay()] ?? "";
+  return `${weekday} · ${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+}
+
+export function briefingGreetingZh(timestampMs: number): string {
+  const d = new Date(timestampMs);
+  if (!Number.isFinite(d.getTime())) return "你好";
+  const hour = d.getHours();
+  if (hour < 12) return "早上好";
+  if (hour < 18) return "下午好";
+  return "晚上好";
 }

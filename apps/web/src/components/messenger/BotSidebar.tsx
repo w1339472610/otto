@@ -8,10 +8,12 @@ import { adaptBotSnapshot } from "./adaptBotSnapshot";
 import { DeleteChannelDialog } from "./DeleteChannelDialog";
 import { isLobbyRoom } from "./Faces";
 import { MessengerList } from "./MessengerList";
+import { parseMessengerSearch, type MessengerSearch } from "./MessengerPage";
 import { useNow } from "./messengerHooks";
 import { ME, type MxRoom, type MxSpace } from "./messengerModel";
 import {
   clearMarkUnreadRoom,
+  clearMarkUnreadTopic,
   dismissUndoToast,
   getLoadedAt,
   getMessengerUiState,
@@ -24,21 +26,21 @@ import {
 } from "./messengerUiStore";
 import { useBotSpace } from "./useBotSpace";
 
-function parseSpaceSearch(searchStr: string): {
-  readonly channel?: string;
-  readonly thread?: number;
-  readonly mock?: "1";
-} {
+function parseSpaceSearch(searchStr: string): MessengerSearch {
   const params = new URLSearchParams(searchStr);
-  const channel = params.get("channel") ?? undefined;
-  const rawThread = params.get("thread");
-  const parsedThread = rawThread !== null && rawThread !== "" ? Number(rawThread) : Number.NaN;
-  const mock = params.get("mock");
-  return {
-    ...(channel ? { channel } : {}),
-    ...(Number.isFinite(parsedThread) ? { thread: parsedThread } : {}),
-    ...(mock === "1" ? { mock: "1" } : {}),
-  };
+  const raw: Record<string, unknown> = {};
+  for (const [key, value] of params.entries()) {
+    if (key === "thread" || key === "chain") {
+      raw[key] = Number(value);
+      continue;
+    }
+    try {
+      raw[key] = JSON.parse(value);
+    } catch {
+      raw[key] = value;
+    }
+  }
+  return parseMessengerSearch(raw);
 }
 
 export function BotSidebar(props: { readonly isElectron: boolean; readonly hidden?: boolean }) {
@@ -47,17 +49,23 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const location = useLocation({
-    select: (loc) => ({ pathname: loc.pathname, searchStr: loc.searchStr }),
+    select: (loc) => ({ pathname: loc.pathname, search: loc.search }),
   });
   const modalOpen = isAppModalPage(location.pathname);
-  const [lastSpaceSearchStr, setLastSpaceSearchStr] = useState(() =>
-    modalOpen ? getAppModalReturnSearchStr() : location.searchStr,
+  const routeSearch = parseMessengerSearch(location.search as Record<string, unknown>);
+  const [lastSpaceSearch, setLastSpaceSearch] = useState<MessengerSearch>(() =>
+    modalOpen ? parseSpaceSearch(getAppModalReturnSearchStr()) : routeSearch,
   );
-  if (!modalOpen && lastSpaceSearchStr !== location.searchStr) {
-    setLastSpaceSearchStr(location.searchStr);
+  if (
+    !modalOpen &&
+    (lastSpaceSearch.channel !== routeSearch.channel ||
+      lastSpaceSearch.thread !== routeSearch.thread ||
+      lastSpaceSearch.solo !== routeSearch.solo ||
+      lastSpaceSearch.mock !== routeSearch.mock)
+  ) {
+    setLastSpaceSearch(routeSearch);
   }
-  const searchStr = modalOpen ? lastSpaceSearchStr : location.searchStr;
-  const parsed = parseSpaceSearch(searchStr);
+  const parsed = modalOpen ? lastSpaceSearch : routeSearch;
   const isMock = parsed.mock === "1";
 
   const botSpace = useBotSpace(!isMock);
@@ -136,6 +144,7 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
   const navigateSpace = (next: {
     channel?: string;
     thread?: number;
+    solo?: "1";
     settings?: "1";
     create?: "assistant";
     edit?: string;
@@ -143,6 +152,9 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
     if (next.channel) {
       setLastRoomId(next.channel);
       clearMarkUnreadRoom(next.channel);
+      if (next.thread !== undefined) {
+        clearMarkUnreadTopic(`${next.channel}:${next.thread}`);
+      }
     }
     if (isMobile) {
       setOpenMobile(false);
@@ -190,7 +202,7 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
 
   const handleOpenThread = (roomId: string, seq: number) => {
     unsolveRoom(roomId);
-    navigateSpace({ channel: roomId, thread: seq });
+    navigateSpace({ channel: roomId, thread: seq, solo: "1" });
   };
 
   const handleOpenSettingsForRoom = (roomId: string) => {
@@ -267,6 +279,58 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
     });
   };
 
+  const applyMockArchiveTopic = (roomId: string, seq: number, archived: boolean) => {
+    const key = `${roomId}:${seq}`;
+    updateMockSpace((current) => {
+      const nextArchivedTopics = { ...current.archivedTopics };
+      if (archived) {
+        nextArchivedTopics[key] = true;
+      } else {
+        delete nextArchivedTopics[key];
+      }
+      return {
+        ...current,
+        archivedTopics: nextArchivedTopics,
+        messages: current.messages.map((message) => {
+          if (message.task === undefined) return message;
+          const recordSeq = message.task.recordSeq ?? message.thread ?? message.seq;
+          if (message.task.roomId !== roomId || recordSeq !== seq) return message;
+          return { ...message, task: { ...message.task, archived } };
+        }),
+      };
+    });
+  };
+
+  const handleArchiveTopic = (roomId: string, seq: number, archived: boolean) => {
+    if (archived) {
+      clearMarkUnreadTopic(`${roomId}:${seq}`);
+    }
+    if (isMock) {
+      applyMockArchiveTopic(roomId, seq, archived);
+      if (!archived) {
+        showUndoToast("已恢复", () => {
+          applyMockArchiveTopic(roomId, seq, true);
+        });
+      }
+      return;
+    }
+    void botSpace
+      .command({ type: "archiveTopic", channelId: roomId, thread: seq, archived })
+      .then((err) => {
+        if (err !== null) showUndoToast(err);
+        else if (!archived) {
+          showUndoToast("已恢复", () => {
+            void botSpace.command({
+              type: "archiveTopic",
+              channelId: roomId,
+              thread: seq,
+              archived: true,
+            });
+          });
+        }
+      });
+  };
+
   const handleDeleteRoom = (room: MxRoom) => {
     if (room.kind === "dm" && room.assistantId) {
       if (isMock) {
@@ -316,6 +380,15 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
     });
   };
 
+  const standaloneTopic =
+    activeRoom !== undefined &&
+    parsed.thread !== undefined &&
+    parsed.solo === "1" &&
+    space !== null &&
+    space.messages.some(
+      (message) => message.roomId === activeRoom.id && message.seq === parsed.thread,
+    );
+
   return (
     <div className="mx-bot-sidebar flex min-h-0 flex-1 flex-col">
       {space === null ? (
@@ -326,7 +399,7 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
         <MessengerList
           space={space}
           now={now}
-          roomId={activeRoom?.id}
+          roomId={standaloneTopic ? undefined : activeRoom?.id}
           activeThreadKey={
             activeRoom !== undefined && parsed.thread !== undefined
               ? `${activeRoom.id}:${parsed.thread}`
@@ -338,6 +411,7 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
           onCreateChannel={handleCreateChannel}
           onCreateAssistant={handleCreateAssistant}
           onArchiveTask={handleArchiveTask}
+          onArchiveTopic={handleArchiveTopic}
           onDeleteRoom={handleDeleteRoom}
         />
       )}

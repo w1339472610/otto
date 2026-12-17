@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type {
   BotAssistant,
+  BotAssistantId,
   BotChoiceCard,
   BotCommand,
   BotFeishuService,
@@ -77,6 +78,7 @@ const dev: BotAssistant = { ...lead, id: "dev", name: "开发助手", canDispatc
 interface Call {
   readonly method: string;
   readonly args: ReadonlyArray<unknown>;
+  readonly assistantId: BotAssistantId;
 }
 
 type RegistrationRequest =
@@ -94,6 +96,7 @@ interface Harness {
   readonly join: (...parts: Array<string>) => string;
   readonly bridge: FeishuBridge;
   readonly client: FeishuClientCallbacks;
+  readonly clientOf: (assistantId: BotAssistantId) => FeishuClientCallbacks;
   readonly secrets: Map<string, Uint8Array>;
   /** Every transport call, in order. */
   readonly calls: Array<Call>;
@@ -107,7 +110,7 @@ interface Harness {
   /** The channel log as the bot publishes it: edit, then `sync`. */
   messages: Array<BotMessage>;
   readonly sync: () => void;
-  readonly emit: (message: FeishuInboundMessage) => void;
+  readonly emit: (message: FeishuInboundMessage, assistantId?: BotAssistantId) => void;
   /** Runs what the bridge handed to `runFork`, in order, until nothing is left. */
   readonly flush: () => Effect.Effect<void>;
   readonly waitFor: <A>(read: () => A | undefined) => Effect.Effect<A>;
@@ -143,46 +146,51 @@ const makeHarness = Effect.fn("FeishuTest.harness")(function* (shared?: {
   let messages: Array<BotMessage> = [];
   let snapshotSeq = 0;
   let sent = 0;
-  let client: FeishuClientCallbacks | undefined;
+  const clients = new Map<BotAssistantId, FeishuClientCallbacks>();
+  let lastClient: FeishuClientCallbacks | undefined;
 
   const notify = (): void => {
     for (const listener of listeners) listener();
   };
-  const record = (method: string, args: ReadonlyArray<unknown>): void => {
-    calls.push({ method, args });
+  const record = (
+    assistantId: BotAssistantId,
+    method: string,
+    args: ReadonlyArray<unknown>,
+  ): void => {
+    calls.push({ assistantId, method, args });
     notify();
   };
   const nextMessageId = (prefix: string): string => `${prefix}_${++sent}`;
   const snapshot = (): BotSnapshot => snapshotOf(messages, ++snapshotSeq);
 
-  const transport: FeishuTransport = {
-    start: (creds) => record("start", [creds]),
-    stop: () => record("stop", []),
+  const makeTransport = (assistantId: BotAssistantId): FeishuTransport => ({
+    start: (creds) => record(assistantId, "start", [creds]),
+    stop: () => record(assistantId, "stop", []),
     sendText: (openId, text) => {
-      record("sendText", [openId, text]);
+      record(assistantId, "sendText", [openId, text]);
       return Promise.resolve(nextMessageId("om_text"));
     },
     sendCard: (openId, card) => {
-      record("sendCard", [openId, card]);
+      record(assistantId, "sendCard", [openId, card]);
       return Promise.resolve(nextMessageId("om_card"));
     },
     patchCard: (messageId, card) => {
-      record("patchCard", [messageId, card]);
+      record(assistantId, "patchCard", [messageId, card]);
       return Promise.resolve();
     },
     downloadMessageResource: (messageId, ref, destDir) => {
-      record("downloadMessageResource", [messageId, ref, destDir]);
+      record(assistantId, "downloadMessageResource", [messageId, ref, destDir]);
       return Promise.resolve(downloads.shift() ?? null);
     },
     sendImageFile: (openId, absPath) => {
-      record("sendImageFile", [openId, absPath]);
+      record(assistantId, "sendImageFile", [openId, absPath]);
       return Promise.resolve(nextMessageId("om_image"));
     },
     sendFile: (openId, absPath, displayName) => {
-      record("sendFile", [openId, absPath, displayName]);
+      record(assistantId, "sendFile", [openId, absPath, displayName]);
       return Promise.resolve(nextMessageId("om_file"));
     },
-  };
+  });
 
   const secretStore: ServerSecretStore["Service"] = {
     get: (name) => Effect.succeed(Option.fromUndefinedOr(secrets.get(name))),
@@ -238,14 +246,26 @@ const makeHarness = Effect.fn("FeishuTest.harness")(function* (shared?: {
     runFork: (effect) => {
       forked.push(effect);
     },
-    createClient: (callbacks) => {
-      client = callbacks;
-      return transport;
+    createClient: (callbacks, assistantId) => {
+      clients.set(assistantId, callbacks);
+      lastClient = callbacks;
+      return makeTransport(assistantId);
     },
     registration,
   });
-  const bridgeClient = client;
-  if (bridgeClient === undefined) throw new Error("the bridge did not create its client");
+
+  const clientOf = (assistantId: BotAssistantId): FeishuClientCallbacks => {
+    const found = clients.get(assistantId);
+    if (found === undefined) {
+      throw new Error(`the bridge did not create a client for ${assistantId}`);
+    }
+    return found;
+  };
+  const defaultClient = (): FeishuClientCallbacks => {
+    const found = lastClient ?? clients.get("lead");
+    if (found === undefined) throw new Error("the bridge did not create its client");
+    return found;
+  };
 
   const flush = (): Effect.Effect<void> =>
     Effect.suspend(() => {
@@ -283,7 +303,10 @@ const makeHarness = Effect.fn("FeishuTest.harness")(function* (shared?: {
     fs,
     join: path.join,
     bridge,
-    client: bridgeClient,
+    get client() {
+      return defaultClient();
+    },
+    clientOf,
     secrets,
     calls,
     commands,
@@ -298,7 +321,8 @@ const makeHarness = Effect.fn("FeishuTest.harness")(function* (shared?: {
       messages = next;
     },
     sync: () => bridge.onBotSnapshot(snapshot()),
-    emit: (message: FeishuInboundMessage) => bridgeClient.onInboundMessage(message),
+    emit: (message: FeishuInboundMessage, assistantId?: BotAssistantId) =>
+      (assistantId ? clientOf(assistantId) : defaultClient()).onInboundMessage(message),
     flush,
     waitFor,
   };
@@ -866,7 +890,7 @@ it.effect("keeps the binding on disk and never replays history", () =>
     expect(at(callsOf(h, "start"), 0).args).toEqual([
       { service: "lark", appId: "cli_test", appSecret: "s3cret" },
     ]);
-    expect(h.secrets.get("bot-feishu-app-secret")).toEqual(encoder.encode("s3cret"));
+    expect(h.secrets.get("bot-feishu-app-secret:lead")).toEqual(encoder.encode("s3cret"));
     h.client.onOwnerClaimed(OWNER);
     h.client.onStatusChange("connected");
     yield* h.flush();
@@ -885,7 +909,7 @@ it.effect("keeps the binding on disk and never replays history", () =>
       assistantId: "lead",
       status: "idle",
     });
-    expect(secrets.has("bot-feishu-app-secret")).toBe(false);
+    expect(secrets.has("bot-feishu-app-secret:lead")).toBe(false);
     expect(yield* Effect.flip(h.bridge.reconnect())).toBe("尚未配置飞书机器人。");
 
     // A restart reconnects on its own with what was saved.
@@ -978,15 +1002,23 @@ it.effect("applies the scanned app's credentials, following a Lark tenant to its
       status: "idle",
     });
     expect(h.calls).toEqual([
-      { method: "start", args: [{ service: "lark", appId: "cli_lark", appSecret: "sec_lark" }] },
+      {
+        assistantId: "lead",
+        method: "start",
+        args: [{ service: "lark", appId: "cli_lark", appSecret: "sec_lark" }],
+      },
     ]);
-    expect(h.secrets.get("bot-feishu-app-secret")).toEqual(encoder.encode("sec_lark"));
+    expect(h.secrets.get("bot-feishu-app-secret:lead")).toEqual(encoder.encode("sec_lark"));
     const saved = yield* h.fs.readFileString(h.join(h.baseDir, "bot", "feishu.json"));
     expect(JSON.parse(saved)).toEqual({
-      service: "lark",
-      appId: "cli_lark",
-      ownerOpenId: "ou_lark",
-      assistantId: "lead",
+      version: 2,
+      bots: {
+        lead: {
+          service: "lark",
+          appId: "cli_lark",
+          ownerOpenId: "ou_lark",
+        },
+      },
     });
 
     // Only what is said after the scan reaches Feishu.
@@ -1184,3 +1216,189 @@ it("lets the first verdict settle a Feishu connection", () => {
   expect(verdicts.at(-1)).toEqual(["conflict", "该飞书应用已在其他设备连接"]);
   conflicting.dispose();
 });
+
+it.effect(
+  "runs independent Feishu bots per assistant and isolates routing, notifications, and disconnect",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+
+      yield* h.bridge.connect({
+        service: "feishu",
+        appId: "cli_lead",
+        appSecret: "sec_lead",
+        assistantId: "lead",
+      });
+      yield* h.bridge.connect({
+        service: "lark",
+        appId: "cli_dev",
+        appSecret: "sec_dev",
+        assistantId: "dev",
+      });
+
+      h.clientOf("lead").onOwnerClaimed("ou_lead");
+      h.clientOf("lead").onStatusChange("connected");
+      h.clientOf("dev").onOwnerClaimed("ou_dev");
+      h.clientOf("dev").onStatusChange("connected");
+      yield* h.flush();
+
+      expect(h.bridge.getStates()).toEqual({
+        lead: {
+          configured: true,
+          service: "feishu",
+          appId: "cli_lead",
+          ownerOpenId: "ou_lead",
+          assistantId: "lead",
+          status: "connected",
+        },
+        dev: {
+          configured: true,
+          service: "lark",
+          appId: "cli_dev",
+          ownerOpenId: "ou_dev",
+          assistantId: "dev",
+          status: "connected",
+        },
+      });
+
+      // Inbound messages route to each assistant's own DM channel.
+      h.emit(
+        inbound("om_lead_1", "给主管的话", { appId: "cli_lead", senderOpenId: "ou_lead" }),
+        "lead",
+      );
+      h.emit(
+        inbound("om_dev_1", "给开发的话", { appId: "cli_dev", senderOpenId: "ou_dev" }),
+        "dev",
+      );
+      yield* h.flush();
+      expect(h.commands.filter((cmd) => cmd.type === "postMessage")).toEqual([
+        {
+          type: "postMessage",
+          channelId: dmChannelIdOf("lead"),
+          text: "给主管的话",
+          clientRef: "feishu:om_lead_1",
+        },
+        {
+          type: "postMessage",
+          channelId: dmChannelIdOf("dev"),
+          text: "给开发的话",
+          clientRef: "feishu:om_dev_1",
+        },
+      ]);
+
+      // Outbound replies go only to the matching assistant's Feishu bot.
+      h.messages.push(
+        fromFeishu(1, "给主管的话", "om_lead_1"),
+        doneAnswer(2, 1, "主管收到"),
+        said(1, "user", {
+          channelId: dmChannelIdOf("dev"),
+          text: "给开发的话",
+          clientRef: feishuClientRefOf("om_dev_1"),
+        }),
+        said(2, "dev", {
+          channelId: dmChannelIdOf("dev"),
+          replyTo: 1,
+          text: "开发收到",
+          card: { kind: "answer", state: "done", notes: [] },
+        }),
+      );
+      h.sync();
+      yield* h.waitFor(() => reached(callsOf(h, "sendCard"), 2));
+
+      const leadCards = callsOf(h, "sendCard").filter((call) => call.assistantId === "lead");
+      const devCards = callsOf(h, "sendCard").filter((call) => call.assistantId === "dev");
+      expect(
+        leadCards.map((call) => [call.args[0], textOf(call.args[1] as Record<string, unknown>)]),
+      ).toEqual([["ou_lead", "主管收到"]]);
+      expect(
+        devCards.map((call) => [call.args[0], textOf(call.args[1] as Record<string, unknown>)]),
+      ).toEqual([["ou_dev", "开发收到"]]);
+
+      // Proactive notifications route to the speaker's bot and fall back to lead for unconfigured assistants.
+      yield* h.bridge.notifyOwner("开发提醒", "dev");
+      yield* h.bridge.notifyOwner("未绑定助手提醒", "other" as BotAssistantId);
+      expect(
+        callsOf(h, "sendText").map((call) => [call.assistantId, call.args[0], call.args[1]]),
+      ).toEqual([
+        ["dev", "ou_dev", "开发提醒"],
+        ["lead", "ou_lead", "未绑定助手提醒"],
+      ]);
+
+      // Disconnecting dev leaves lead intact on disk and across restarts.
+      yield* h.bridge.disconnect("dev");
+      expect(Object.keys(h.bridge.getStates())).toEqual(["lead"]);
+      expect(h.secrets.has("bot-feishu-app-secret:dev")).toBe(false);
+      expect(h.secrets.get("bot-feishu-app-secret:lead")).toEqual(encoder.encode("sec_lead"));
+
+      const restarted = yield* harness({ baseDir: h.baseDir, secrets: h.secrets });
+      yield* restarted.bridge.loadAndAutoConnect();
+      expect(Object.keys(restarted.bridge.getStates())).toEqual(["lead"]);
+      expect(restarted.bridge.getState("lead").appId).toBe("cli_lead");
+      expect(restarted.bridge.getState("dev").configured).toBe(false);
+    }),
+);
+
+it.effect("rejects binding the same Feishu App ID to two assistants at once", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* h.bridge.connect({
+      service: "feishu",
+      appId: "cli_shared",
+      appSecret: "sec_1",
+      assistantId: "lead",
+    });
+
+    const failure = yield* Effect.flip(
+      h.bridge.connect({
+        service: "feishu",
+        appId: "cli_shared",
+        appSecret: "sec_2",
+        assistantId: "dev",
+      }),
+    );
+    expect(failure).toContain("cli_shared" in {} ? "" : "lead");
+    expect(h.bridge.getState("lead").configured).toBe(true);
+    expect(h.bridge.getState("dev").configured).toBe(false);
+  }),
+);
+
+it.effect("migrates legacy single-bot feishu.json and secret key to per-assistant storage", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const botDir = h.join(h.baseDir, "bot");
+    yield* h.fs.makeDirectory(botDir, { recursive: true });
+    yield* h.fs.writeFileString(
+      h.join(botDir, "feishu.json"),
+      JSON.stringify({
+        service: "feishu",
+        appId: "cli_legacy",
+        ownerOpenId: "ou_legacy",
+        assistantId: "dev",
+      }),
+    );
+    h.secrets.set("bot-feishu-app-secret", encoder.encode("legacy_secret"));
+
+    yield* h.bridge.loadAndAutoConnect();
+    expect(h.bridge.getState("dev")).toEqual({
+      configured: true,
+      service: "feishu",
+      appId: "cli_legacy",
+      ownerOpenId: "ou_legacy",
+      assistantId: "dev",
+      status: "idle",
+    });
+    expect(h.secrets.get("bot-feishu-app-secret:dev")).toEqual(encoder.encode("legacy_secret"));
+    expect(h.secrets.has("bot-feishu-app-secret")).toBe(false);
+    const persisted = JSON.parse(yield* h.fs.readFileString(h.join(botDir, "feishu.json")));
+    expect(persisted).toEqual({
+      version: 2,
+      bots: {
+        dev: {
+          service: "feishu",
+          appId: "cli_legacy",
+          ownerOpenId: "ou_legacy",
+        },
+      },
+    });
+  }),
+);

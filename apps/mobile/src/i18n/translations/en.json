@@ -10069,6 +10069,7 @@
   "5faec3ddac1f17be": "This screen couldn't be displayed",
   "2a1bb6d6e945a5e9": "Copy details",
   "7cbaaa60f257a398": "Try again. If it keeps happening, copy the details for a bug report.",
+  "9f005a3dc1a5f7d6": "Trima",
   "aa068f21963581f9": ["Could not delete the local connection catalog: ", ["cause"]],
   "8bac05ba4a2e72e0": ["Could not migrate the local connection catalog: ", ["cause"]],
   "fae7a198c6fa085d": ["Could not load the mobile device identity: ", ["cause"]],

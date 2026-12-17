@@ -1,12 +1,11 @@
 import type {
-  BotAssistant,
   BotAssistantId,
   BotFeishuConnectionStatus,
   BotFeishuService,
   BotFeishuState,
+  BotSnapshot,
 } from "@t3tools/contracts";
 import {
-  ArrowRightLeftIcon,
   CheckIcon,
   CopyIcon,
   ExternalLinkIcon,
@@ -33,6 +32,17 @@ const STATUS_LABEL: Record<BotFeishuConnectionStatus, string> = {
 
 const SERVICE_LABEL: Record<BotFeishuService, string> = { feishu: "飞书", lark: "Lark" };
 
+export function feishuStateOf(
+  snapshot: Pick<BotSnapshot, "feishu" | "feishuByAssistant"> | null | undefined,
+  assistantId: BotAssistantId,
+): BotFeishuState | undefined {
+  if (!snapshot) return undefined;
+  if (snapshot.feishuByAssistant !== undefined) {
+    return snapshot.feishuByAssistant[assistantId];
+  }
+  return snapshot.feishu?.assistantId === assistantId ? snapshot.feishu : undefined;
+}
+
 export function feishuStatusSummary(feishu: BotFeishuState | undefined): string {
   if (!feishu || !feishu.configured) return "未配置";
   return STATUS_LABEL[feishu.status];
@@ -41,10 +51,9 @@ export function feishuStatusSummary(feishu: BotFeishuState | undefined): string 
 export function FeishuBotPanel(props: {
   readonly botSpace: BotSpaceConnection;
   readonly assistantId: BotAssistantId;
-  readonly assistants: ReadonlyArray<BotAssistant>;
   readonly feishu: BotFeishuState | undefined;
 }) {
-  const { feishu, assistantId, assistants } = props;
+  const { feishu, assistantId } = props;
   const flash = useFlash();
   const [service, setService] = useState<BotFeishuService>(feishu?.service ?? "feishu");
   const [appId, setAppId] = useState<string>(feishu?.appId ?? "");
@@ -54,11 +63,6 @@ export function FeishuBotPanel(props: {
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
   const configured = feishu?.configured === true;
-  const boundHere = configured && feishu.assistantId === assistantId;
-  const boundOther = configured && feishu.assistantId !== assistantId;
-  const boundOtherName = boundOther
-    ? (assistants.find((a) => a.id === feishu.assistantId)?.name ?? feishu.assistantId)
-    : null;
   const canConnect = appId.trim() !== "" && appSecret.trim() !== "";
   const registration = manual ? undefined : feishu?.registration;
   const userCode = registration?.userCode;
@@ -89,7 +93,7 @@ export function FeishuBotPanel(props: {
 
   const handleDisconnect = async () => {
     const ok = await run(
-      props.botSpace.command({ type: "feishuDisconnect" }),
+      props.botSpace.command({ type: "feishuDisconnect", assistantId }),
       "解绑失败",
       "已解绑飞书机器人",
     );
@@ -117,30 +121,7 @@ export function FeishuBotPanel(props: {
     <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 8 }}>
       <div className="mx-section">飞书 / Lark 机器人</div>
 
-      {boundOther ? (
-        <div className="rounded-md border border-border bg-background/60 p-3 text-xs">
-          <div className="text-muted-foreground">
-            当前飞书机器人已绑定到「{boundOtherName}」（{feishuStatusSummary(feishu)}）。
-          </div>
-          <div className="mt-2">
-            <button
-              type="button"
-              className="mx-head-btn"
-              disabled={busy}
-              onClick={() =>
-                void run(
-                  props.botSpace.command({ type: "feishuSetAssistant", assistantId }),
-                  "切换失败",
-                  "已将飞书机器人切换到当前助手",
-                )
-              }
-            >
-              <ArrowRightLeftIcon style={{ width: 13, height: 13 }} />
-              切换到当前助手
-            </button>
-          </div>
-        </div>
-      ) : boundHere ? (
+      {configured ? (
         <>
           <div className="rounded-md border border-border bg-background/60 p-3 text-xs">
             <div className="flex items-center justify-between gap-2">
@@ -175,7 +156,7 @@ export function FeishuBotPanel(props: {
               disabled={busy}
               onClick={() =>
                 void run(
-                  props.botSpace.command({ type: "feishuReconnect" }),
+                  props.botSpace.command({ type: "feishuReconnect", assistantId }),
                   "重连失败",
                   "正在重新连接飞书…",
                 )
@@ -244,7 +225,9 @@ export function FeishuBotPanel(props: {
             type="button"
             className="mx-head-btn"
             disabled={busy}
-            onClick={() => void props.botSpace.command({ type: "feishuRegistrationCancel" })}
+            onClick={() =>
+              void props.botSpace.command({ type: "feishuRegistrationCancel", assistantId })
+            }
           >
             <XIcon style={{ width: 13, height: 13 }} />
             取消
@@ -271,7 +254,9 @@ export function FeishuBotPanel(props: {
               type="button"
               className="mx-head-btn"
               disabled={busy}
-              onClick={() => void props.botSpace.command({ type: "feishuRegistrationCancel" })}
+              onClick={() =>
+                void props.botSpace.command({ type: "feishuRegistrationCancel", assistantId })
+              }
             >
               <XIcon style={{ width: 13, height: 13 }} />
               取消

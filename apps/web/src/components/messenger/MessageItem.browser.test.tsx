@@ -524,6 +524,110 @@ it("keeps own-message avatar to the right of the bubble without overlapping when
   expect(ownBody.right).toBeLessThan(ownGutter.left);
   expect(ownBubble.right).toBeLessThan(ownGutter.left);
   expect(ownGutter.right).toBeLessThan(convRect.right - 292);
+  expect(Math.abs(ownBody.left - otherBody.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(ownBody.right - otherBody.right)).toBeLessThanOrEqual(1);
+});
+
+it("aligns own and assistant bubble edges without extending past the opposite avatar track", async () => {
+  const longOwnMessage: MxMessage = {
+    seq: 140,
+    roomId: "dm-lead",
+    by: ME,
+    at: 2_000,
+    text: "你好！新年快乐网页已经做好了，在 happy-new-year/ 目录，打开 index.html 即可预览。有想调整的地方随时说。",
+    kind: "text",
+  };
+  const longAssistantMessage: MxMessage = {
+    seq: 141,
+    roomId: "dm-lead",
+    by: "lead",
+    at: 2_050,
+    text: "收到，我来帮你检查一下页面布局、文案和交互细节，确保在不同宽度下展示都自然对齐。",
+    kind: "answer",
+  };
+  const liveAssistantMessage: MxMessage = {
+    seq: 142,
+    roomId: "dm-lead",
+    by: "lead",
+    at: 2_100,
+    text: "",
+    kind: "answer",
+    state: "working",
+    startedAt: 2_080,
+    replyTo: 140,
+    trail: [{ k: "think" }],
+  };
+  const alignedSpace: MxSpace = {
+    ...space,
+    messages: [...space.messages, longOwnMessage, longAssistantMessage, liveAssistantMessage],
+  };
+  const actions = makeActions();
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 420, height: 600 }}>
+      <div className="mx-conv-main" style={{ width: "100%", height: "100%" }}>
+        <div className="mx-scroll-wrap">
+          <div className="mx-scroll">
+            <div className="mx-scroll-inner">
+              <MessageItem
+                space={alignedSpace}
+                message={longOwnMessage}
+                now={2_200}
+                userName="你"
+                actions={actions}
+                onOpenThread={vi.fn()}
+              />
+              <MessageItem
+                space={alignedSpace}
+                message={longAssistantMessage}
+                now={2_200}
+                userName="你"
+                actions={actions}
+                onOpenThread={vi.fn()}
+              />
+              <MessageItem
+                space={alignedSpace}
+                message={liveAssistantMessage}
+                now={2_200}
+                userName="你"
+                actions={actions}
+                onOpenThread={vi.fn()}
+              />
+            </div>
+          </div>
+        </div>
+        <div className="mx-composer-tray">
+          <div data-slot="composer-shell" style={{ margin: 0 }} />
+        </div>
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const ownMsg = screen.container.querySelector('[data-chat-msg="140"]')!;
+  const otherMsg = screen.container.querySelector('[data-chat-msg="141"]')!;
+  const liveMsg = screen.container.querySelector('[data-chat-msg="142"]')!;
+
+  const ownBody = ownMsg.querySelector(".mx-body")!.getBoundingClientRect();
+  const otherBody = otherMsg.querySelector(".mx-body")!.getBoundingClientRect();
+  const liveBody = liveMsg.querySelector(".mx-body")!.getBoundingClientRect();
+  const ownBubble = ownMsg.querySelector(".mx-bubble")!.getBoundingClientRect();
+  const otherBubble = otherMsg.querySelector(".mx-bubble")!.getBoundingClientRect();
+  const liveBubble = liveMsg.querySelector(".mx-bubble")!.getBoundingClientRect();
+  const composerShell = screen.container
+    .querySelector(".mx-composer-tray > div")!
+    .getBoundingClientRect();
+
+  expect(Math.abs(ownBody.left - otherBody.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(ownBody.right - otherBody.right)).toBeLessThanOrEqual(1);
+  expect(Math.abs(liveBody.left - otherBody.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(liveBody.right - ownBody.right)).toBeLessThanOrEqual(1);
+
+  expect(ownBubble.left).toBeGreaterThanOrEqual(otherBubble.left - 1);
+  expect(otherBubble.right).toBeLessThanOrEqual(ownBubble.right + 1);
+  expect(liveBubble.right).toBeLessThanOrEqual(ownBubble.right + 1);
+  expect(Math.abs(composerShell.left - otherBody.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(composerShell.right - ownBody.right)).toBeLessThanOrEqual(1);
 });
 
 it("lets bubbles fill narrow streams and floats hover actions over the top-right corner", async () => {
@@ -936,7 +1040,7 @@ it("renders aggregated stall digest messages as a single interactive card", asyn
   expect(actions.openRoom).toHaveBeenCalledWith("dm-lead");
 });
 
-it("renders four-tier daily briefing with click-to-expand, folded auto-closed/low groups, and inline actions", async () => {
+it("renders left-rail daily briefing with inline prose, folded auto-closed/low groups, and hover actions", async () => {
   const actDigestItem = vi.fn();
   const actions = { ...makeActions(), actDigestItem };
   const briefingMessage: MxMessage = {
@@ -998,26 +1102,27 @@ it("renders four-tier daily briefing with click-to-expand, folded auto-closed/lo
     { router: false },
   );
 
-  // Needs-you item is visible; auto-closed & low items are folded by default
+  // Urgent band renders inline prose directly without needing click-to-expand;
+  // auto-closed & low items are folded in footer by default.
+  expect(screen.getByText("阻断")).toBeTruthy();
   expect(screen.getByText("生产库迁移授权")).toBeTruthy();
-  expect(screen.getByText("1 项 Agent 已自动收尾")).toBeTruthy();
+  expect(screen.getByText(/等待确认是否执行迁移脚本/)).toBeTruthy();
+  expect(screen.getByText(/涉及生产库变更，需你授权/)).toBeTruthy();
+  expect(screen.getByText(/1 项 Agent 已自动收尾/)).toBeTruthy();
   expect(screen.getByText("1 项低优与知会")).toBeTruthy();
   expect(screen.getByText("创建简单的 Hello 网页").query()).toBeNull();
   expect(screen.getByText("夜间定时备份已完成").query()).toBeNull();
 
-  // Click needs-you row to expand details and trigger done
-  await userEvent.click(screen.getByText("生产库迁移授权"));
-  expect(screen.getByText("涉及生产库变更，需你授权")).toBeTruthy();
-  const doneBtn = screen.getByRole("button", { name: "收尾" }).last();
+  // Trigger inline done action
+  const doneBtn = screen.getByRole("button", { name: "收尾" }).first();
   await userEvent.click(doneBtn);
   expect(actDigestItem).toHaveBeenCalledWith("dm-lead", 31, "choice:1", "done", undefined);
 
   // Expand auto-closed group and trigger reopen_auto
-  await userEvent.click(screen.getByText("1 项 Agent 已自动收尾"));
+  await userEvent.click(screen.getByText(/1 项 Agent 已自动收尾/));
   expect(screen.getByText("创建简单的 Hello 网页")).toBeTruthy();
-  await userEvent.click(screen.getByText("创建简单的 Hello 网页"));
-  expect(screen.getByText("任务已完整交付且无待决问题，自动归档收尾")).toBeTruthy();
-  const reopenBtn = screen.getByRole("button", { name: "撤回收尾" }).last();
+  expect(screen.getByText(/任务已完整交付且无待决问题，自动归档收尾/)).toBeTruthy();
+  const reopenBtn = screen.getByRole("button", { name: "撤回收尾" }).first();
   await userEvent.click(reopenBtn);
   expect(actDigestItem).toHaveBeenCalledWith("dm-lead", 31, "inbox:2", "reopen_auto", undefined);
 });
@@ -1073,22 +1178,22 @@ it("collapses a fully handled daily briefing into a single expandable line", asy
   const section = screen.container.querySelector(".mx-digest");
   expect(section?.hasAttribute("data-settled")).toBe(true);
   expect(section?.hasAttribute("data-open")).toBe(false);
-  expect(screen.container.querySelector(".mx-digest-list")).toBeNull();
+  expect(screen.container.querySelector(".mx-brief-body")).toBeNull();
   expect(screen.getByText("已全部处理 · 1 项自动收尾")).toBeTruthy();
-  expect(screen.getByText("1 项 Agent 已自动收尾").query()).toBeNull();
+  expect(screen.getByText(/1 项 Agent 已自动收尾/).query()).toBeNull();
 
   // Click header to expand details
   await userEvent.click(screen.getByRole("button", { name: /每日简报/ }));
   expect(section?.hasAttribute("data-open")).toBe(true);
-  expect(screen.container.querySelector(".mx-digest-list")).not.toBeNull();
-  expect(screen.getByText("1 项 Agent 已自动收尾")).toBeTruthy();
+  expect(screen.container.querySelector(".mx-brief-body")).not.toBeNull();
+  expect(screen.getByText(/1 项 Agent 已自动收尾/)).toBeTruthy();
   expect(screen.getByText("1 项已处理")).toBeTruthy();
   expect(screen.getByText("暂无需要你立即接手的事项").query()).toBeNull();
 
   // Click header again to collapse back to one line
   await userEvent.click(screen.getByRole("button", { name: /每日简报/ }));
   expect(section?.hasAttribute("data-open")).toBe(false);
-  expect(screen.container.querySelector(".mx-digest-list")).toBeNull();
+  expect(screen.container.querySelector(".mx-brief-body")).toBeNull();
 });
 
 it("renders fileRefs on task-report and answer bubbles", async () => {
@@ -1581,29 +1686,20 @@ it("adapts digest cards to mobile viewports with full width, stacked header, and
 
     const bodyEl = screen.container.querySelector<HTMLElement>(".mx-body")!;
     const cardEl = screen.container.querySelector<HTMLElement>(".mx-digest")!;
-    const headTextEl = screen.container.querySelector<HTMLElement>(".mx-digest-head-text")!;
-    const summaryEl = screen.container.querySelector<HTMLElement>(".mx-digest-summary")!;
-    const rowEl = screen.container.querySelector<HTMLElement>(".mx-digest-row")!;
-    const titleEl = screen.container.querySelector<HTMLElement>(".mx-digest-title")!;
-    const metaEl = screen.container.querySelector<HTMLElement>(".mx-digest-meta")!;
-    const hoverActionsEl = screen.container.querySelector<HTMLElement>(".mx-digest-hover-actions")!;
+    const headEl = screen.container.querySelector<HTMLElement>(".mx-brief-head")!;
+    const railEl = screen.container.querySelector<HTMLElement>(".mx-brief-rail")!;
+    const actionsEl = screen.container.querySelector<HTMLElement>(".mx-brief-actions")!;
+    const doneBtn = screen.container.querySelector<HTMLElement>(
+      '.mx-brief-act[data-primary="true"]',
+    )!;
 
     expect(
       Math.abs(cardEl.getBoundingClientRect().width - bodyEl.getBoundingClientRect().width),
     ).toBeLessThanOrEqual(2);
-    expect(getComputedStyle(headTextEl).flexDirection).toBe("column");
-    expect(getComputedStyle(summaryEl).whiteSpace).toBe("normal");
-    expect(rowEl.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
-    expect(getComputedStyle(titleEl).whiteSpace).toBe("normal");
-
-    await userEvent.click(rowEl);
-    expect(getComputedStyle(hoverActionsEl).display).toBe("none");
-    expect(getComputedStyle(metaEl).display).not.toBe("none");
-
-    const doneBtn = screen.container.querySelector<HTMLElement>(
-      '.mx-digest-expand .mx-digest-action-btn[data-primary="true"]',
-    )!;
-    expect(doneBtn.getBoundingClientRect().height).toBeGreaterThanOrEqual(36);
+    expect(getComputedStyle(headEl).flexDirection).toBe("column");
+    expect(getComputedStyle(railEl).flexDirection).toBe("row");
+    expect(getComputedStyle(actionsEl).opacity).toBe("1");
+    expect(doneBtn.getBoundingClientRect().height).toBeGreaterThanOrEqual(32);
   } finally {
     await page.viewport(previousViewport.width, previousViewport.height);
   }

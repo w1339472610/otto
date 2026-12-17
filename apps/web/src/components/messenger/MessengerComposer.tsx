@@ -636,22 +636,31 @@ export function MessengerComposer(props: {
     !uploadsPending &&
     (speech.blocksSubmission || text.trim() !== "" || staged.length > 0 || fileRefs.length > 0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes composer tray DOM size to keep --mx-composer-height synced on the parent container
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes composer tray and message scroll layout to sync composer bounds
   useEffect(() => {
     const tray = trayRef.current;
     const parent = tray?.parentElement;
     if (tray === null || parent === null || parent === undefined) return;
-    const syncHeight = () => {
+    const layoutRoot = tray.closest<HTMLElement>(".mx-conv-main, .mx-drawer") ?? parent;
+    const scroll = layoutRoot.querySelector<HTMLElement>(".mx-scroll");
+    const syncLayout = () => {
       const height = Math.ceil(tray.getBoundingClientRect().height);
       if (height > 0) {
-        parent.style.setProperty("--mx-composer-height", `${height}px`);
+        layoutRoot.style.setProperty("--mx-composer-height", `${height}px`);
+      }
+      if (scroll !== null) {
+        const scrollbarSize = Math.max(0, Math.ceil(scroll.offsetWidth - scroll.clientWidth));
+        layoutRoot.style.setProperty("--mx-scrollbar-size", `${scrollbarSize}px`);
       }
     };
-    syncHeight();
-    const unobserve = observeResize(tray, syncHeight);
+    syncLayout();
+    const unobserve = observeResize(tray, syncLayout);
+    const unobserveScroll = scroll === null ? undefined : observeResize(scroll, syncLayout);
     return () => {
       unobserve();
-      parent.style.removeProperty("--mx-composer-height");
+      unobserveScroll?.();
+      layoutRoot.style.removeProperty("--mx-composer-height");
+      layoutRoot.style.removeProperty("--mx-scrollbar-size");
     };
   }, []);
 

@@ -19,6 +19,9 @@ import {
   type AuthClientSession,
   type AuthGrantScope,
   type AuthPairingLink,
+  AuthOrchestrationReadScope,
+  AuthFilesystemReadScope,
+  AuthDiagnosticsReadScope,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   type DesktopBridge,
@@ -34,6 +37,13 @@ import {
   getDesktopUpdateDownloadedVersion,
   resolveDesktopUpdateButtonAction,
 } from "../desktopUpdate.logic";
+
+export const readOnlyPairingScopes = [
+  AuthOrchestrationReadScope,
+  AuthFilesystemReadScope,
+  AuthDiagnosticsReadScope,
+  AuthTerminalReadScope,
+] as const;
 
 /** Keep terminal:read with terminal:operate to avoid creating unseen shells on every script run. */
 export function togglePairingScopeSelection(

@@ -1,6 +1,7 @@
 import type { BotAssistant, BotTask, BotTaskMode } from "@t3tools/contracts";
 
 export const MAX_FOLLOW_UP_DEPTH = 6;
+export const MAX_TOPIC_HANDOFFS = 3;
 export const REQUESTER_WAKE_COALESCE_MS = 250;
 
 export function resolveEffectiveTaskMode(
@@ -201,7 +202,7 @@ export function formatRequesterWakeText(input: {
   } else {
     lines.push(
       "请根据以上结果决定下一步（各协作步骤进度已在主线流程卡内原地更新，无需机械复述单步原文）：",
-      "- 如果工作流还有下一阶段（例如调研/开发完成需要交给下一步，或失败需要调整重派），请直接调用 `chat_start_task` 继续推进，无需先发过渡寒暄；",
+      "- 如果工作流还有下一阶段：若继续由同一助手在当前话题推进（含失败后调整要求继续），必须调用 `chat_tell_task` 复用原任务会话；仅当需要换其他未在该话题建过会话的助手接力时，才调用 `chat_start_task` 继续推进，无需先发过渡寒暄；",
       "- 如果同频道还有其他关联任务在跑或等待前置、暂未到最终收口时机，请仅回复 `[silent]`；",
       '- 如果所有协作步骤均已结束，请主动判断该事项是否需要用户参与：需要用户拍板/确认/补充时，调用 `chat_archive_task(tasks: [...], needsYou: true, reason: "简短原因")` 标为「需要你」并向用户汇报；若已闭环无需人工介入，调用 `chat_archive_task(tasks: [...], archived: true)` 直接收尾，再向用户汇总 1 条简明结论。',
     );

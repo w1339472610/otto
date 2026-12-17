@@ -368,6 +368,7 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
     ...(snapshot.topicSubscriptions !== undefined
       ? { topicSubscriptions: snapshot.topicSubscriptions }
       : {}),
+    ...(snapshot.archivedTopics !== undefined ? { archivedTopics: snapshot.archivedTopics } : {}),
     now,
   };
 }

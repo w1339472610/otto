@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Bot 头像实验</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 780px;
+      font:
+        14px -apple-system,
+        BlinkMacSystemFont,
+        "PingFang SC",
+        sans-serif;
+      color: var(--foreground, #161616);
+    }
+    header,
+    h2,
+    nav {
+      display: flex;
+      align-items: center;
+    }
+    header {
+      justify-content: space-between;
+      margin: 6px 0 14px;
+      gap: 4px;
+    }
+    nav {
+      padding: 3px;
+      background: var(--secondary, #f2f2f3);
+      border-radius: 20px;
+    }
+    button {
+      background: none;
+      border: none;
+      padding: 0;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    nav button {
+      font-size: 12px;
+      padding: 5px 12px;
+      border-radius: 15px;
+      font-weight: 550;
+    }
+    nav button[aria-pressed="true"] {
+      background: var(--foreground, #151517);
+      color: var(--background, #fff);
+    }
+    h2 {
+      font-size: 15px;
+      gap: 9px;
+      letter-spacing: 0.02em;
+      margin: 0;
+      font-weight: 650;
+    }
+    b {
+      font:
+        600 12px ui-monospace,
+        monospace;
+      opacity: 0.55;
+    }
+    header span {
+      font-size: 12px;
+      color: var(--muted-foreground, #777);
+    }
+    section {
+      padding: 16px;
+      margin: 0 0 10px;
+      background: #f5f5f3;
+      color: #16161a;
+      border-radius: var(--radius, 18px);
+    }
+    .row {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      align-items: center;
+      gap: 3%;
+      margin-top: 12px;
+    }
+    .face {
+      display: grid;
+      place-items: center;
+      aspect-ratio: 1;
+      width: 100%;
+    }
+    svg {
+      width: 100%;
+      height: auto;
+      overflow: visible;
+      max-width: 112px;
+      display: block;
+    }
+    main[data-size="32"] svg {
+      width: 32px;
+    }
+    main[data-size="18"] svg {
+      width: 18px;
+    }
+    main:not([data-size="100"]) .face {
+      aspect-ratio: auto;
+      height: 52px;
+    }
+    @media (max-width: 520px) {
+      .row {
+        gap: 2%;
+      }
+      section {
+        padding: 14px 12px;
+      }
+      nav button {
+        padding: 5px 9px;
+      }
+      h2 {
+        font-size: 14px;
+      }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .face:active svg {
+        transform: scale(1.02, 0.84);
+      }
+    }
+  </style>
+  <body>
+    <header>
+      <nav aria-label="头像尺寸">
+        <button aria-pressed="true" data-s="100">大图</button
+        ><button aria-pressed="false" data-s="32">32 px</button
+        ><button aria-pressed="false" data-s="18">18 px</button>
+      </nav>
+      <span>点一下，看它的反应</span>
+    </header>
+    <main data-size="100">
+      <section>
+        <h2><b>A</b>探头</h2>
+        <div class="row">
+          <button class="face" data-class="peek" aria-label="探头 1">
+            <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+              <defs>
+                <clipPath id="edge0"><circle cx="50" cy="50" r="48" /></clipPath>
+              </defs>
+              <g clip-path="url(#edge0)">
+                <ellipse cx="50" cy="50" rx="48" ry="48" fill="#D1F74C" />
+                <path d="M-15 116V87Q-14 63 14 48L45 32C82 12 103 64 95 117Z" fill="#101012" />
+                <g transform="translate(59 54) rotate(-18) scale(1)">
+                  <ellipse cx="-12.5" cy="0" rx="11.8" ry="16" fill="#fffef9" />
+                  <ellipse cx="-8.5" cy="-2" rx="5.9" ry="8.4" fill="#101012" />
+                  <ellipse cx="12.5" cy="0" rx="11.8" ry="16" fill="#fffef9" />
+                  <ellipse cx="16.5" cy="-2" rx="5.9" ry="8.4" fill="#101012" />
+                </g>
+              </g>
+            </svg></button
+          ><button class="face" data-class="peek" aria-label="探头 2">
+            <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+              <defs>
+                <clipPath id="edge1"><circle cx="50" cy="50" r="48" /></clipPath>
+              </defs>
+              <g clip-path="url(#edge1)">
+                <ellipse cx="50" cy="50" rx="48" ry="48" fill="#B8A3FF" />
+                <path d="M107 105L47 108C20 108 17 83 36 63L59 39Q75 21 108 20Z" fill="#101012" />
+                <g transform="translate(57 67) rotate(24) scale(1)">
+                  <ellipse cx="-12.5" cy="0" rx="11.8" ry="16" fill="#fffef9" />
+                  <ellipse cx="-16.5" cy="-1" rx="5.9" ry="8.4" fill="#101012" />
+                  <ellipse cx="12.5" cy="0" rx="11.8" ry="16" fill="#fffef9" />
+                  <ellipse cx="8.5" cy="-1" rx="5.9" ry="8.4" fill="#101012" />
+                </g>
+              </g>
+            </svg></button
+          ><button class="face" data-class="peek" aria-label="探头 3">
+            <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+              <defs>
+                <clipPath id="edge2"><circle cx="50" cy="50" r="48" /></clipPath>
+              </defs>
+              <g clip-path="url(#edge2)">
+                <ellipse cx="50" cy="50" rx="48" ry="48" fill="#FF7253" />
+                <path d="M-10 -10H75L76 26C79 70 62 86 40 86C10 86 4 59 -10 58Z" fill="#101012" />
+                <g transform="translate(44 58) rotate(12) scale(1)">
+                  <ellipse cx="-12.5" cy="0" rx="11.8" ry="16" fill="#fffef9" />
+                  <ellipse cx="-11.5" cy="6" rx="5.9" ry="8.4" fill="#101012" />
+                  <ellipse cx="12.5" cy="0" rx="11.8" ry="16" fill="#fffef9" />
+                  <ellipse cx="13.5" cy="6" rx="5.9" ry="8.4" fill="#101012" />
+                </g>
+              </g>
+            </svg></button
+          ><button class="face" data-class="peek" aria-label="探头 4">
+            <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+              <defs>
+                <clipPath id="edge3"><circle cx="50" cy="50" r="48" /></clipPath>
+              </defs>
+              <g clip-path="url(#edge3)">
+                <ellipse cx="50" cy="50" rx="48" ry="48" fill="#69D9FE" />
+                <path d="M9 110V47C9 13 47 8 52 44C62 19 92 30 92 59V110Z" fill="#101012" />
+                <g transform="translate(49 57) rotate(8) scale(1)">
+                  <ellipse cx="-12.5" cy="0" rx="11.8" ry="16" fill="#fffef9" />
+                  <ellipse cx="-15.5" cy="-4" rx="5.9" ry="8.4" fill="#101012" />
+                  <ellipse cx="12.5" cy="0" rx="11.8" ry="16" fill="#fffef9" />
+                  <ellipse cx="9.5" cy="-4" rx="5.9" ry="8.4" fill="#101012" />
+                </g>
+              </g>
+            </svg></button
+          ><button class="face" data-class="peek" aria-label="探头 5">
+            <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+              <defs>
+                <clipPath id="edge4"><circle cx="50" cy="50" r="48" /></clipPath>
+              </defs>
+              <g clip-path="url(#edge4)">
+                <ellipse cx="50" cy="50" rx="48" ry="48" fill="#FFC2DC" />
+                <path d="M-10 109L-9 21C29 4 41 12 49 34L68 81Q78 102 69 109Z" fill="#101012" />
+                <g transform="translate(37 54) rotate(-28) scale(1)">
+                  <ellipse cx="-12.5" cy="0" rx="11.8" ry="16" fill="#fffef9" />
+                  <ellipse cx="-8.5" cy="3" rx="5.9" ry="8.4" fill="#101012" />
+                  <ellipse cx="12.5" cy="0" rx="11.8" ry="16" fill="#fffef9" />
+                  <ellipse cx="16.5" cy="3" rx="5.9" ry="8.4" fill="#101012" />
+                </g>
+              </g>
+            </svg>
+          </button>
+        </div>
+      </section>
+      <section>
+        <h2><b>B</b>绕绕</h2>
+        <div class="row">
+          <button class="face" data-class="loop" aria-label="绕绕 1">
+            <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+              <path
+                d="M10 72Q12 39 23 38C39 36 27 79 43 79C60 79 35 17 58 17C75 17 61 72 77 72Q87 72 90 42"
+                fill="none"
+                stroke="#4F47FF"
+                stroke-linecap="round"
+                stroke-width="13"
+              />
+              <g transform="rotate(-7 50 50)">
+                <ellipse cx="41" cy="50" rx="5.9" ry="11" fill="#101012" />
+                <ellipse cx="59" cy="50" rx="5.9" ry="11" fill="#101012" />
+              </g>
+            </svg></button
+          ><button class="face" data-class="loop" aria-label="绕绕 2">
+            <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+              <path
+                d="M16 74C-8 46 52 32 75 28C114 22 67 84 46 84C13 84 31 10 47 12C63 14 94 53 83 77"
+                fill="none"
+                stroke="#FF5730"
+                stroke-linecap="round"
+                stroke-width="13"
+              />
+              <g transform="rotate(14 52 51)">
+                <ellipse cx="43" cy="51" rx="5.9" ry="11" fill="#101012" />
+                <ellipse cx="61" cy="51" rx="5.9" ry="11" fill="#101012" />
+              </g>
+            </svg></button
+          ><button class="face" data-class="loop" aria-label="绕绕 3">
+            <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+              <path
+                d="M11 66C-2 34 58 -1 39 26C28 42 7 87 31 83C53 79 87 0 65 18C49 31 46 93 74 80Q88 73 90 49"
+                fill="none"
+                stroke="#159E6C"
+                stroke-linecap="round"
+                stroke-width="13"
+              />
+              <g transform="rotate(9 50 56)">
+                <ellipse cx="41" cy="56" rx="5.9" ry="11" fill="#101012" />
+                <ellipse cx="59" cy="56" rx="5.9" ry="11" fill="#101012" />
+              </g>
+            </svg></button
+          ><button class="face" data-class="loop" aria-label="绕绕 4">
+            <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+              <path
+                d="M27 88C32 71 4 65 11 48C15 38 27 42 32 32C37 22 40 8 57 13C68 16 65 30 76 33C95 38 97 54 80 64C65 73 83 87 62 86Q50 85 42 79"
+                fill="none"
+                stroke="#FE499B"
+                stroke-linecap="round"
+                stroke-width="13"
+              />
+              <g transform="rotate(-12 51 53)">
+                <ellipse cx="42" cy="53" rx="5.9" ry="11" fill="#101012" />
+                <ellipse cx="60" cy="53" rx="5.9" ry="11" fill="#101012" />
+              </g>
+            </svg></button
+          ><button class="face" data-class="loop" aria-label="绕绕 5">
+            <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+              <path
+                d="M10 66Q12 31 28 30C59 28 63 85 81 76C99 67 78 13 62 21C45 29 52 91 31 81Q20 76 27 56"
+                fill="none"
+                stroke="#8554FC"
+                stroke-linecap="round"
+                stroke-width="13"
+              />
+              <g transform="rotate(-18 49 51)">
+                <ellipse cx="40" cy="51" rx="5.9" ry="11" fill="#101012" />
+                <ellipse cx="58" cy="51" rx="5.9" ry="11" fill="#101012" />
+              </g>
+            </svg>
+          </button>
+        </div>
+      </section>
+      <section>
+        <h2><b>C</b>缺一口</h2>
+        <div class="row">
+          <button class="face" data-class="bite" aria-label="缺一口 1">
+            <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+              <path d="M11 81V45C11 5 80 -3 91 39L48 57L92 62Q88 85 62 85H11Z" fill="#ff4925" />
+              <g transform="rotate(-9 49 32)">
+                <ellipse cx="41" cy="32" rx="4.8" ry="6.4" fill="#fffef9" />
+                <ellipse cx="57" cy="32" rx="4.8" ry="6.4" fill="#fffef9" />
+              </g>
+            </svg></button
+          ><button class="face" data-class="bite" aria-label="缺一口 2">
+            <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+              <path
+                d="M6 83L9 46L26 51L21 26L43 39L50 9L63 36L88 18L79 46L97 47L77 84Z"
+                fill="#ff4925"
+              />
+              <g transform="rotate(4 55 59)">
+                <ellipse cx="47" cy="59" rx="4.8" ry="6.4" fill="#fffef9" />
+                <ellipse cx="63" cy="59" rx="4.8" ry="6.4" fill="#fffef9" />
+              </g>
+            </svg></button
+          ><button class="face" data-class="bite" aria-label="缺一口 3">
+            <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+              <path
+                d="M5 82V36C5 11 47 8 50 40H96V59L83 54L75 63L66 55L57 63L45 56L32 66L91 71L91 82Z"
+                fill="#ff4925"
+              />
+              <g transform="rotate(0 27 37)">
+                <ellipse cx="19" cy="37" rx="4.8" ry="6.4" fill="#fffef9" />
+                <ellipse cx="35" cy="37" rx="4.8" ry="6.4" fill="#fffef9" />
+              </g>
+            </svg></button
+          ><button class="face" data-class="bite" aria-label="缺一口 4">
+            <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+              <path
+                d="M12 89L12 29Q12 5 31 10Q43 12 45 37L59 17Q73 0 85 15Q91 24 80 41C75 51 91 53 91 71V89Z"
+                fill="#ff4925"
+              />
+              <g transform="rotate(-6 52 62)">
+                <ellipse cx="44" cy="62" rx="4.8" ry="6.4" fill="#fffef9" />
+                <ellipse cx="60" cy="62" rx="4.8" ry="6.4" fill="#fffef9" />
+              </g>
+            </svg></button
+          ><button class="face" data-class="bite" aria-label="缺一口 5">
+            <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+              <path d="M7 51C7 1 90 0 93 47V86L72 68L57 86L41 69L23 86L7 72Z" fill="#ff4925" />
+              <g transform="rotate(12 65 41)">
+                <ellipse cx="57" cy="41" rx="4.8" ry="6.4" fill="#fffef9" />
+                <ellipse cx="73" cy="41" rx="4.8" ry="6.4" fill="#fffef9" />
+              </g>
+            </svg>
+          </button>
+        </div>
+      </section>
+    </main>
+    <script>
+      const main = document.querySelector("main"),
+        sizes = document.querySelectorAll("nav button");
+      sizes.forEach(
+        (btn) =>
+          (btn.onclick = () => {
+            main.dataset.size = btn.dataset.s;
+            sizes.forEach((el) => el.setAttribute("aria-pressed", el === btn));
+          }),
+      );
+      const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      document.querySelectorAll(".face").forEach((el, i) => {
+        const svg = el.querySelector("svg"),
+          type = el.dataset.class;
+        const eyes = [...el.querySelectorAll("g>ellipse")].filter(
+          (e) => e.getAttribute("rx") === "5.9" || e.getAttribute("rx") === "4.8",
+        );
+        if (type === "peek" && !calm) {
+          const initial = eyes.map((p) => [+p.getAttribute("cx"), +p.getAttribute("cy")]);
+          el.onpointermove = (e) => {
+            const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(
+                eyes[0].parentNode.getScreenCTM().inverse(),
+              ),
+              dx = pt.x,
+              dy = pt.y,
+              dist = Math.max(12, Math.hypot(dx, dy));
+            eyes.forEach((p, j) => {
+              p.setAttribute("cx", (j ? 12.5 : -12.5) + (dx * 5) / dist);
+              p.setAttribute("cy", (dy * 6) / dist);
+            });
+          };
+          el.onpointerleave = () =>
+            eyes.forEach((p, j) => {
+              p.setAttribute("cx", initial[j][0]);
+              p.setAttribute("cy", initial[j][1]);
+            });
+        }
+        el.onclick = () => {
+          if (calm) {
+            svg.style.transform = svg.style.transform ? "" : "scaleX(-1)";
+            return;
+          }
+          const moves = {
+            peek: [
+              "none",
+              "translateY(8%) scale(1.04,.81)",
+              "translateY(-6%) rotate(-9deg)",
+              "none",
+            ],
+            loop: [
+              "none",
+              "scale(.7,1.18) rotate(-14deg)",
+              "scale(1.14,.76) rotate(10deg)",
+              "none",
+            ],
+            bite: ["none", "rotate(13deg)", "translateY(-9%) rotate(-15deg)", "none"],
+          };
+          svg.animate(
+            moves[type].map((transform) => ({ transform })),
+            { duration: 420, easing: "ease-out" },
+          );
+          const toBlink = type === "peek" ? el.querySelectorAll("g>g>ellipse") : eyes;
+          toBlink.forEach((p) => {
+            p.style.transformBox = "fill-box";
+            p.style.transformOrigin = "center";
+            p.animate(
+              [
+                { transform: "scaleY(1)" },
+                { transform: "scaleY(.07)" },
+                { transform: "scaleY(1)" },
+              ],
+              { duration: 190 },
+            );
+          });
+        };
+      });
+    </script>
+  </body>
+</html>

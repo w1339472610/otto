@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512">
+    <defs>
+      <linearGradient id="g-A2" x1="25%" y1="5%" x2="75%" y2="95%">
+    <stop offset="0%" stop-color="#4AD69D"/>
+    <stop offset="100%" stop-color="#2BB982"/>
+  </linearGradient>
+      <linearGradient id="h-A2" x1="50%" y1="0%" x2="50%" y2="100%">
+        <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.38"/>
+        <stop offset="38%" stop-color="#FFFFFF" stop-opacity="0"/>
+      </linearGradient>
+    </defs>
+    <g transform="rotate(4 50 50)">
+      <rect x="10" y="21" width="80" height="56" rx="24" transform="translate(0 5.5)" fill="#1A8C61"/>
+      <rect x="10" y="21" width="80" height="56" rx="24" fill="url(#g-A2)"/>
+      <rect x="10" y="21" width="80" height="56" rx="24" fill="url(#h-A2)"/>
+      <rect x="10" y="21" width="80" height="56" rx="24" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.5"/>
+      <g transform="translate(50 50) rotate(0) scale(0.96)">
+      <path d="M-18 0Q-11.8 -7.8 -5.6000000000000005 0" fill="none" stroke="#14261E" stroke-width="4" stroke-linecap="round"/>
+      <path d="M5.6000000000000005 0Q11.8 -7.8 18 0" fill="none" stroke="#14261E" stroke-width="4" stroke-linecap="round"/>
+      <path d="M-4.8 7.8Q0 12.2 4.8 7.8" fill="none" stroke="#14261E" stroke-width="3.3" stroke-linecap="round"/></g>
+    </g>
+  </svg>

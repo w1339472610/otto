@@ -7,13 +7,9 @@ import { type ReactNode, memo, useId, useRef, useState } from "react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
   AuthAccessWriteScope,
-  AuthDiagnosticsReadScope,
-  AuthOrchestrationReadScope,
-  AuthFilesystemReadScope,
   AuthRelayConfigureScope,
   AuthStandardClientScopes,
   AuthTerminalOperateScope,
-  AuthTerminalReadScope,
   type AuthEnvironmentScope,
   type AuthGrantScope,
   type AuthPairingCredentialResult,
@@ -32,6 +28,7 @@ import { formatElapsedDurationLabel, formatExpiresInLabel } from "../../timestam
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
 import {
   canRevokeOtherClients,
+  readOnlyPairingScopes,
   isQrShareableEndpoint,
   selectQrEndpointOption,
   togglePairingScopeSelection,
@@ -751,12 +748,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
                     disabled={isCreatingPairingLink}
                     onClick={() =>
                       setPairingScopes(
-                        [
-                          AuthOrchestrationReadScope,
-                          AuthFilesystemReadScope,
-                          AuthDiagnosticsReadScope,
-                          AuthTerminalReadScope,
-                        ].filter((scope) => delegatableScopes.includes(scope)),
+                        readOnlyPairingScopes.filter((scope) => delegatableScopes.includes(scope)),
                       )
                     }
                   >

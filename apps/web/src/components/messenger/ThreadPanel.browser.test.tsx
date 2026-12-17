@@ -137,7 +137,10 @@ it("attaches an inline avatar-relay pill below the dispatch message and supports
 });
 
 it("attaches separate relay pills for handoff and collaborate dispatches in the same topic", async () => {
-  const actions = makeActions();
+  const actions: MxActions = {
+    ...makeActions(),
+    setTopicSubscription: vi.fn(),
+  };
   const origin: MxMessage = {
     seq: 1,
     roomId: ROOM.id,
@@ -209,6 +212,12 @@ it("attaches separate relay pills for handoff and collaborate dispatches in the 
     { router: false },
   );
 
+  // The user's main-timeline message stays as an inline quote on root, not pulled in as a standalone topic message.
+  expect(document.querySelector('[data-chat-msg="1"]')).toBeNull();
+  expect(document.querySelectorAll('.mx-msg[data-own="true"]')).toHaveLength(0);
+  await expect
+    .element(screen.getByRole("button", { name: "订阅话题" }))
+    .toHaveAttribute("aria-pressed", "false");
   await expect.element(screen.getByText("派活写个小游戏网页").first()).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: /转交给开发助手.*制作小游戏网页/ }))
@@ -656,4 +665,153 @@ it("renders Feishu-aligned origin subtitle and subscribe toggle", async () => {
   await expect.element(subBtn).toHaveAttribute("aria-pressed", "false");
   await userEvent.click(subBtn);
   expect(setTopicSubscription).toHaveBeenCalledWith(dmRoom.id, root.seq, true);
+});
+
+it("hides the close button in standalone mode while keeping the origin link", async () => {
+  const actions = makeActions();
+  const root: MxMessage = {
+    seq: 10,
+    roomId: ROOM.id,
+    by: "lead",
+    at: 1_000,
+    text: "梳理通知方案",
+    kind: "answer",
+  };
+  const space: MxSpace = {
+    now: 2_000,
+    assistants: [LEAD, CODER],
+    rooms: [ROOM],
+    messages: [root],
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 640, height: 600 }}>
+      <ThreadPanel
+        space={space}
+        room={ROOM}
+        sessions={[]}
+        root={root}
+        now={2_000}
+        userName="你"
+        actions={actions}
+        expanded
+        standalone
+      />
+    </div>,
+    { router: false },
+  );
+
+  await expect.element(screen.getByRole("button", { name: "关闭" })).not.toBeInTheDocument();
+  const originBtn = screen.getByRole("button", { name: "# trima 开发" });
+  await expect.element(originBtn).toBeVisible();
+  await userEvent.click(originBtn);
+  expect(actions.openRoom).toHaveBeenCalledWith(ROOM.id);
+});
+
+it("allows settling and reopening user-initiated plain topics and waiting topics", async () => {
+  const archiveTopic = vi.fn();
+  const actions: MxActions = {
+    ...makeActions(),
+    archiveTopic,
+  };
+  const plainRoot: MxMessage = {
+    seq: 30,
+    roomId: ROOM.id,
+    by: ME,
+    at: 1_000,
+    text: "已创建「电脑管家」助手",
+    kind: "text",
+  };
+  const plainReply: MxMessage = {
+    seq: 31,
+    roomId: ROOM.id,
+    by: "lead",
+    at: 2_000,
+    text: "已经创建好了",
+    kind: "answer",
+    thread: 30,
+  };
+  const plainSpace: MxSpace = {
+    now: 3_000,
+    assistants: [LEAD],
+    rooms: [ROOM],
+    messages: [plainRoot, plainReply],
+  };
+
+  await using plainScreen = await render(
+    <div className="mx-root" style={{ width: 640, height: 600 }}>
+      <ThreadPanel
+        space={plainSpace}
+        room={ROOM}
+        sessions={[]}
+        root={plainRoot}
+        now={3_000}
+        userName="你"
+        actions={actions}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const settlePlainBtn = plainScreen.getByRole("button", { name: "收尾" });
+  await expect.element(settlePlainBtn).toBeVisible();
+  await userEvent.click(settlePlainBtn);
+  expect(archiveTopic).toHaveBeenCalledWith(ROOM.id, 30, true);
+
+  const waitingRoot: MxMessage = {
+    seq: 40,
+    roomId: ROOM.id,
+    by: ME,
+    at: 1_000,
+    text: "我当前的工作进度怎么样啦？",
+    kind: "text",
+  };
+  const waitingTaskMsg: MxMessage = {
+    seq: 41,
+    roomId: ROOM.id,
+    by: "coder",
+    at: 2_000,
+    text: "请确认一下方向",
+    kind: "dispatch",
+    thread: 40,
+    task: {
+      id: "t-waiting",
+      title: "查找并调研 Rea 软件近期动态",
+      requesterId: "lead",
+      doerId: "coder",
+      roomId: ROOM.id,
+      status: "waiting",
+      archived: false,
+      brief: "调研近期动态",
+      startedAt: 1_000,
+      recordSeq: 40,
+    },
+  };
+  const waitingSpace: MxSpace = {
+    now: 3_000,
+    assistants: [LEAD, CODER],
+    rooms: [ROOM],
+    messages: [waitingRoot, waitingTaskMsg],
+  };
+
+  await using waitingScreen = await render(
+    <div className="mx-root" style={{ width: 640, height: 600 }}>
+      <ThreadPanel
+        space={waitingSpace}
+        room={ROOM}
+        sessions={[]}
+        root={waitingRoot}
+        now={3_000}
+        userName="你"
+        actions={actions}
+      />
+    </div>,
+    { router: false },
+  );
+
+  await expect.element(waitingScreen.getByText("等你回答")).toBeVisible();
+  const settleWaitingBtn = waitingScreen.getByRole("button", { name: "收尾" });
+  await expect.element(settleWaitingBtn).toBeVisible();
+  await userEvent.click(settleWaitingBtn);
+  expect(archiveTopic).toHaveBeenCalledWith(ROOM.id, 40, true);
 });

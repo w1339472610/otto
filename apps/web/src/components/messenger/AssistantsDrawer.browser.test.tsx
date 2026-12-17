@@ -8,6 +8,8 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import appStyles from "../../index.css?inline";
+import { applyThemePalette } from "../../themePalette";
 import { AssistantsDrawer } from "./AssistantsDrawer";
 import { ME, type MxAssistant, type MxSpace } from "./messengerModel";
 import type { BotSpaceConnection } from "./useBotSpace";
@@ -155,7 +157,7 @@ it("toggles assistant memory, triggers manual tidy, and toggles proactive auto-t
     />,
   );
 
-  await userEvent.click(screen.getByRole("button", { name: /它记住了什么/ }));
+  await userEvent.click(screen.getByRole("button", { name: /长期记忆/ }));
 
   const memorySwitch = screen.getByRole("switch", { name: "开启 Trima 跨会话记忆" });
   await expect.element(memorySwitch).toHaveAttribute("aria-checked", "true");
@@ -201,10 +203,11 @@ it("toggles assistant memory, triggers manual tidy, and toggles proactive auto-t
   await expect.element(memorySwitch).toHaveAttribute("aria-checked", "false");
   await expect.element(tidyButton).toBeDisabled();
 
-  await userEvent.click(screen.getByRole("button", { name: "详情" }));
+  await userEvent.click(screen.getByRole("button", { name: "常规" }));
   await expect.element(screen.getByText("已关闭")).toBeVisible();
 
-  await userEvent.click(screen.getByRole("button", { name: /主动提醒与任务接管/ }));
+  await userEvent.click(screen.getByRole("tab", { name: "例行" }));
+  await userEvent.click(screen.getByRole("button", { name: /早报与自动续跑/ }));
   const autoTidySwitch = screen.getByRole("switch", { name: "自动整理助手记忆" });
   await expect.element(autoTidySwitch).toHaveAttribute("aria-checked", "true");
 
@@ -240,20 +243,25 @@ it("saves an assistant's reasoning effort", async () => {
     />,
   );
 
-  const effort = screen.getByLabelText("思考程度");
-  await expect.element(effort).toHaveValue("__default__");
-  await userEvent.selectOptions(effort, "high");
-  await userEvent.click(screen.getByRole("button", { name: "保存" }));
+  await expect.element(screen.getByRole("button", { name: "保存" })).not.toBeInTheDocument();
 
-  expect(commands.at(-1)).toMatchObject({
-    type: "saveAssistant",
-    assistant: {
-      modelSelection: {
-        instanceId: "codex",
-        model: "glm-flash",
-        options: [{ id: "reasoningEffort", value: "high" }],
+  const effortGroup = screen.getByRole("group", { name: "思考程度" });
+  await expect
+    .element(effortGroup.getByRole("button", { name: "默认" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await userEvent.click(effortGroup.getByRole("button", { name: "高" }));
+
+  await vi.waitFor(() => {
+    expect(commands.at(-1)).toMatchObject({
+      type: "saveAssistant",
+      assistant: {
+        modelSelection: {
+          instanceId: "codex",
+          model: "glm-flash",
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
       },
-    },
+    });
   });
 });
 
@@ -278,8 +286,8 @@ it("renders as a full-screen mobile drawer with back navigation and assistant cr
   );
 
   await expect.element(screen.getByRole("complementary", { name: "助手设置" })).toBeVisible();
-  await expect.element(screen.getByText("模型与权限")).toBeVisible();
-  await expect.element(screen.getByText("能力与配置")).toBeVisible();
+  await expect.element(screen.getByText("驱动模型")).toBeVisible();
+  await expect.element(screen.getByText("习惯与记忆")).toBeVisible();
 
   await userEvent.click(screen.getByRole("button", { name: "全部助手" }));
   await expect.element(screen.getByRole("button", { name: "新建" })).toBeVisible();
@@ -313,7 +321,7 @@ it("places memory item actions below text and keeps memory subpage overflow-free
       </div>,
     );
 
-    await userEvent.click(screen.getByRole("button", { name: /它记住了什么/ }));
+    await userEvent.click(screen.getByRole("button", { name: /长期记忆/ }));
 
     const cardsTab = screen.getByRole("button", { name: /记忆条目/ });
     const rawTab = screen.getByRole("button", { name: "Markdown 原文" });
@@ -383,7 +391,7 @@ it("notifies onCreatedAssistant with the new assistant id after saving a new ass
   }
 });
 
-it("renders the acrylic clip badge without status clutter, cycles runtime mode via IC chip, and switches curved tabs", async () => {
+it("renders the anodized aluminum keychain badge, cycles runtime mode, and switches three curved tabs", async () => {
   await page.viewport(390, 844);
   const commands: Array<BotCommand> = [];
   const botSpace: BotSpaceConnection = {
@@ -406,7 +414,7 @@ it("renders the acrylic clip badge without status clutter, cycles runtime mode v
     />,
   );
 
-  await expect.element(screen.getByText("TRIMA // PASS")).toBeVisible();
+  await expect.element(screen.getByText("MIRA · LEAD")).toBeVisible();
   await expect.element(screen.getByText("待命中")).not.toBeInTheDocument();
 
   const chipButton = screen.getByRole("button", { name: /切换运行权限，当前：完全访问/ });
@@ -415,28 +423,345 @@ it("renders the acrylic clip badge without status clutter, cycles runtime mode v
     .element(screen.getByRole("button", { name: /切换运行权限，当前：每步需确认/ }))
     .toBeVisible();
 
-  await userEvent.click(screen.getByRole("button", { name: "保存" }));
-  expect(commands.at(-1)).toMatchObject({
-    type: "saveAssistant",
-    assistant: {
-      id: "lead",
-      runtimeMode: "approval-required",
-    },
+  await vi.waitFor(() => {
+    expect(commands.at(-1)).toMatchObject({
+      type: "saveAssistant",
+      assistant: {
+        id: "lead",
+        runtimeMode: "approval-required",
+      },
+    });
   });
 
-  const detailTab = screen.getByRole("tab", { name: "详情" });
+  const generalTab = screen.getByRole("tab", { name: "常规" });
   const routinesTab = screen.getByRole("tab", { name: "例行" });
-  const sessionsTab = screen.getByRole("tab", { name: "会话" });
-  await expect.element(detailTab).toHaveAttribute("aria-selected", "true");
+  const collabTab = screen.getByRole("tab", { name: "协作" });
+  await expect.element(generalTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByRole("tab", { name: "会话" })).not.toBeInTheDocument();
 
   await userEvent.click(routinesTab);
   await expect.element(routinesTab).toHaveAttribute("aria-selected", "true");
-  await expect.element(detailTab).toHaveAttribute("aria-selected", "false");
+  await expect.element(generalTab).toHaveAttribute("aria-selected", "false");
+  await expect.element(screen.getByRole("button", { name: /早报与自动续跑/ })).toBeVisible();
 
-  await userEvent.click(sessionsTab);
-  await expect.element(sessionsTab).toHaveAttribute("aria-selected", "true");
-  await expect.element(screen.getByText("暂无已关联的频道会话")).toBeVisible();
+  await userEvent.click(collabTab);
+  await expect.element(collabTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByRole("button", { name: /目录与调度范围/ })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /飞书机器人/ })).toBeVisible();
 
   const drawer = screen.getByRole("complementary", { name: "助手设置" }).element();
   expect(drawer.scrollWidth).toBeLessThanOrEqual(drawer.clientWidth + 1);
+});
+
+it("slides the curved tab arch horizontally at full height instead of collapsing and expanding", async () => {
+  await page.viewport(390, 844);
+  const botSpace: BotSpaceConnection = {
+    snapshot: makeSnapshot(),
+    error: null,
+    command: async () => null,
+  };
+
+  await using screen = await render(
+    <AssistantsDrawer
+      space={SPACE}
+      botSpace={botSpace}
+      providers={[]}
+      activeAssistantId="lead"
+      onLeaveCreate={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+
+  const tablist = screen.getByRole("tablist", { name: "助手设置页签" }).element();
+  const path = tablist.querySelector("svg path");
+  expect(path).not.toBeNull();
+
+  const detailBtn = screen.getByRole("tab", { name: "常规" }).element() as HTMLButtonElement;
+  const routinesBtn = screen.getByRole("tab", { name: "例行" }).element() as HTMLButtonElement;
+
+  const parseArch = (d: string) => {
+    const hMatches = [...d.matchAll(/H(-?\d+(?:\.\d+)?)/g)].map((m) => Number(m[1]));
+    const vMatches = [...d.matchAll(/V(-?\d+(?:\.\d+)?)/g)].map((m) => Number(m[1]));
+    return { hMatches, vMatches };
+  };
+
+  const initial = parseArch(path?.getAttribute("d") ?? "");
+  // Single arch has 3 H commands (left fillet start, top flat, bar end) and 2 V commands (up, down).
+  expect(initial.vMatches).toHaveLength(2);
+  expect(initial.vMatches[0]).toBeCloseTo(13.8, 1);
+
+  let now = 1_000;
+  const queuedFrames: Array<FrameRequestCallback> = [];
+  const nowSpy = vi.spyOn(performance, "now").mockImplementation(() => now);
+  const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+    queuedFrames.push(cb);
+    return queuedFrames.length;
+  });
+  const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {
+    queuedFrames.length = 0;
+  });
+
+  try {
+    await userEvent.click(routinesBtn);
+    expect(queuedFrames).toHaveLength(1);
+
+    // Advance halfway through the 240ms slide.
+    now = 1_120;
+    const midFrame = queuedFrames.shift();
+    expect(midFrame).toBeDefined();
+    midFrame?.(now);
+
+    const mid = parseArch(path?.getAttribute("d") ?? "");
+    // Still a single full-height arch (no collapse/re-expand, no dual arches).
+    expect(mid.vMatches).toHaveLength(2);
+    expect(mid.vMatches[0]).toBeCloseTo(13.8, 1);
+    const startLeft = detailBtn.offsetLeft + 0.5 - 11.5;
+    const targetLeft = routinesBtn.offsetLeft + 0.5 - 11.5;
+    expect(mid.hMatches[0]).toBeGreaterThan(startLeft);
+    expect(mid.hMatches[0]).toBeLessThan(targetLeft);
+
+    // Finish the slide.
+    now = 1_240;
+    const endFrame = queuedFrames.shift();
+    expect(endFrame).toBeDefined();
+    endFrame?.(now);
+
+    const end = parseArch(path?.getAttribute("d") ?? "");
+    expect(end.vMatches).toHaveLength(2);
+    expect(end.hMatches[0]).toBeCloseTo(targetLeft, 1);
+    expect(queuedFrames).toHaveLength(0);
+  } finally {
+    nowSpy.mockRestore();
+    rafSpy.mockRestore();
+    cancelSpy.mockRestore();
+  }
+});
+
+it("auto-saves text edits on blur and hides the footer for builtin assistants", async () => {
+  await page.viewport(1400, 900);
+  const commands: Array<BotCommand> = [];
+  const snapshot = makeSnapshot();
+  const builtinSnapshot: BotSnapshot = {
+    ...snapshot,
+    assistants: snapshot.assistants.map((assistant) => ({ ...assistant, builtin: true })),
+  };
+  const botSpace: BotSpaceConnection = {
+    snapshot: builtinSnapshot,
+    error: null,
+    command: async (input) => {
+      commands.push(input);
+      return null;
+    },
+  };
+
+  await using screen = await render(
+    <AssistantsDrawer
+      space={SPACE}
+      botSpace={botSpace}
+      providers={[CODEX_PROVIDER]}
+      activeAssistantId="lead"
+      onLeaveCreate={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+
+  await expect.element(screen.getByRole("button", { name: "保存" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "删除" })).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "编辑" }));
+  const jobInput = screen.getByPlaceholder("描述助手的核心职责、风格与交付边界…");
+  await userEvent.clear(jobInput);
+  await userEvent.fill(jobInput, "只派任务，不直接改代码");
+  await userEvent.click(screen.getByRole("button", { name: "常规" }));
+
+  await vi.waitFor(() => {
+    expect(commands.at(-1)).toMatchObject({
+      type: "saveAssistant",
+      assistant: {
+        id: "lead",
+        job: "只派任务，不直接改代码",
+      },
+    });
+  });
+});
+
+it("adapts the keychain badge surface and text colors when switching themes", async () => {
+  await page.viewport(1024, 750);
+  const botSpace: BotSpaceConnection = {
+    snapshot: makeSnapshot(),
+    error: null,
+    command: async () => null,
+  };
+
+  try {
+    document.documentElement.classList.add("no-transitions");
+    await using screen = await render(
+      <>
+        <style>{appStyles}</style>
+        <div className="mx-root" style={{ height: 750 }}>
+          <AssistantsDrawer
+            space={SPACE}
+            botSpace={botSpace}
+            providers={[]}
+            activeAssistantId="lead"
+            onLeaveCreate={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </div>
+      </>,
+    );
+
+    const drawer = screen.getByRole("complementary", { name: "助手设置" }).element();
+    const tag = drawer.querySelector<HTMLElement>(".mx-botset-key-tag");
+    const name = drawer.querySelector<HTMLElement>(".mx-botset-key-name");
+    const perm = drawer.querySelector<HTMLElement>(".mx-botset-key-perm");
+    const activePip = drawer.querySelector<HTMLElement>('.mx-botset-key-pip[data-on="true"]');
+    expect(tag).not.toBeNull();
+    expect(name).not.toBeNull();
+    expect(perm).not.toBeNull();
+    expect(activePip).not.toBeNull();
+
+    const readStyles = () => ({
+      tagBg: getComputedStyle(tag!).backgroundImage,
+      tagBorder: getComputedStyle(tag!).borderColor,
+      nameColor: getComputedStyle(name!).color,
+      permBg: getComputedStyle(perm!).backgroundColor,
+      pipBg: getComputedStyle(activePip!).backgroundColor,
+    });
+
+    applyThemePalette("light", "light");
+    document.documentElement.classList.toggle("dark", false);
+    const light = readStyles();
+
+    applyThemePalette("dark", "dark");
+    document.documentElement.classList.toggle("dark", true);
+    const dark = readStyles();
+
+    applyThemePalette("t3-chat", "dark");
+    document.documentElement.classList.toggle("dark", true);
+    const t3Dark = readStyles();
+
+    expect(dark.tagBg).not.toBe(light.tagBg);
+    expect(dark.nameColor).not.toBe(light.nameColor);
+    expect(dark.permBg).not.toBe(light.permBg);
+    expect(dark.pipBg).not.toBe(light.pipBg);
+    expect(t3Dark.tagBg).not.toBe(dark.tagBg);
+    expect(t3Dark.tagBorder).not.toBe(dark.tagBorder);
+  } finally {
+    applyThemePalette("light", "light");
+    document.documentElement.classList.remove("dark", "no-transitions");
+  }
+});
+
+it("configures independent Feishu bots per assistant without cross-assistant blocking", async () => {
+  await page.viewport(1400, 900);
+  const commands: Array<BotCommand> = [];
+  const devAssistant: MxAssistant = {
+    id: "dev",
+    name: "开发助手",
+    tagline: "写代码",
+    canDispatch: false,
+    ink: "#10b981",
+    shape: "orb",
+  };
+  const multiSpace: MxSpace = {
+    ...SPACE,
+    assistants: [LEAD_ASSISTANT, devAssistant],
+  };
+  const base = makeSnapshot();
+  const snapshot: BotSnapshot = {
+    ...base,
+    assistants: [
+      ...base.assistants,
+      {
+        id: "dev",
+        name: "开发助手",
+        tagline: "写代码",
+        job: "实现功能",
+        canDispatch: false,
+        workspaceRoot: "",
+        modelSelection: null,
+        runtimeMode: "full-access",
+      },
+    ],
+    feishu: {
+      configured: true,
+      service: "feishu",
+      appId: "cli_lead",
+      ownerOpenId: "ou_lead_12345678",
+      assistantId: "lead",
+      status: "connected",
+    },
+    feishuByAssistant: {
+      lead: {
+        configured: true,
+        service: "feishu",
+        appId: "cli_lead",
+        ownerOpenId: "ou_lead_12345678",
+        assistantId: "lead",
+        status: "connected",
+      },
+    },
+  };
+
+  const botSpace: BotSpaceConnection = {
+    snapshot,
+    error: null,
+    command: async (input) => {
+      commands.push(input);
+      return null;
+    },
+  };
+
+  await using screen = await render(
+    <AssistantsDrawer
+      space={multiSpace}
+      botSpace={botSpace}
+      providers={[]}
+      onLeaveCreate={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+
+  // List view shows lead's Feishu status and leaves dev unconfigured.
+  await expect.element(screen.getByText(/飞书（已连接）/)).toBeVisible();
+
+  // Open dev assistant -> 协作 -> 飞书机器人: shows 未接入 and allows manual setup for dev.
+  await userEvent.click(screen.getByRole("button", { name: /开发助手/ }));
+  await userEvent.click(screen.getByRole("tab", { name: "协作" }));
+  await expect.element(screen.getByText("未接入")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: /飞书机器人/ }));
+
+  await expect.element(screen.getByText(/已绑定到/)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "已有应用，手动填写" }));
+  await userEvent.fill(screen.getByPlaceholder("cli_xxxxxxxxxxxxxxxx"), "cli_dev");
+  await userEvent.fill(screen.getByPlaceholder("输入应用 App Secret"), "sec_dev");
+  await userEvent.click(screen.getByRole("button", { name: "保存并连接" }));
+
+  expect(commands.at(-1)).toEqual({
+    type: "feishuConnect",
+    service: "feishu",
+    appId: "cli_dev",
+    appSecret: "sec_dev",
+    assistantId: "dev",
+  });
+
+  // Switch back to list, open lead, and verify reconnect/disconnect carry assistantId: "lead".
+  await userEvent.click(screen.getByRole("button", { name: "全部助手" }));
+  await userEvent.click(screen.getByRole("button", { name: /Mira Bot/ }));
+  await userEvent.click(screen.getByRole("tab", { name: "协作" }));
+  await expect.element(screen.getByText("飞书 · 已连接")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: /飞书机器人/ }));
+
+  await expect.element(screen.getByText("cli_lead")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "重新连接" }));
+  expect(commands.at(-1)).toEqual({
+    type: "feishuReconnect",
+    assistantId: "lead",
+  });
+  await userEvent.click(screen.getByRole("button", { name: "解绑机器人" }));
+  expect(commands.at(-1)).toEqual({
+    type: "feishuDisconnect",
+    assistantId: "lead",
+  });
 });

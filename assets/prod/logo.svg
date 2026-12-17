@@ -1,19 +1,29 @@
 <svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="trima-bg" x1="64" y1="0" x2="64" y2="128" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#1B1C22"/>
-      <stop offset="100%" stop-color="#09090B"/>
+      <stop offset="0%" stop-color="#1E2028"/>
+      <stop offset="100%" stop-color="#09090C"/>
     </linearGradient>
-    <linearGradient id="trima-back" x1="22" y1="25" x2="85" y2="73" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#6B7280"/>
-      <stop offset="100%" stop-color="#3F3F46"/>
+    <radialGradient id="trima-glow" cx="50%" cy="0%" r="75%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="trima-wing-left" x1="26" y1="30" x2="78" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E4E4E7"/>
     </linearGradient>
-    <linearGradient id="trima-front" x1="43" y1="55" x2="106" y2="103" gradientUnits="userSpaceOnUse">
+    <linearGradient id="trima-wing-right" x1="74" y1="30" x2="102" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A1A1AA"/>
+      <stop offset="100%" stop-color="#71717A"/>
+    </linearGradient>
+    <linearGradient id="trima-stem" x1="64" y1="56" x2="64" y2="98" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFFFFF"/>
       <stop offset="100%" stop-color="#D4D4D8"/>
     </linearGradient>
   </defs>
   <rect width="128" height="128" rx="28" fill="url(#trima-bg)"/>
-  <rect x="22" y="25" width="63" height="48" rx="24" fill="url(#trima-back)"/>
-  <path fill-rule="evenodd" clip-rule="evenodd" d="M67 55H82A24 24 0 0 1 82 103H67A24 24 0 0 1 67 55ZM82 71.8A7.2 7.2 0 1 0 82 86.2A7.2 7.2 0 1 0 82 71.8Z" fill="url(#trima-front)"/>
+  <rect width="128" height="128" rx="28" fill="url(#trima-glow)"/>
+  <path d="M32 30H75.2C77.9 30 79.2 33.2 77.3 35.1L63.8 48.6C62.9 49.5 61.7 50 60.4 50H32C28.7 50 26 47.3 26 44V36C26 32.7 28.7 30 32 30Z" fill="url(#trima-wing-left)"/>
+  <path d="M92.6 30H96C99.3 30 102 32.7 102 36V44C102 47.3 99.3 50 96 50H76.8C74.1 50 72.8 46.8 74.7 44.9L87.5 32.1Q89.6 30 92.6 30Z" fill="url(#trima-wing-right)"/>
+  <rect x="54" y="56" width="20" height="42" rx="6" fill="url(#trima-stem)"/>
 </svg>

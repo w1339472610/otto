@@ -137,10 +137,12 @@ it("renders collapsible active, completed, and settled groups with bot status av
     { router: false },
   );
 
-  // Three collapsible groups: 进行中 (expanded), 已完成 (expanded), 已收尾 (collapsed by default).
+  // Four collapsible groups: 待处理 (expanded), 进行中 (expanded), 已完成 (expanded), 已收尾 (collapsed by default).
+  const waitingToggle = screen.getByRole("button", { name: /^待处理/ });
   const activeToggle = screen.getByRole("button", { name: /^进行中/ });
   const completedToggle = screen.getByRole("button", { name: "已完成 1" });
   const settledToggle = screen.getByRole("button", { name: "已收尾 1" });
+  await expect.element(waitingToggle).toHaveAttribute("aria-expanded", "true");
   await expect.element(activeToggle).toHaveAttribute("aria-expanded", "true");
   await expect.element(completedToggle).toHaveAttribute("aria-expanded", "true");
   await expect.element(settledToggle).toHaveAttribute("aria-expanded", "false");
@@ -154,13 +156,21 @@ it("renders collapsible active, completed, and settled groups with bot status av
   await expect.element(screen.getByText("修复登录按钮对齐")).toBeVisible();
   expect(screen.getByText("修复头像裁剪").query()).toBeNull();
 
-  // Collapsing 进行中 hides its items and keeps an amber warning dot for urgent items.
-  await userEvent.click(activeToggle);
-  await expect.element(activeToggle).toHaveAttribute("aria-expanded", "false");
+  // Collapsing 待处理 hides waiting items and keeps an amber warning dot.
+  await userEvent.click(waitingToggle);
+  await expect.element(waitingToggle).toHaveAttribute("aria-expanded", "false");
   expect(screen.getByText("OAuth 回调超时修复").query()).toBeNull();
   expect(screen.container.querySelector(".mx-fc-warn-dot")).not.toBeNull();
-  await userEvent.click(activeToggle);
+  await userEvent.click(waitingToggle);
   await expect.element(screen.getByText("OAuth 回调超时修复")).toBeVisible();
+
+  // Collapsing 进行中 hides running items without hiding waiting items.
+  await userEvent.click(activeToggle);
+  await expect.element(activeToggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByText("整理 Notion 发布清单").query()).toBeNull();
+  await expect.element(screen.getByText("OAuth 回调超时修复")).toBeVisible();
+  await userEvent.click(activeToggle);
+  await expect.element(screen.getByText("整理 Notion 发布清单")).toBeVisible();
 
   // Collapsing 已完成 hides completed items.
   await userEvent.click(completedToggle);
@@ -324,6 +334,10 @@ it("shows a detail hover card for active tasks and unanswered choices", async ()
     { router: false },
   );
 
+  // Waiting items appear in 待处理 and do not render an empty 进行中 section.
+  await expect.element(screen.getByRole("button", { name: /^待处理/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /^进行中/ }).query()).toBeNull();
+
   const taskRow = screen
     .getByText("基于 opc 创建 sea_tw_100 完整环境并验证回滚流程")
     .element()
@@ -338,6 +352,8 @@ it("shows a detail hover card for active tasks and unanswered choices", async ()
   expect(popupText).toContain("小码");
   expect(popupText).toContain("拉起 sea_tw_100 测试环境，跑通登录与回滚检查。");
   expect(popupText).toContain("由 Mira 交办");
+  expect(popupText).toContain("耗时");
+  expect(popupText).not.toContain("已运行");
 
   const choiceRow = screen.getByText("选择发布环境").element().closest(".mx-fc-row-wrap")!;
   await userEvent.hover(choiceRow);

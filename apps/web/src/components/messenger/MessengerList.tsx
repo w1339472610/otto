@@ -49,10 +49,14 @@ import {
   type MxSubscribedTopic,
 } from "./messengerModel";
 import {
+  clearMarkUnreadTopic,
   setGroupRailOpen,
   solveRoom,
+  toggleFlagTopic,
   toggleMarkUnreadRoom,
+  toggleMarkUnreadTopic,
   toggleMuteRoom,
+  toggleMuteTopic,
   togglePinRoom,
   toggleVisibleTab,
   unsolveRoom,
@@ -71,11 +75,19 @@ type MessageListRow =
       readonly topic: MxSubscribedTopic;
     };
 
-interface ContextMenuState {
-  readonly x: number;
-  readonly y: number;
-  readonly room: MxRoom;
-}
+type ContextMenuState =
+  | {
+      readonly kind: "room";
+      readonly x: number;
+      readonly y: number;
+      readonly room: MxRoom;
+    }
+  | {
+      readonly kind: "topic";
+      readonly x: number;
+      readonly y: number;
+      readonly topic: MxSubscribedTopic;
+    };
 
 const PRIMARY_GROUP_KEYS: ReadonlyArray<BotSidebarTabKey> = ["unread", "waiting", "mention"];
 const CATEGORY_GROUP_KEYS: ReadonlyArray<BotSidebarTabKey> = [
@@ -133,6 +145,7 @@ export function MessengerList(props: {
   readonly onCreateChannel: (name: string, memberIds: ReadonlyArray<string>) => void;
   readonly onCreateAssistant: () => void;
   readonly onArchiveTask?: ((taskId: string, archived: boolean) => void) | undefined;
+  readonly onArchiveTopic?: ((roomId: string, seq: number, archived: boolean) => void) | undefined;
   readonly onDeleteRoom: (room: MxRoom) => void;
 }) {
   const { space, now } = props;
@@ -215,15 +228,21 @@ export function MessengerList(props: {
     space.messages.some(
       (message) =>
         message.roomId === roomId &&
-        ((message.state === "working" && message.by !== "me") ||
-          (message.task !== undefined &&
-            message.task.archived !== true &&
-            (message.task.status === "running" || message.task.status === "queued"))),
+        message.thread === undefined &&
+        message.kind !== "dispatch" &&
+        message.kind !== "task-mirror" &&
+        message.task === undefined &&
+        message.state === "working" &&
+        message.by !== "me",
     );
   const liveWaitingInRoom = (roomId: string) =>
     space.messages.some(
       (message) =>
         message.roomId === roomId &&
+        !(
+          message.thread !== undefined &&
+          space.archivedTopics?.[`${roomId}:${message.thread}`] === true
+        ) &&
         (message.waiting === true ||
           (message.task !== undefined &&
             message.task.archived !== true &&
@@ -290,6 +309,7 @@ export function MessengerList(props: {
       (matches(room.title) || matches(roomPreview(space, room))),
   );
 
+  const allMessageTopics = spaceMessageTopics(space);
   const allSubscribedTopics = spaceSubscribedTopics(space);
   const allSettledTopics = spaceSettledTopics(space);
   const matchesTopic = ({ title, roomId }: MxSubscribedTopic) => {
@@ -297,16 +317,92 @@ export function MessengerList(props: {
     const originRoom = space.rooms.find((room) => room.id === roomId);
     return originRoom !== undefined && matches(originRoom.title);
   };
-  const messageTopics = spaceMessageTopics(space).filter(matchesTopic);
+  const messageTopics = allMessageTopics.filter(matchesTopic);
+  const unreadTopics = allMessageTopics.filter(
+    (topic) => ui.markedUnreadTopicKeys.includes(topic.key) && matchesTopic(topic),
+  );
+  const flaggedTopics = allMessageTopics.filter(
+    (topic) => ui.flaggedTopicKeys.includes(topic.key) && matchesTopic(topic),
+  );
   const topics = allSubscribedTopics.filter(matchesTopic);
   const settledTopics = allSettledTopics.filter(matchesTopic);
+
+  const unreadMessageRows: ReadonlyArray<MessageListRow> = [
+    ...unreadRooms.map((room): MessageListRow => ({
+      kind: "room",
+      key: room.id,
+      at: latest(room),
+      room,
+    })),
+    ...unreadTopics.map((topic): MessageListRow => ({
+      kind: "topic",
+      key: topic.key,
+      at: topic.lastAt,
+      topic,
+    })),
+  ].toSorted((left, right) => right.at - left.at);
+
+  const waitingMessageRows: ReadonlyArray<MessageListRow> = [
+    ...waitingRooms.map((room): MessageListRow => ({
+      kind: "room",
+      key: room.id,
+      at: latest(room),
+      room,
+    })),
+    ...flaggedTopics.map((topic): MessageListRow => ({
+      kind: "topic",
+      key: topic.key,
+      at: topic.lastAt,
+      topic,
+    })),
+  ].toSorted((left, right) => right.at - left.at);
 
   const openRoomContextMenu = (event: ReactMouseEvent, room: MxRoom) => {
     event.preventDefault();
     event.stopPropagation();
     const x = Math.min(event.clientX, window.innerWidth - 196);
     const y = Math.min(event.clientY, window.innerHeight - 250);
-    setContextMenu({ x, y, room });
+    setContextMenu({ kind: "room", x, y, room });
+  };
+
+  const openTopicContextMenu = (event: ReactMouseEvent, topic: MxSubscribedTopic) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const x = Math.min(event.clientX, window.innerWidth - 196);
+    const y = Math.min(event.clientY, window.innerHeight - 180);
+    setContextMenu({ kind: "topic", x, y, topic });
+  };
+
+  const canArchiveTopic = (topic: MxSubscribedTopic) => {
+    const isSettled = topic.topicState.archived;
+    return (
+      !topic.topicState.inProgress &&
+      (props.onArchiveTopic !== undefined ||
+        (props.onArchiveTask !== undefined &&
+          topic.topicState.tasks.length > 0 &&
+          (isSettled
+            ? topic.topicState.tasks.some((item) => item.archived === true)
+            : topic.topicState.tasks.some((item) => item.archived !== true))))
+    );
+  };
+
+  const archiveTopicRow = (topic: MxSubscribedTopic) => {
+    if (topic.topicState.inProgress) return;
+    const nextArchived = !topic.topicState.archived;
+    if (nextArchived) {
+      clearMarkUnreadTopic(topic.key);
+    }
+    if (props.onArchiveTopic !== undefined) {
+      props.onArchiveTopic(topic.roomId, topic.recordSeq, nextArchived);
+      return;
+    }
+    if (props.onArchiveTask === undefined || topic.topicState.tasks.length === 0) return;
+    const targets = topic.topicState.tasks.filter((item) =>
+      nextArchived ? item.archived !== true : item.archived === true,
+    );
+    for (const target of targets.length > 0 ? targets : topic.topicState.tasks) {
+      props.onArchiveTask(target.id, nextArchived);
+    }
   };
 
   const renderRoomRow = (room: MxRoom, options: { readonly allowSolve: boolean }) => {
@@ -430,21 +526,16 @@ export function MessengerList(props: {
     </div>
   );
 
-  const renderTopicRow = ({
-    key,
-    roomId,
-    recordSeq,
-    title,
-    root,
-    task,
-    topicState,
-    effectiveStatus,
-    lastAt,
-  }: MxSubscribedTopic) => {
+  const renderTopicRow = (topic: MxSubscribedTopic) => {
+    const { key, roomId, recordSeq, title, root, task, topicState, effectiveStatus, lastAt } =
+      topic;
     const isSelected = props.activeThreadKey === key;
     const isSettled = topicState.archived;
     const isWorking = !isSettled && effectiveStatus === "running";
     const isWaiting = !isSettled && !isWorking && effectiveStatus === "waiting";
+    const isMarkedUnread = !isSettled && ui.markedUnreadTopicKeys.includes(key);
+    const isFlagged = ui.flaggedTopicKeys.includes(key);
+    const isMuted = ui.mutedTopicKeys.includes(key);
     const last = topicState.replies.at(-1);
 
     const participantIds = new Set<string>();
@@ -477,23 +568,11 @@ export function MessengerList(props: {
           ? `${actor?.name ?? "助手"}：工作中`
           : oneLine(root?.text ?? "");
 
-    const canArchive =
-      props.onArchiveTask !== undefined &&
-      topicState.tasks.length > 0 &&
-      (isSettled
-        ? topicState.tasks.some((item) => item.archived === true)
-        : topicState.tasks.some((item) => item.archived !== true));
+    const canArchive = canArchiveTopic(topic);
 
     const toggleTopicArchive = (event: ReactMouseEvent) => {
       event.stopPropagation();
-      if (props.onArchiveTask === undefined || topicState.tasks.length === 0) return;
-      const nextArchived = !isSettled;
-      const targets = topicState.tasks.filter((item) =>
-        nextArchived ? item.archived !== true : item.archived === true,
-      );
-      for (const target of targets.length > 0 ? targets : topicState.tasks) {
-        props.onArchiveTask(target.id, nextArchived);
-      }
+      archiveTopicRow(topic);
     };
 
     return (
@@ -503,7 +582,11 @@ export function MessengerList(props: {
         data-kind="topic"
         data-settled={isSettled || undefined}
         data-on={isSelected || undefined}
+        data-unread={isMarkedUnread || undefined}
+        data-flagged={isFlagged || undefined}
+        data-muted={isMuted || undefined}
         onClick={() => props.onOpenThread(roomId, recordSeq)}
+        onContextMenu={(event) => openTopicContextMenu(event, topic)}
         role="button"
         tabIndex={0}
         onKeyDown={(event) => {
@@ -514,7 +597,7 @@ export function MessengerList(props: {
         }}
       >
         <div className="mx-v2-row-avatar">
-          <TopicFace assistants={participants} size={36} settled={isSettled} />
+          <TopicFace size={36} settled={isSettled} />
           {isWorking ? (
             <span className="mx-felt-badge mx-felt-working" aria-label="后台执行中">
               <i />
@@ -525,33 +608,19 @@ export function MessengerList(props: {
             <span className="mx-felt-badge mx-felt-waiting" aria-label="等你拍板">
               !
             </span>
-          ) : (
-            <span
-              className="mx-topic-corner-badge"
-              data-settled={isSettled || undefined}
-              aria-hidden
-            >
-              {isSettled ? (
-                <svg viewBox="0 0 12 12" width="8" height="8" fill="none">
-                  <path
-                    d="M2.5 6.2L5 8.6L9.6 3.6"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              ) : (
-                <svg viewBox="0 0 12 12" width="8" height="8" fill="currentColor">
-                  <path d="M6 1.5C3.2 1.5 1 3.3 1 5.6C1 6.8 1.6 7.9 2.6 8.6L2 10.6L4.3 9.6C4.8 9.7 5.4 9.8 6 9.8C8.8 9.8 11 8 11 5.6C11 3.3 8.8 1.5 6 1.5Z" />
-                </svg>
-              )}
+          ) : isMarkedUnread ? (
+            <span className="mx-felt-badge mx-felt-unread" data-muted={isMuted || undefined}>
+              {isMuted ? "" : 1}
             </span>
-          )}
+          ) : null}
         </div>
         <div className="mx-v2-row-main">
           <div className="mx-v2-row-top">
-            <span className="mx-v2-row-title">{title}</span>
+            <span className="mx-v2-row-title">
+              <span className="mx-v2-row-title-text">{title}</span>
+              {isFlagged && <FlagIcon className="mx-v2-flagged-ico" aria-label="已标记" />}
+              {isMuted && <BellOffIcon className="mx-v2-muted-ico" aria-label="免打扰" />}
+            </span>
             <span className="mx-v2-row-time">{listTime(lastAt, now)}</span>
             {canArchive && (
               <SharedTooltipTrigger
@@ -580,12 +649,7 @@ export function MessengerList(props: {
               />
             )}
           </div>
-          <div className="mx-v2-row-preview mx-v2-row-preview-topic">
-            <span className="mx-v2-topic-pill" data-settled={isSettled || undefined}>
-              话题
-            </span>
-            <span className="mx-v2-row-preview-text">{previewLine}</span>
-          </div>
+          <div className="mx-v2-row-preview">{previewLine}</div>
         </div>
       </div>
     );
@@ -608,14 +672,17 @@ export function MessengerList(props: {
 
   const groupCounts: Readonly<Record<ScopeTab, number>> = {
     all: allMessageRows.length,
-    unread: sortedRooms.filter(
-      (room) =>
-        !ui.solvedRoomIds.includes(room.id) &&
-        (room.unread > 0 || ui.markedUnreadRoomIds.includes(room.id)),
-    ).length,
-    waiting: sortedRooms.filter(
-      (room) => !ui.solvedRoomIds.includes(room.id) && liveWaitingInRoom(room.id),
-    ).length,
+    unread:
+      sortedRooms.filter(
+        (room) =>
+          !ui.solvedRoomIds.includes(room.id) &&
+          (room.unread > 0 || ui.markedUnreadRoomIds.includes(room.id)),
+      ).length +
+      allMessageTopics.filter((topic) => ui.markedUnreadTopicKeys.includes(topic.key)).length,
+    waiting:
+      sortedRooms.filter(
+        (room) => !ui.solvedRoomIds.includes(room.id) && liveWaitingInRoom(room.id),
+      ).length + allMessageTopics.filter((topic) => ui.flaggedTopicKeys.includes(topic.key)).length,
     mention: sortedRooms.filter(
       (room) => !ui.solvedRoomIds.includes(room.id) && (room.unreadMentions ?? 0) > 0,
     ).length,
@@ -1015,15 +1082,27 @@ export function MessengerList(props: {
 
           {effectiveScope === "unread" && (
             <>
-              {unreadRooms.map((room) => renderRoomRow(room, { allowSolve: true }))}
-              {unreadRooms.length === 0 && <div className="mx-v2-empty-hint">暂无未读会话</div>}
+              {unreadMessageRows.map((row) =>
+                row.kind === "room"
+                  ? renderRoomRow(row.room, { allowSolve: true })
+                  : renderTopicRow(row.topic),
+              )}
+              {unreadMessageRows.length === 0 && (
+                <div className="mx-v2-empty-hint">暂无未读会话</div>
+              )}
             </>
           )}
 
           {effectiveScope === "waiting" && (
             <>
-              {waitingRooms.map((room) => renderRoomRow(room, { allowSolve: true }))}
-              {waitingRooms.length === 0 && <div className="mx-v2-empty-hint">暂无待处理会话</div>}
+              {waitingMessageRows.map((row) =>
+                row.kind === "room"
+                  ? renderRoomRow(row.room, { allowSolve: true })
+                  : renderTopicRow(row.topic),
+              )}
+              {waitingMessageRows.length === 0 && (
+                <div className="mx-v2-empty-hint">暂无待处理会话</div>
+              )}
             </>
           )}
 
@@ -1084,99 +1163,169 @@ export function MessengerList(props: {
             style={{ left: contextMenu.x, top: contextMenu.y }}
             role="menu"
           >
-            {(() => {
-              const r = contextMenu.room;
-              const isPinned = ui.pinnedRoomIds.includes(r.id);
-              const isSolved = ui.solvedRoomIds.includes(r.id);
-              const isMuted = ui.mutedRoomIds.includes(r.id);
-              const isUnread = r.unread > 0 || ui.markedUnreadRoomIds.includes(r.id);
-              return (
-                <>
-                  <button
-                    type="button"
-                    className="mx-v2-ctx-item"
-                    onClick={() => {
-                      togglePinRoom(r.id);
-                      setContextMenu(null);
-                    }}
-                  >
-                    {isPinned ? (
-                      <PinOffIcon className="size-3.5" />
-                    ) : (
-                      <PinIcon className="size-3.5" />
-                    )}
-                    <span>{isPinned ? "取消置顶" : "置顶"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="mx-v2-ctx-item"
-                    onClick={() => {
-                      if (isSolved) unsolveRoom(r.id);
-                      else solveRoom(r.id);
-                      setContextMenu(null);
-                    }}
-                  >
-                    {isSolved ? (
-                      <RotateCcwIcon className="size-3.5" />
-                    ) : (
-                      <CheckIcon className="size-3.5" />
-                    )}
-                    <span>{isSolved ? "重新打开" : "完成并收起"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="mx-v2-ctx-item"
-                    onClick={() => {
-                      toggleMarkUnreadRoom(r.id, !isUnread);
-                      setContextMenu(null);
-                    }}
-                  >
-                    {isUnread ? (
-                      <EyeIcon className="size-3.5" />
-                    ) : (
-                      <EyeOffIcon className="size-3.5" />
-                    )}
-                    <span>{isUnread ? "标为已读" : "标为未读"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="mx-v2-ctx-item"
-                    onClick={() => {
-                      toggleMuteRoom(r.id);
-                      setContextMenu(null);
-                    }}
-                  >
-                    <BellOffIcon className="size-3.5" />
-                    <span>{isMuted ? "取消免打扰" : "免打扰"}</span>
-                  </button>
-                  <div className="mx-v2-ctx-sep" />
-                  <button
-                    type="button"
-                    className="mx-v2-ctx-item"
-                    onClick={() => {
-                      props.onOpenSettings(r.id);
-                      setContextMenu(null);
-                    }}
-                  >
-                    <PencilIcon className="size-3.5" />
-                    <span>编辑</span>
-                  </button>
-                  {(r.kind === "dm" || (r.kind === "channel" && !isLobbyRoom(r))) && (
-                    <button
-                      type="button"
-                      className="mx-v2-ctx-item danger"
-                      onClick={() => {
-                        props.onDeleteRoom(r);
-                        setContextMenu(null);
-                      }}
-                    >
-                      <Trash2Icon className="size-3.5" />
-                      <span>删除</span>
-                    </button>
-                  )}
-                </>
-              );
-            })()}
+            {contextMenu.kind === "room"
+              ? (() => {
+                  const r = contextMenu.room;
+                  const isPinned = ui.pinnedRoomIds.includes(r.id);
+                  const isSolved = ui.solvedRoomIds.includes(r.id);
+                  const isMuted = ui.mutedRoomIds.includes(r.id);
+                  const isUnread = r.unread > 0 || ui.markedUnreadRoomIds.includes(r.id);
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        className="mx-v2-ctx-item"
+                        onClick={() => {
+                          togglePinRoom(r.id);
+                          setContextMenu(null);
+                        }}
+                      >
+                        {isPinned ? (
+                          <PinOffIcon className="size-3.5" />
+                        ) : (
+                          <PinIcon className="size-3.5" />
+                        )}
+                        <span>{isPinned ? "取消置顶" : "置顶"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="mx-v2-ctx-item"
+                        onClick={() => {
+                          if (isSolved) unsolveRoom(r.id);
+                          else solveRoom(r.id);
+                          setContextMenu(null);
+                        }}
+                      >
+                        {isSolved ? (
+                          <RotateCcwIcon className="size-3.5" />
+                        ) : (
+                          <CheckIcon className="size-3.5" />
+                        )}
+                        <span>{isSolved ? "重新打开" : "完成并收起"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="mx-v2-ctx-item"
+                        onClick={() => {
+                          toggleMarkUnreadRoom(r.id, !isUnread);
+                          setContextMenu(null);
+                        }}
+                      >
+                        {isUnread ? (
+                          <EyeIcon className="size-3.5" />
+                        ) : (
+                          <EyeOffIcon className="size-3.5" />
+                        )}
+                        <span>{isUnread ? "标为已读" : "标为未读"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="mx-v2-ctx-item"
+                        onClick={() => {
+                          toggleMuteRoom(r.id);
+                          setContextMenu(null);
+                        }}
+                      >
+                        <BellOffIcon className="size-3.5" />
+                        <span>{isMuted ? "取消免打扰" : "免打扰"}</span>
+                      </button>
+                      <div className="mx-v2-ctx-sep" />
+                      <button
+                        type="button"
+                        className="mx-v2-ctx-item"
+                        onClick={() => {
+                          props.onOpenSettings(r.id);
+                          setContextMenu(null);
+                        }}
+                      >
+                        <PencilIcon className="size-3.5" />
+                        <span>编辑</span>
+                      </button>
+                      {(r.kind === "dm" || (r.kind === "channel" && !isLobbyRoom(r))) && (
+                        <button
+                          type="button"
+                          className="mx-v2-ctx-item danger"
+                          onClick={() => {
+                            props.onDeleteRoom(r);
+                            setContextMenu(null);
+                          }}
+                        >
+                          <Trash2Icon className="size-3.5" />
+                          <span>删除</span>
+                        </button>
+                      )}
+                    </>
+                  );
+                })()
+              : (() => {
+                  const t = contextMenu.topic;
+                  const isSettled = t.topicState.archived;
+                  const isMarkedUnread = !isSettled && ui.markedUnreadTopicKeys.includes(t.key);
+                  const isFlagged = ui.flaggedTopicKeys.includes(t.key);
+                  const isMuted = ui.mutedTopicKeys.includes(t.key);
+                  const canArchive = canArchiveTopic(t);
+                  return (
+                    <>
+                      {!isSettled && (
+                        <button
+                          type="button"
+                          className="mx-v2-ctx-item"
+                          onClick={() => {
+                            toggleMarkUnreadTopic(t.key, !isMarkedUnread);
+                            setContextMenu(null);
+                          }}
+                        >
+                          {isMarkedUnread ? (
+                            <EyeIcon className="size-3.5" />
+                          ) : (
+                            <EyeOffIcon className="size-3.5" />
+                          )}
+                          <span>{isMarkedUnread ? "标为已读" : "标为未读"}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="mx-v2-ctx-item"
+                        onClick={() => {
+                          toggleFlagTopic(t.key);
+                          setContextMenu(null);
+                        }}
+                      >
+                        <FlagIcon
+                          className={isFlagged ? "size-3.5 mx-v2-ctx-flagged-ico" : "size-3.5"}
+                        />
+                        <span>{isFlagged ? "取消标记" : "标记"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="mx-v2-ctx-item"
+                        onClick={() => {
+                          toggleMuteTopic(t.key);
+                          setContextMenu(null);
+                        }}
+                      >
+                        <BellOffIcon className="size-3.5" />
+                        <span>{isMuted ? "取消免打扰" : "消息免打扰"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="mx-v2-ctx-item"
+                        disabled={!canArchive}
+                        onClick={() => {
+                          archiveTopicRow(t);
+                          setContextMenu(null);
+                        }}
+                      >
+                        {isSettled ? (
+                          <RotateCcwIcon className="size-3.5" />
+                        ) : (
+                          <CheckIcon className="size-3.5" />
+                        )}
+                        <span>{isSettled ? "重新打开" : "标为已收尾"}</span>
+                      </button>
+                    </>
+                  );
+                })()}
           </div>,
           document.body,
         )}

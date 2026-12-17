@@ -33,6 +33,7 @@ export interface BotMetaState {
   readonly proactive?: BotProactiveConfig;
   readonly routines?: ReadonlyArray<BotRoutine>;
   readonly topicSubscriptions?: Readonly<Record<string, boolean>>;
+  readonly archivedTopics?: Readonly<Record<string, boolean>>;
 }
 
 export interface BotStoredState extends BotMetaState {
@@ -129,6 +130,7 @@ export function makeBotStore(deps: BotStoreDeps) {
   const proactiveFile = path.join(botDir, "proactive.json");
   const routinesFile = path.join(botDir, "routines.json");
   const topicSubscriptionsFile = path.join(botDir, "topic-subscriptions.json");
+  const archivedTopicsFile = path.join(botDir, "archived-topics.json");
   const roomsDir = path.join(botDir, "rooms");
   const docsDir = path.join(botDir, "docs");
 
@@ -222,6 +224,9 @@ export function makeBotStore(deps: BotStoreDeps) {
     if (meta.topicSubscriptions !== undefined) {
       yield* writeAtomic(topicSubscriptionsFile, encodePrettyJson(meta.topicSubscriptions));
     }
+    if (meta.archivedTopics !== undefined) {
+      yield* writeAtomic(archivedTopicsFile, encodePrettyJson(meta.archivedTopics));
+    }
   });
 
   const appendEntry = Effect.fn("BotStore.appendEntry")(function* (
@@ -309,6 +314,10 @@ export function makeBotStore(deps: BotStoreDeps) {
       topicSubscriptionsFile,
       undefined,
     );
+    const archivedTopics = yield* readJson<Readonly<Record<string, boolean>> | undefined>(
+      archivedTopicsFile,
+      undefined,
+    );
 
     const effectiveAssistants = assistants.length > 0 ? assistants : seed(restartedAt).assistants;
     const effectiveChannels = channels.length > 0 ? channels : seed(restartedAt).channels;
@@ -332,6 +341,7 @@ export function makeBotStore(deps: BotStoreDeps) {
       ...(proactive !== undefined ? { proactive } : {}),
       routines,
       ...(topicSubscriptions !== undefined ? { topicSubscriptions } : {}),
+      ...(archivedTopics !== undefined ? { archivedTopics } : {}),
       messages,
     } satisfies BotStoredState;
   });

@@ -51,6 +51,7 @@ import {
   type MxSpace,
 } from "./messengerModel";
 import {
+  clearMarkUnreadTopic,
   getLoadedAt,
   setLastBotReturn,
   setLastRoomId,
@@ -61,7 +62,6 @@ import {
 import { useBotSpace } from "./useBotSpace";
 import { useMentionSessions } from "./useMentionSessions";
 import { useOpenThread } from "./useOpenThread";
-import { useTopicSidebarFold } from "./useTopicSidebarFold";
 
 const DRAWER_WIDTH_KEY = "mx-drawer-width";
 const DRAWER_WIDTH_MIN = 300;
@@ -73,6 +73,7 @@ const MAIN_CONVERSATION_MIN_WIDTH = 320;
 export interface MessengerSearch {
   readonly channel?: string;
   readonly thread?: number;
+  readonly solo?: "1";
   readonly chain?: number;
   readonly tasks?: "1";
   readonly settings?: "1";
@@ -90,6 +91,7 @@ export function parseMessengerSearch(raw: Record<string, unknown>): MessengerSea
     ...(typeof raw.thread === "number" && Number.isFinite(raw.thread)
       ? { thread: raw.thread }
       : {}),
+    ...(raw.solo === "1" || raw.solo === 1 ? { solo: "1" } : {}),
     ...(typeof raw.chain === "number" && Number.isFinite(raw.chain) ? { chain: raw.chain } : {}),
     ...(raw.tasks === "1" || raw.tasks === 1 ? { tasks: "1" } : {}),
     ...(raw.settings === "1" || raw.settings === 1 ? { settings: "1" } : {}),
@@ -109,7 +111,15 @@ export function parseMessengerSearchFromHref(href: string | null): MessengerSear
     if (!url.pathname.startsWith("/space")) return null;
     const raw: Record<string, unknown> = {};
     for (const [key, value] of url.searchParams.entries()) {
-      raw[key] = key === "thread" || key === "chain" ? Number(value) : value;
+      if (key === "thread" || key === "chain") {
+        raw[key] = Number(value);
+        continue;
+      }
+      try {
+        raw[key] = JSON.parse(value);
+      } catch {
+        raw[key] = value;
+      }
     }
     return parseMessengerSearch(raw);
   } catch {
@@ -156,7 +166,7 @@ export function MessengerPage(props: {
   const providers = environmentId === null ? [] : (providersByEnvironment.get(environmentId) ?? []);
   const ui = useMessengerUiState();
   const sidebar = useSidebar();
-  const { isMobile: sidebarIsMobile, open: sidebarOpen, setOpen: setSidebarOpen } = sidebar;
+  const { isMobile: sidebarIsMobile } = sidebar;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const prefersRightPanelSheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
   const globalPanelRef = environmentId !== null ? globalRightPanelRef(environmentId) : null;
@@ -185,9 +195,9 @@ export function MessengerPage(props: {
   const [settingsAssistantId, setSettingsAssistantId] = useState<string | null>(null);
   const [settingsInitialRoutineId, setSettingsInitialRoutineId] = useState<string | null>(null);
   const [prevSearchNavKey, setPrevSearchNavKey] = useState(
-    () => `${search.channel ?? ""}\0${search.thread ?? ""}`,
+    () => `${search.channel ?? ""}\0${search.thread ?? ""}\0${search.solo ?? ""}`,
   );
-  const searchNavKey = `${search.channel ?? ""}\0${search.thread ?? ""}`;
+  const searchNavKey = `${search.channel ?? ""}\0${search.thread ?? ""}\0${search.solo ?? ""}`;
   if (searchNavKey !== prevSearchNavKey) {
     setPrevSearchNavKey(searchNavKey);
     setSessionTarget(null);
@@ -201,10 +211,8 @@ export function MessengerPage(props: {
   const pendingRoomJumpRef = useRef<{ readonly roomId: string; readonly seq: number } | null>(null);
   const mainRestoreDraftRef = useRef<(text: string) => boolean>(() => false);
   const threadRestoreDraftRef = useRef<(text: string) => boolean>(() => false);
-  const deskRef = useRef<HTMLDivElement>(null);
   const attachDesk = useStableCallback((node: HTMLDivElement | null) => {
     if (node === null) return;
-    deskRef.current = node;
     const measure = () => {
       if (node.clientWidth > 0) setDeskWidth(node.clientWidth);
     };
@@ -212,7 +220,6 @@ export function MessengerPage(props: {
     const stop = observeResize(node, measure);
     return () => {
       stop();
-      deskRef.current = null;
     };
   });
 
@@ -398,6 +405,7 @@ export function MessengerPage(props: {
   const drawerFraction =
     !showingSession && panel === "settings" ? 0.38 : narrowDrawerLayout ? 0.44 : 0.46;
   const availableWidth = deskWidth ?? Infinity;
+  const standaloneTopic = panel === "thread" && root !== undefined && search.solo === "1";
   const showingTopic = (panel === "thread" || panel === "chain") && !showingSession;
   const topicFillsConversation =
     showingTopic && availableWidth < DRAWER_WIDTH_MIN + MAIN_CONVERSATION_MIN_WIDTH;
@@ -426,12 +434,6 @@ export function MessengerPage(props: {
     space !== null && reply !== null && reply.room === room?.id && reply.seq !== null
       ? (roomMessage(space, reply.room, reply.seq) ?? null)
       : null;
-  const topicVisible = (panel === "thread" || panel === "chain") && !hidden && !sidebarIsMobile;
-  useTopicSidebarFold({
-    deskRef,
-    topicVisible,
-    sidebar: { open: sidebarOpen, setOpen: setSidebarOpen },
-  });
   /** Demo-only simulated assistant reply when `?mock=1`. */
   const answerLater = (roomId: string, askSeq: number, thread: number | undefined, by: string) => {
     const name = ui.mockSpace.assistants.find((assistant) => assistant.id === by)?.name ?? "助手";
@@ -526,6 +528,7 @@ export function MessengerPage(props: {
       go({ channel: roomId }, sidebarIsMobile ? { replace: false } : undefined);
     },
     openThread(roomId, seq) {
+      clearMarkUnreadTopic(`${roomId}:${seq}`);
       go({ channel: roomId, thread: seq }, sidebarIsMobile ? { replace: false } : undefined);
     },
     openQuoteChain(roomId, seq) {
@@ -790,6 +793,38 @@ export function MessengerPage(props: {
       }
       void botSpace
         .command({ type: "setTopicSubscription", channelId: roomId, thread: seq, subscribed })
+        .then((err) => {
+          if (err !== null) flash(err);
+        });
+    },
+    archiveTopic(roomId, seq, archived) {
+      if (archived) {
+        clearMarkUnreadTopic(`${roomId}:${seq}`);
+      }
+      if (isMock) {
+        const key = `${roomId}:${seq}`;
+        updateMockSpace((current) => {
+          const nextArchivedTopics = { ...current.archivedTopics };
+          if (archived) {
+            nextArchivedTopics[key] = true;
+          } else {
+            delete nextArchivedTopics[key];
+          }
+          return {
+            ...current,
+            archivedTopics: nextArchivedTopics,
+            messages: current.messages.map((message) => {
+              if (message.task === undefined) return message;
+              const recordSeq = message.task.recordSeq ?? message.thread ?? message.seq;
+              if (message.task.roomId !== roomId || recordSeq !== seq) return message;
+              return { ...message, task: { ...message.task, archived } };
+            }),
+          };
+        });
+        return;
+      }
+      void botSpace
+        .command({ type: "archiveTopic", channelId: roomId, thread: seq, archived })
         .then((err) => {
           if (err !== null) flash(err);
         });
@@ -1293,7 +1328,8 @@ export function MessengerPage(props: {
   const resizableDrawer = !sidebarIsMobile && !showingSession && hasDrawer && deskWidth !== null;
   const expandedDrawer =
     hasDrawer &&
-    (sidebarIsMobile || (!showingSession && (drawerExpanded || topicFillsConversation)));
+    (sidebarIsMobile ||
+      (!showingSession && (drawerExpanded || topicFillsConversation || standaloneTopic)));
 
   return (
     <FlashContext.Provider value={flash}>
@@ -1406,6 +1442,7 @@ export function MessengerPage(props: {
                       roomId: room.id,
                       roomTitle: room.title,
                       ...(root ? { threadSeq: root.seq } : {}),
+                      ...(standaloneTopic ? { solo: "1" as const } : {}),
                     });
                     triggerModeSlide("to-sessions");
                     openThread(activeSessionThreadId);
@@ -1430,10 +1467,11 @@ export function MessengerPage(props: {
                     userName="你"
                     actions={actions}
                     expanded={expandedDrawer}
+                    standalone={standaloneTopic}
                     onRestoreDraftRef={(restore) => {
                       threadRestoreDraftRef.current = restore;
                     }}
-                    {...(topicFillsConversation || sidebarIsMobile
+                    {...(topicFillsConversation || sidebarIsMobile || standaloneTopic
                       ? {}
                       : { onToggleExpand: () => setDrawerExpanded((value) => !value) })}
                     demo={isMock}

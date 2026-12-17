@@ -715,8 +715,12 @@ export function MessengerConversation(props: {
                           <i />
                         </span>
                       )}
-                      {focusPill.tone === "warn" && (
-                        <span className="mx-head-pill-dot" data-tone="warn" aria-hidden="true" />
+                      {(focusPill.tone === "warn" || focusPill.tone === "queued") && (
+                        <span
+                          className="mx-head-pill-dot"
+                          data-tone={focusPill.tone}
+                          aria-hidden="true"
+                        />
                       )}
                       <span className="mx-head-pill-label">{focusPill.label}</span>
                     </button>

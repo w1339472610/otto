@@ -361,3 +361,75 @@ it("previews a file of the session page in the global right panel with that sess
     }),
   ]);
 });
+
+it("opens a sidebar topic on its own without showing the parent room, and returns via the origin link", async () => {
+  await page.viewport(1440, 900);
+  using _environment = installFakeEnvironment([]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  useRightPanelStore.getState().removeThread(globalRightPanelRef(ENVIRONMENT_ID));
+
+  const originalSpace = getMessengerUiState().mockSpace;
+  using _restoreSpace = {
+    [Symbol.dispose]: () => updateMockSpace(() => originalSpace),
+  };
+  updateMockSpace((space) => ({
+    ...space,
+    topicSubscriptions: {
+      ...space.topicSubscriptions,
+      "dm-lead:102": true,
+    },
+  }));
+
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: ["/space?mock=1&channel=general"] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  await expect
+    .poll(() => document.querySelector<HTMLElement>('.mx-v2-row[data-kind="topic"]'))
+    .not.toBeNull();
+  const topicRow = document.querySelector<HTMLElement>('.mx-v2-row[data-kind="topic"]')!;
+  await userEvent.click(topicRow);
+
+  const topic = page.getByRole("complementary", { name: "话题", exact: true });
+  await expect.element(topic).toBeVisible();
+  const drawer = topic.element();
+  const conversation = drawer.parentElement!;
+  const mainConversation = conversation.querySelector(".mx-conv-main")!;
+
+  await expect.poll(() => mainConversation.getClientRects().length).toBe(0);
+  expect(drawer.getBoundingClientRect().width).toBe(conversation.clientWidth);
+  await expect
+    .element(page.getByRole("separator", { name: "Resize side panel" }))
+    .not.toBeInTheDocument();
+  await expect.element(topic.getByRole("button", { name: "展开面板" })).not.toBeInTheDocument();
+  await expect.element(topic.getByRole("button", { name: "还原宽度" })).not.toBeInTheDocument();
+  await expect.element(topic.getByRole("button", { name: "关闭" })).not.toBeInTheDocument();
+
+  // Only the topic row is highlighted in the sidebar; no room row or pinned tile is active.
+  expect(document.querySelectorAll('.mx-v2-row[data-kind="topic"][data-on="true"]')).toHaveLength(
+    1,
+  );
+  expect(
+    document.querySelectorAll('.mx-v2-row:not([data-kind="topic"])[data-on="true"]'),
+  ).toHaveLength(0);
+  expect(document.querySelectorAll('.mx-v2-pinned-tile[data-on="true"]')).toHaveLength(0);
+
+  // Clicking the origin link in the topic header returns to the parent room.
+  const originBtn = drawer.querySelector<HTMLButtonElement>(".mx-thread-origin-link");
+  expect(originBtn).not.toBeNull();
+  await userEvent.click(originBtn!);
+
+  await expect.element(topic).not.toBeInTheDocument();
+  await expect.poll(() => mainConversation.getClientRects().length).toBeGreaterThan(0);
+  expect(document.querySelectorAll('.mx-v2-row[data-kind="topic"][data-on="true"]')).toHaveLength(
+    0,
+  );
+  expect(
+    document.querySelectorAll('.mx-v2-row:not([data-kind="topic"])[data-on="true"]'),
+  ).toHaveLength(1);
+});

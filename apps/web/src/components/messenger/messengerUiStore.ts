@@ -29,6 +29,7 @@ export interface BotReturnTarget {
   readonly roomId: string;
   readonly roomTitle: string;
   readonly threadSeq?: number;
+  readonly solo?: "1";
 }
 
 export interface UndoToastState {
@@ -42,6 +43,9 @@ export interface MessengerUiPersisted {
   readonly solvedRoomIds: ReadonlyArray<string>;
   readonly mutedRoomIds: ReadonlyArray<string>;
   readonly markedUnreadRoomIds: ReadonlyArray<string>;
+  readonly markedUnreadTopicKeys: ReadonlyArray<string>;
+  readonly flaggedTopicKeys: ReadonlyArray<string>;
+  readonly mutedTopicKeys: ReadonlyArray<string>;
   readonly snoozedTasks: Readonly<Record<string, SnoozedTaskEntry>>;
   readonly visibleTabs: Readonly<Record<BotSidebarTabKey, boolean>>;
   readonly pinnedMessageSeqs: Readonly<Record<string, ReadonlyArray<number>>>;
@@ -84,6 +88,9 @@ function defaultPersisted(): MessengerUiPersisted {
     solvedRoomIds: [],
     mutedRoomIds: [],
     markedUnreadRoomIds: [],
+    markedUnreadTopicKeys: [],
+    flaggedTopicKeys: [],
+    mutedTopicKeys: [],
     snoozedTasks: {},
     visibleTabs: { ...DEFAULT_VISIBLE_TABS },
     pinnedMessageSeqs: {},
@@ -124,6 +131,11 @@ function readPersisted(): MessengerUiPersisted {
       markedUnreadRoomIds: Array.isArray(parsed.markedUnreadRoomIds)
         ? parsed.markedUnreadRoomIds
         : [],
+      markedUnreadTopicKeys: Array.isArray(parsed.markedUnreadTopicKeys)
+        ? parsed.markedUnreadTopicKeys
+        : [],
+      flaggedTopicKeys: Array.isArray(parsed.flaggedTopicKeys) ? parsed.flaggedTopicKeys : [],
+      mutedTopicKeys: Array.isArray(parsed.mutedTopicKeys) ? parsed.mutedTopicKeys : [],
       snoozedTasks:
         parsed.snoozedTasks && typeof parsed.snoozedTasks === "object" ? parsed.snoozedTasks : {},
       visibleTabs: {
@@ -332,6 +344,49 @@ export function clearMarkUnreadRoom(roomId: string): void {
     ...prev,
     markedUnreadRoomIds: prev.markedUnreadRoomIds.filter((id) => id !== roomId),
   }));
+}
+
+export function toggleMarkUnreadTopic(topicKey: string, forceUnread?: boolean): boolean {
+  const exists = currentState.markedUnreadTopicKeys.includes(topicKey);
+  const next = forceUnread ?? !exists;
+  if (next === exists) return next;
+  updatePersisted((prev) => ({
+    ...prev,
+    markedUnreadTopicKeys: next
+      ? [...prev.markedUnreadTopicKeys, topicKey]
+      : prev.markedUnreadTopicKeys.filter((key) => key !== topicKey),
+  }));
+  return next;
+}
+
+export function clearMarkUnreadTopic(topicKey: string): void {
+  if (!currentState.markedUnreadTopicKeys.includes(topicKey)) return;
+  updatePersisted((prev) => ({
+    ...prev,
+    markedUnreadTopicKeys: prev.markedUnreadTopicKeys.filter((key) => key !== topicKey),
+  }));
+}
+
+export function toggleFlagTopic(topicKey: string): boolean {
+  const exists = currentState.flaggedTopicKeys.includes(topicKey);
+  updatePersisted((prev) => ({
+    ...prev,
+    flaggedTopicKeys: exists
+      ? prev.flaggedTopicKeys.filter((key) => key !== topicKey)
+      : [...prev.flaggedTopicKeys, topicKey],
+  }));
+  return !exists;
+}
+
+export function toggleMuteTopic(topicKey: string): boolean {
+  const exists = currentState.mutedTopicKeys.includes(topicKey);
+  updatePersisted((prev) => ({
+    ...prev,
+    mutedTopicKeys: exists
+      ? prev.mutedTopicKeys.filter((key) => key !== topicKey)
+      : [...prev.mutedTopicKeys, topicKey],
+  }));
+  return !exists;
 }
 
 export function snoozeTask(taskId: string, entry: SnoozedTaskEntry): void {

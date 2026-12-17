@@ -301,6 +301,8 @@ export interface MxSpace {
   docs?: ReadonlyArray<MxDoc>;
   /** Explicit per-topic subscription overrides keyed by `${roomId}:${rootSeq}`. */
   topicSubscriptions?: Readonly<Record<string, boolean>>;
+  /** Explicit per-topic archived flags keyed by `${roomId}:${rootSeq}`. */
+  archivedTopics?: Readonly<Record<string, boolean>>;
   /** Milliseconds after the epoch the page treats as now, fixed when it loads. */
   now: number;
 }
@@ -328,6 +330,7 @@ export interface MxActions {
   ) => void;
   renameTask?: (taskId: string, title: string) => void;
   setTopicSubscription?: (roomId: string, seq: number, subscribed: boolean) => void;
+  archiveTopic?: (roomId: string, seq: number, archived: boolean) => void;
   /** Posts a message; resolves to why it was not posted, or null once it was. */
   send(
     roomId: string,
@@ -447,10 +450,12 @@ export interface TopicState {
   readonly tasks: ReadonlyArray<MxTask>;
   /** Unified status for the topic, combining live replies and task state. */
   readonly status: MxTaskStatus | undefined;
-  /** True when all tasks are archived and no reply is currently active or waiting. */
+  /** True when explicitly archived or all tasks are archived, and no reply is actively in progress. */
   readonly archived: boolean;
   /** True when the topic is running, queued, waiting on a dependency, or waiting for user input. */
   readonly live: boolean;
+  /** True when the topic is actively executing (running, queued, or waiting on a dependency). */
+  readonly inProgress: boolean;
   readonly workingReply: MxMessage | undefined;
   readonly queuedReply: MxMessage | undefined;
   readonly primaryTask: MxTask | undefined;
@@ -506,15 +511,21 @@ export function resolveTopicState(
   );
   const hasWaitingReply =
     messageHasWaitingSignal(root) || replies.some((reply) => messageHasWaitingSignal(reply));
-  const hasLiveReply = hasWaitingReply || workingReply !== undefined || queuedReply !== undefined;
+  const hasInProgressReply =
+    (workingReply !== undefined && workingReply.waiting !== true) || queuedReply !== undefined;
 
+  const explicitArchived = space.archivedTopics?.[topicSubscriptionKey(roomId, recordSeq)] === true;
   const allTasksArchived = tasks.length > 0 && tasks.every((task) => task.archived === true);
-  const archived = allTasksArchived && !hasLiveReply;
+  const archived = (explicitArchived || allTasksArchived) && !hasInProgressReply;
   const relevantTasks = archived ? tasks : tasks.filter((task) => task.archived !== true);
 
   let status: MxTaskStatus | undefined;
   if (archived) {
-    status = relevantTasks.some((task) => task.status === "failed") ? "failed" : "done";
+    status = relevantTasks.some((task) => task.status === "failed")
+      ? "failed"
+      : relevantTasks.length > 0
+        ? "done"
+        : undefined;
   } else if (hasWaitingReply || relevantTasks.some((task) => task.status === "waiting")) {
     status = "waiting";
   } else if (
@@ -532,12 +543,13 @@ export function resolveTopicState(
     status = "done";
   }
 
-  const live =
+  const inProgress =
     !archived &&
-    (status === "waiting" ||
+    (hasInProgressReply ||
       status === "running" ||
       status === "queued" ||
       status === "waiting_dependency");
+  const live = !archived && (status === "waiting" || inProgress);
 
   const primaryTask =
     (status !== undefined ? relevantTasks.findLast((task) => task.status === status) : undefined) ??
@@ -561,6 +573,7 @@ export function resolveTopicState(
     status,
     archived,
     live,
+    inProgress,
     workingReply,
     queuedReply,
     primaryTask,
@@ -740,11 +753,7 @@ export function isTopicSubscribed(
         message.roomId === roomId && message.seq === recordSeq && message.thread === undefined,
     );
   const replies = options?.replies ?? threadReplies(space, recordSeq, roomId);
-  const origin =
-    root?.replyTo === undefined
-      ? undefined
-      : space.messages.find((message) => message.roomId === roomId && message.seq === root.replyTo);
-  return root?.by === ME || origin?.by === ME || replies.some((reply) => reply.by === ME);
+  return root?.by === ME || replies.some((reply) => reply.by === ME);
 }
 
 export interface MxSubscribedTopic {
@@ -781,6 +790,18 @@ function spaceTopicViews(space: MxSpace): Array<MxSubscribedTopic> {
   if (space.topicSubscriptions !== undefined) {
     for (const [key, subscribed] of Object.entries(space.topicSubscriptions)) {
       if (!subscribed || candidates.has(key)) continue;
+      const sep = key.lastIndexOf(":");
+      if (sep <= 0) continue;
+      const roomId = key.slice(0, sep);
+      const recordSeq = Number(key.slice(sep + 1));
+      if (!Number.isFinite(recordSeq)) continue;
+      candidates.set(key, { roomId, recordSeq });
+    }
+  }
+
+  if (space.archivedTopics !== undefined) {
+    for (const [key, archived] of Object.entries(space.archivedTopics)) {
+      if (!archived || candidates.has(key)) continue;
       const sep = key.lastIndexOf(":");
       if (sep <= 0) continue;
       const roomId = key.slice(0, sep);

@@ -70,8 +70,23 @@ const ChatReportTool = Tool.make("chat_report", {
 
 const ChatStartTaskTool = Tool.make("chat_start_task", {
   ...shared,
-  description:
-    'Hand work to another assistant in a task session. Reuse an existing open matter/topic whenever the new work continues it: pass `topic` (an open matter\'s topic number like `"#42"` or `"42"`, an existing task id like `"t-12345678"`, or its title) so the new task lands in the same matter instead of creating a duplicate one; omit `topic` only for a genuinely new, independent matter. Tasks run in parallel unless constrained by `dependsOn` or the assistant\'s concurrency cap. Infer `mode` from the requester\'s intent; it is not a user-visible setting. Prefer `"handoff"`: it transfers ownership to the target assistant to deliver directly without waking you; the requester sees the result in the main thread. Use `"collaborate"` when you need the result back to take a further action (multi-step orchestration, retry on failure, or combining outputs from multiple tasks); it wakes you when done. Omitting it defaults to collaborate, so choose `"handoff"` explicitly for most work. Do not call `chat_start_task` from inside an existing matter/task topic; mention the target assistant with `@Name` in your reply instead so they continue in the same matter. `dependsOn`: optional array of upstream task ids (e.g. `["t-12345678"]`) that must complete (`done`) before this task starts; when all upstream tasks finish, their summaries are injected automatically and this task launches, while upstream failure/stop cancels the wait and wakes you. `title`: one line. `brief`: background, what is wanted and how to check it. `say`: message shown on the task card, naming who does it. `assistant`: that assistant\'s id. `channel`: optional public channel id or name (from `chat_channels`) when dispatching into another channel instead of the current chat; DMs are rejected. `topic`: optional existing open matter/topic reference (`"#seq"`, task id, or title) in the target channel to continue inside that matter instead of opening a new one. `workspaceRoot`: optional existing local directory path (supports `~`) where the task session starts instead of the assistant\'s default workspace. `modelSelection`: optional `{ instanceId, model, options? }` to override the model for this task only; `options` is `[{ id, value }]` and can set a reasoning effort advertised by `orchestrator_capabilities`. `environmentId`: optional target environment id (omit for local). `idempotencyKey`: optional deduplication key for retries. `followUp`: legacy alias (defaults to true; overridden by `mode: "handoff"`).',
+  description: [
+    "Hand work to another assistant in a task session.",
+    "Each assistant can only have one session per topic: if the target assistant already has a task/session in that topic, use `chat_tell_task` to continue it (`chat_start_task` will be rejected).",
+    'Only pass `topic` (`"#42"`, task id, or title) when handing off to a different assistant without a session in that topic yet; omit `topic` for a new matter.',
+    "Tasks run in parallel unless constrained by `dependsOn` or the assistant's concurrency cap.",
+    'Infer `mode` from intent (not user-visible). Prefer `"handoff"` (transfers ownership directly without waking you); use `"collaborate"` when you need the result back to take further action (wakes you when done; default if omitted).',
+    "Inside an existing task topic (dispatching supervisors only), `chat_start_task` does not create a new independent task or topic: it pulls another assistant who has not joined the topic yet into the current topic to collaborate in their own session and reply directly there.",
+    "In topic mode, do not pass `channel`, `topic`, `dependsOn`, `workspaceRoot`, `modelSelection`, or `environmentId`, do not re-dispatch to an assistant already in the topic (use `chat_tell_task` for the existing task doer or `@Name` for an already-joined collaborator), and stay within the per-topic handoff limit (max 3).",
+    "Non-dispatching assistants cannot call `chat_start_task` and should `@Name` teammates in their reply instead.",
+    '`dependsOn`: optional upstream task ids (`["t-12345678"]`) that must finish before starting (upstream results auto-injected; failure/stop cancels wait and wakes you).',
+    "`title`: one line. `brief`: background, goal, and verification. `say`: task card message naming the assignee. `assistant`: target assistant id.",
+    "`channel`: optional public channel id/name (`chat_channels`); DMs rejected.",
+    '`topic`: optional open topic ref (`"#seq"`, task id, or title) for a different assistant without a session there.',
+    "`workspaceRoot`: optional existing local directory path (supports `~`).",
+    "`modelSelection`: optional `{ instanceId, model, options? }` (`options`: `[{ id, value }]`).",
+    '`environmentId`: optional target environment id (omit for local). `idempotencyKey`: optional dedupe key. `followUp`: legacy alias (defaults to true; overridden by `mode: "handoff"`).',
+  ].join(" "),
   parameters: Schema.Struct({
     title: Schema.String,
     brief: Schema.String,
@@ -97,7 +112,7 @@ const ChatStartTaskTool = Tool.make("chat_start_task", {
 const ChatTellTaskTool = Tool.make("chat_tell_task", {
   ...shared,
   description:
-    "Pass more words to a task: while it runs they join its turn, after it ended (unless archived) it is taken up again. `task`: the id `chat_tasks` shows, or the task's title.",
+    'Continue an existing task session (required when the same assistant continues work in the same topic): while it runs the message joins its turn; after it ended (unless archived) the same session is reopened. `task`: the task id `chat_tasks` shows, the topic number (e.g. `"#42"`, when unambiguous), or the task\'s title.',
   parameters: Schema.Struct({ task: Schema.String, text: Schema.String }),
   success: Schema.String,
 })

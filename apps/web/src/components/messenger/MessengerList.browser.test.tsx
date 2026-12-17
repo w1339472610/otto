@@ -6,10 +6,13 @@ import "./messenger.css";
 import { MessengerList } from "./MessengerList";
 import { ME, type MxAssistant, type MxRoom, type MxSpace } from "./messengerModel";
 import {
+  clearMarkUnreadTopic,
   dismissUndoToast,
   getMessengerUiState,
   setGroupRailOpen,
   solveRoom,
+  toggleFlagTopic,
+  toggleMuteTopic,
   togglePinRoom,
   unsolveRoom,
 } from "./messengerUiStore";
@@ -400,7 +403,7 @@ it("toggles the inline search field from the single-row header", async () => {
   expect(screen.getByRole("searchbox", { name: "搜索" }).query()).toBeNull();
 });
 
-it("renders topic rows with overlapping participant avatars, hover settle action, and 已收尾 category", async () => {
+it("renders topic rows with a neutral thread avatar, hover settle action, and 已收尾 category", async () => {
   setGroupRailOpen(false);
   using _resetRail = {
     [Symbol.dispose]: () => {
@@ -502,14 +505,13 @@ it("renders topic rows with overlapping participant avatars, hover settle action
     { router: false },
   );
 
-  // Active topic renders diagonal participant pair, corner topic badge, and soft preview pill.
+  // Active topic renders a neutral thread glyph without a topic pill.
   await expect.element(screen.getByText("活跃的话题任务")).toBeVisible();
   const activeRow = screen.getByText("活跃的话题任务").element().closest(".mx-v2-row");
   expect(activeRow).toBeInstanceOf(HTMLElement);
   expect(activeRow?.getAttribute("data-kind")).toBe("topic");
-  expect(activeRow?.querySelector(".mx-topic-face-pair")).not.toBeNull();
-  expect(activeRow?.querySelector(".mx-topic-corner-badge")).not.toBeNull();
-  expect(activeRow?.querySelector(".mx-v2-topic-pill")?.textContent).toBe("话题");
+  expect(activeRow?.querySelector(".mx-topic-face-neutral")).not.toBeNull();
+  expect(activeRow?.querySelector(".mx-v2-topic-pill")).toBeNull();
 
   // Hover settle button archives the topic task without opening the thread.
   const settleBtn = activeRow?.querySelector('button[aria-label="收尾话题"]');
@@ -531,7 +533,6 @@ it("renders topic rows with overlapping participant avatars, hover settle action
   await expect.element(screen.getByText("已收尾的话题任务")).toBeVisible();
   const settledRow = screen.getByText("已收尾的话题任务").element().closest(".mx-v2-row");
   expect(settledRow?.querySelector(".mx-topic-face[data-settled]")).not.toBeNull();
-  expect(settledRow?.querySelector(".mx-topic-corner-badge[data-settled]")).not.toBeNull();
   const reopenBtn = settledRow?.querySelector('button[aria-label="重新打开话题"]');
   expect(reopenBtn).toBeInstanceOf(HTMLButtonElement);
   reopenBtn!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -539,4 +540,363 @@ it("renders topic rows with overlapping participant avatars, hover settle action
 
   settledRow!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(room.id, 10);
+});
+
+it("keeps topic working badges on the topic row without marking its parent group as working", async () => {
+  const dev: MxAssistant = {
+    id: "dev",
+    name: "开发助手",
+    tagline: "写代码",
+    canDispatch: false,
+    ink: "#f08324",
+    shape: "capsule",
+  };
+  const groupWithTopic: MxRoom = {
+    ...room,
+    id: "c-policy",
+    title: "经营管理新政策",
+    members: [ME, assistant.id, dev.id],
+  };
+  const groupWithMainReply: MxRoom = {
+    ...room,
+    id: "c-direct",
+    title: "直接回复群",
+    members: [ME, assistant.id],
+  };
+
+  const topicSpace: MxSpace = {
+    assistants: [assistant, dev],
+    rooms: [groupWithTopic, groupWithMainReply],
+    messages: [
+      {
+        seq: 1,
+        roomId: groupWithTopic.id,
+        by: assistant.id,
+        at: 100,
+        text: "按 PRD 字段结构起草统一定义",
+        kind: "dispatch",
+        state: "working",
+        task: {
+          id: "t-prd",
+          roomId: groupWithTopic.id,
+          recordSeq: 1,
+          title: "按 PRD 字段结构起草统一定义",
+          brief: "按 PRD 字段结构起草统一定义",
+          requesterId: assistant.id,
+          doerId: dev.id,
+          status: "running",
+          archived: false,
+          startedAt: 100,
+        },
+      },
+      {
+        seq: 2,
+        roomId: groupWithTopic.id,
+        by: dev.id,
+        at: 110,
+        text: "正在处理",
+        kind: "answer",
+        thread: 1,
+        state: "working",
+      },
+      {
+        seq: 1,
+        roomId: groupWithMainReply.id,
+        by: assistant.id,
+        at: 120,
+        text: "",
+        kind: "answer",
+        state: "working",
+      },
+    ],
+    now: 200,
+  };
+
+  await using screen = await render(
+    <MessengerList
+      space={topicSpace}
+      now={200}
+      roomId={groupWithTopic.id}
+      onOpenRoom={vi.fn()}
+      onOpenThread={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onCreateChannel={vi.fn()}
+      onCreateAssistant={vi.fn()}
+      onArchiveTask={vi.fn()}
+      onDeleteRoom={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  const topicRow = screen.getByText("按 PRD 字段结构起草统一定义").element().closest(".mx-v2-row");
+  expect(topicRow?.getAttribute("data-kind")).toBe("topic");
+  expect(topicRow?.querySelector(".mx-felt-working")).not.toBeNull();
+
+  const parentGroupRow = screen.getByText("经营管理新政策").element().closest(".mx-v2-row");
+  expect(parentGroupRow).toBeInstanceOf(HTMLElement);
+  expect(parentGroupRow?.querySelector(".mx-felt-working")).toBeNull();
+
+  const directGroupRow = screen.getByText("直接回复群").element().closest(".mx-v2-row");
+  expect(directGroupRow).toBeInstanceOf(HTMLElement);
+  expect(directGroupRow?.querySelector(".mx-felt-working")).not.toBeNull();
+});
+
+it("lets non-running plain and waiting topics settle via onArchiveTopic while hiding settle on running topics", async () => {
+  const onArchiveTopic = vi.fn();
+  const topicSpace: MxSpace = {
+    assistants: [assistant],
+    rooms: [room],
+    messages: [
+      {
+        seq: 1,
+        roomId: room.id,
+        by: ME,
+        at: 100,
+        text: "我自己发起的普通话题",
+        kind: "text",
+      },
+      {
+        seq: 2,
+        roomId: room.id,
+        by: assistant.id,
+        at: 110,
+        text: "已经帮你处理好了",
+        kind: "answer",
+        thread: 1,
+      },
+      {
+        seq: 3,
+        roomId: room.id,
+        by: ME,
+        at: 120,
+        text: "等待确认的调研话题",
+        kind: "text",
+      },
+      {
+        seq: 4,
+        roomId: room.id,
+        by: assistant.id,
+        at: 130,
+        text: "请确认方案",
+        kind: "dispatch",
+        thread: 3,
+        task: {
+          id: "t-wait",
+          roomId: room.id,
+          recordSeq: 3,
+          title: "等待确认的调研话题",
+          brief: "调研",
+          requesterId: ME,
+          doerId: assistant.id,
+          status: "waiting",
+          archived: false,
+          startedAt: 120,
+        },
+      },
+      {
+        seq: 5,
+        roomId: room.id,
+        by: ME,
+        at: 140,
+        text: "正在执行中的话题",
+        kind: "text",
+      },
+      {
+        seq: 6,
+        roomId: room.id,
+        by: assistant.id,
+        at: 150,
+        text: "",
+        kind: "answer",
+        thread: 5,
+        state: "working",
+      },
+    ],
+    now: 200,
+  };
+
+  await using screen = await render(
+    <MessengerList
+      space={topicSpace}
+      now={200}
+      roomId={room.id}
+      onOpenRoom={vi.fn()}
+      onOpenThread={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onCreateChannel={vi.fn()}
+      onCreateAssistant={vi.fn()}
+      onArchiveTopic={onArchiveTopic}
+      onDeleteRoom={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  const plainRow = screen.getByText("我自己发起的普通话题").element().closest(".mx-v2-row");
+  const plainSettleBtn = plainRow?.querySelector('button[aria-label="收尾话题"]');
+  expect(plainSettleBtn).toBeInstanceOf(HTMLButtonElement);
+  plainSettleBtn!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(onArchiveTopic).toHaveBeenCalledWith(room.id, 1, true);
+
+  const waitingRow = screen.getByText("等待确认的调研话题").element().closest(".mx-v2-row");
+  const waitingSettleBtn = waitingRow?.querySelector('button[aria-label="收尾话题"]');
+  expect(waitingSettleBtn).toBeInstanceOf(HTMLButtonElement);
+  waitingSettleBtn!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(onArchiveTopic).toHaveBeenCalledWith(room.id, 3, true);
+
+  const runningRow = screen.getByText("正在执行中的话题").element().closest(".mx-v2-row");
+  expect(runningRow?.querySelector('button[aria-label="收尾话题"]')).toBeNull();
+});
+
+it("supports right-click context menu on topics for unread, flag, mute, and settle", async () => {
+  const topicKey = `${room.id}:1`;
+  const runningKey = `${room.id}:5`;
+  setGroupRailOpen(false);
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      setGroupRailOpen(false);
+      clearMarkUnreadTopic(topicKey);
+      clearMarkUnreadTopic(runningKey);
+      if (getMessengerUiState().flaggedTopicKeys.includes(topicKey)) toggleFlagTopic(topicKey);
+      if (getMessengerUiState().mutedTopicKeys.includes(topicKey)) toggleMuteTopic(topicKey);
+    },
+  };
+
+  const onArchiveTopic = vi.fn();
+  const topicSpace: MxSpace = {
+    assistants: [assistant],
+    rooms: [room],
+    messages: [
+      {
+        seq: 1,
+        roomId: room.id,
+        by: ME,
+        at: 100,
+        text: "右键菜单测试话题",
+        kind: "text",
+      },
+      {
+        seq: 2,
+        roomId: room.id,
+        by: assistant.id,
+        at: 110,
+        text: "已整理完方案",
+        kind: "answer",
+        thread: 1,
+      },
+      {
+        seq: 5,
+        roomId: room.id,
+        by: ME,
+        at: 140,
+        text: "执行中的右键话题",
+        kind: "text",
+      },
+      {
+        seq: 6,
+        roomId: room.id,
+        by: assistant.id,
+        at: 150,
+        text: "",
+        kind: "answer",
+        thread: 5,
+        state: "working",
+      },
+      {
+        seq: 10,
+        roomId: room.id,
+        by: ME,
+        at: 200,
+        text: "已收尾的右键话题",
+        kind: "text",
+      },
+      {
+        seq: 11,
+        roomId: room.id,
+        by: assistant.id,
+        at: 210,
+        text: "搞定了",
+        kind: "answer",
+        thread: 10,
+      },
+    ],
+    archivedTopics: { [`${room.id}:10`]: true },
+    now: 300,
+  };
+
+  await using screen = await render(
+    <MessengerList
+      space={topicSpace}
+      now={300}
+      roomId={room.id}
+      onOpenRoom={vi.fn()}
+      onOpenThread={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onCreateChannel={vi.fn()}
+      onCreateAssistant={vi.fn()}
+      onArchiveTopic={onArchiveTopic}
+      onDeleteRoom={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  const topicRow = screen.getByText("右键菜单测试话题").element().closest(".mx-v2-row");
+  expect(topicRow).toBeInstanceOf(HTMLElement);
+
+  // Right-click opens topic context menu with 4 actions.
+  topicRow!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  const menu = page.getByRole("menu");
+  await expect.element(menu.getByRole("button", { name: "标为未读" })).toBeVisible();
+  await expect.element(menu.getByRole("button", { name: "标记" })).toBeVisible();
+  await expect.element(menu.getByRole("button", { name: "消息免打扰" })).toBeVisible();
+  await expect.element(menu.getByRole("button", { name: "标为已收尾" })).toBeVisible();
+
+  // 1. Mark as unread -> shows unread badge and appears in 未读 tab.
+  await userEvent.click(menu.getByRole("button", { name: "标为未读" }));
+  expect(topicRow!.hasAttribute("data-unread")).toBe(true);
+  expect(topicRow!.querySelector(".mx-felt-unread")?.textContent).toBe("1");
+
+  // 2. Flag -> shows flag icon and appears in 待处理 tab.
+  topicRow!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await expect.element(menu.getByRole("button", { name: "标为已读" })).toBeVisible();
+  await userEvent.click(menu.getByRole("button", { name: "标记" }));
+  expect(topicRow!.hasAttribute("data-flagged")).toBe(true);
+  expect(topicRow!.querySelector(".mx-v2-flagged-ico")).not.toBeNull();
+
+  // 3. Mute -> shows mute icon and switches unread badge to quiet dot.
+  topicRow!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await expect.element(menu.getByRole("button", { name: "取消标记" })).toBeVisible();
+  await userEvent.click(menu.getByRole("button", { name: "消息免打扰" }));
+  expect(topicRow!.hasAttribute("data-muted")).toBe(true);
+  expect(topicRow!.querySelector(".mx-v2-muted-ico")).not.toBeNull();
+  expect(topicRow!.querySelector(".mx-felt-unread")?.textContent).toBe("");
+
+  // Verify topic shows up in 未读 and 待处理 tabs.
+  await userEvent.click(screen.getByRole("button", { name: "展开分组" }));
+  await userEvent.click(screen.getByRole("tab", { name: /未读/ }));
+  await expect.element(screen.getByText("右键菜单测试话题")).toBeVisible();
+  await userEvent.click(screen.getByRole("tab", { name: /待处理/ }));
+  await expect.element(screen.getByText("右键菜单测试话题")).toBeVisible();
+
+  // Switch back to 消息 and test 标为已收尾 (clears unread and calls onArchiveTopic).
+  await userEvent.click(screen.getByRole("tab", { name: "消息" }));
+  const rowAgain = screen.getByText("右键菜单测试话题").element().closest(".mx-v2-row");
+  rowAgain!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await expect.element(menu.getByRole("button", { name: "取消免打扰" })).toBeVisible();
+  await userEvent.click(menu.getByRole("button", { name: "标为已收尾" }));
+  expect(onArchiveTopic).toHaveBeenCalledWith(room.id, 1, true);
+  expect(getMessengerUiState().markedUnreadTopicKeys).not.toContain(topicKey);
+
+  // Running topic has 标为已收尾 disabled.
+  const runningRow = screen.getByText("执行中的右键话题").element().closest(".mx-v2-row");
+  runningRow!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await expect.element(menu.getByRole("button", { name: "标为已收尾" })).toBeDisabled();
+  await userEvent.keyboard("{Escape}");
+
+  // Settled topic in 已收尾 tab offers 重新打开 in context menu.
+  await userEvent.click(screen.getByRole("tab", { name: /已收尾/ }));
+  const settledRow = screen.getByText("已收尾的右键话题").element().closest(".mx-v2-row");
+  settledRow!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await expect.element(menu.getByRole("button", { name: "重新打开" })).toBeVisible();
+  await userEvent.click(menu.getByRole("button", { name: "重新打开" }));
+  expect(onArchiveTopic).toHaveBeenCalledWith(room.id, 10, false);
 });

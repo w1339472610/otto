@@ -33,6 +33,7 @@ export function BotOriginReturnButton(props: { readonly origin: OrchestrationV2B
               search: {
                 channel: targetChannel,
                 ...(targetThread !== undefined ? { thread: targetThread } : {}),
+                ...(lastBotReturn?.solo === "1" ? { solo: "1" as const } : {}),
               },
             });
           }}

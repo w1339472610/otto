@@ -64,7 +64,11 @@ export type AssistantSubpage =
   | "connect"
   | "routine-edit";
 
-type SetDraftField = <Key extends keyof BotAssistant>(key: Key, value: BotAssistant[Key]) => void;
+type SetDraftField = <Key extends keyof BotAssistant>(
+  key: Key,
+  value: BotAssistant[Key],
+  options?: { readonly debounce?: boolean },
+) => void;
 
 export function ProfileSubpage(props: {
   readonly draft: BotAssistant;
@@ -114,10 +118,11 @@ export function ProfileSubpage(props: {
     set("avatarEyes", eyes);
   };
 
-  const pickInk = (ink: string) => {
+  const pickInk = (ink: string, debounce = false) => {
     if (mode === "image") setMode("bloub");
-    set("avatarImage", undefined);
-    set("avatarInk", ink);
+    const opts = debounce ? { debounce: true } : undefined;
+    set("avatarImage", undefined, opts);
+    set("avatarInk", ink, opts);
   };
 
   const pickEmoji = (emoji: string) => {
@@ -278,8 +283,8 @@ export function ProfileSubpage(props: {
               maxLength={8}
               onChange={(event) => {
                 const value = event.target.value;
-                set("avatarImage", undefined);
-                set("avatarEmoji", value.trim() === "" ? undefined : value);
+                set("avatarImage", undefined, { debounce: true });
+                set("avatarEmoji", value.trim() === "" ? undefined : value, { debounce: true });
               }}
             />
           </div>
@@ -303,7 +308,7 @@ export function ProfileSubpage(props: {
                 type="color"
                 value={look.ink.startsWith("#") ? look.ink : "#9a74f7"}
                 style={{ opacity: 0, width: "100%", height: "100%", cursor: "pointer" }}
-                onChange={(event) => pickInk(event.target.value)}
+                onChange={(event) => pickInk(event.target.value, true)}
               />
             </label>
           </div>
@@ -363,7 +368,7 @@ export function ProfileSubpage(props: {
           className="h-8 rounded-md border border-border bg-background px-2.5 text-sm"
           value={draft.name}
           placeholder="例如：调研员"
-          onChange={(event) => set("name", event.target.value)}
+          onChange={(event) => set("name", event.target.value, { debounce: true })}
         />
       </div>
       {isNew && (
@@ -382,7 +387,7 @@ export function ProfileSubpage(props: {
           className="h-8 rounded-md border border-border bg-background px-2.5 text-xs"
           value={draft.tagline}
           placeholder="它会做什么"
-          onChange={(event) => set("tagline", event.target.value)}
+          onChange={(event) => set("tagline", event.target.value, { debounce: true })}
         />
       </div>
     </div>
@@ -400,7 +405,7 @@ export function JobSubpage(props: { readonly draft: BotAssistant; readonly set: 
           className="min-h-48 rounded-md border border-border bg-background p-2.5 text-xs leading-relaxed"
           value={draft.job}
           placeholder="描述助手的核心职责、风格与交付边界…"
-          onChange={(event) => set("job", event.target.value)}
+          onChange={(event) => set("job", event.target.value, { debounce: true })}
         />
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -409,7 +414,7 @@ export function JobSubpage(props: { readonly draft: BotAssistant; readonly set: 
           className="h-8 rounded-md border border-border bg-background px-2.5 text-xs"
           value={draft.needs ?? ""}
           placeholder="例如：目标仓库路径和验收标准"
-          onChange={(event) => set("needs", event.target.value)}
+          onChange={(event) => set("needs", event.target.value, { debounce: true })}
         />
       </div>
     </div>
@@ -1007,7 +1012,7 @@ export function WorkspaceDispatchSubpage(props: {
             className="h-8 rounded-md border border-border bg-card px-2.5 font-mono text-xs"
             value={draft.workspaceRoot}
             placeholder="留空自动创建"
-            onChange={(event) => set("workspaceRoot", event.target.value)}
+            onChange={(event) => set("workspaceRoot", event.target.value, { debounce: true })}
           />
         </div>
 

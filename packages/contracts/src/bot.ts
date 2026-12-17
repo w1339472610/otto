@@ -650,14 +650,18 @@ export const BotSnapshot = Schema.Struct({
   ),
   /** Per-channel curated Markdown documents stored under `bot/docs/<channelId>/`. */
   docs: Schema.optionalKey(Schema.Array(BotChannelDoc)),
-  /** Self-built Feishu / Lark bot connection state. */
+  /** Self-built Feishu / Lark bot connection state (legacy summary; see `feishuByAssistant`). */
   feishu: Schema.optionalKey(BotFeishuState),
+  /** Per-assistant self-built Feishu / Lark bot connection states, keyed by assistant id. */
+  feishuByAssistant: Schema.optionalKey(Schema.Record(Schema.String, BotFeishuState)),
   /** Space-level proactive watchdog & daily briefing configuration. */
   proactive: Schema.optionalKey(BotProactiveConfig),
   /** Bot-level recurring routines. */
   routines: Schema.optionalKey(Schema.Array(BotRoutine)),
   /** Explicit per-topic subscription overrides keyed by `${channelId}:${rootSeq}`. */
   topicSubscriptions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+  /** Explicit per-topic archived flags keyed by `${channelId}:${rootSeq}`. */
+  archivedTopics: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
 });
 export type BotSnapshot = typeof BotSnapshot.Type;
 
@@ -840,18 +844,28 @@ export const BotCommand = Schema.Union([
     appSecret: TrimmedNonEmptyString,
     assistantId: Schema.optionalKey(BotAssistantId),
   }),
-  Schema.Struct({ type: Schema.Literal("feishuDisconnect") }),
-  Schema.Struct({ type: Schema.Literal("feishuReconnect") }),
+  Schema.Struct({
+    type: Schema.Literal("feishuDisconnect"),
+    assistantId: Schema.optionalKey(BotAssistantId),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("feishuReconnect"),
+    assistantId: Schema.optionalKey(BotAssistantId),
+  }),
   Schema.Struct({
     type: Schema.Literal("feishuSetAssistant"),
     assistantId: BotAssistantId,
+    fromAssistantId: Schema.optionalKey(BotAssistantId),
   }),
   Schema.Struct({
     type: Schema.Literal("feishuRegistrationBegin"),
     service: BotFeishuService,
     assistantId: Schema.optionalKey(BotAssistantId),
   }),
-  Schema.Struct({ type: Schema.Literal("feishuRegistrationCancel") }),
+  Schema.Struct({
+    type: Schema.Literal("feishuRegistrationCancel"),
+    assistantId: Schema.optionalKey(BotAssistantId),
+  }),
   Schema.Struct({
     type: Schema.Literal("saveProactive"),
     config: BotProactiveConfig,
@@ -882,6 +896,12 @@ export const BotCommand = Schema.Union([
     channelId: Schema.String,
     thread: Schema.Number,
     subscribed: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("archiveTopic"),
+    channelId: Schema.String,
+    thread: Schema.Number,
+    archived: Schema.Boolean,
   }),
 ]);
 export type BotCommand = typeof BotCommand.Type;

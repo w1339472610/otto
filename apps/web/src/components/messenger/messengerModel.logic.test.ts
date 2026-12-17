@@ -439,7 +439,101 @@ describe("resolveTopicState", () => {
     const state = resolveTopicState(space, "c-1", 1);
     expect(state.status).toBe("done");
     expect(state.live).toBe(false);
+    expect(state.inProgress).toBe(false);
     expect(state.archived).toBe(true);
+  });
+
+  it("supports archiving plain user-initiated topics and waiting topics while blocking in-progress ones", () => {
+    const plainSpace: MxSpace = {
+      assistants: [],
+      rooms: [
+        {
+          id: "dm-lead",
+          kind: "dm",
+          title: "主管",
+          assistantId: "lead",
+          members: [ME, "lead"],
+          lastAt: 300,
+          unread: 0,
+        },
+      ],
+      messages: [
+        { seq: 10, roomId: "dm-lead", by: ME, at: 100, text: "已创建电脑管家助手", kind: "text" },
+        {
+          seq: 11,
+          roomId: "dm-lead",
+          by: "lead",
+          at: 200,
+          text: "好的，已创建好",
+          kind: "answer",
+          thread: 10,
+        },
+      ],
+      archivedTopics: {
+        "dm-lead:10": true,
+      },
+      now: 300,
+    };
+
+    const plainArchived = resolveTopicState(plainSpace, "dm-lead", 10);
+    expect(plainArchived.archived).toBe(true);
+    expect(plainArchived.inProgress).toBe(false);
+    expect(plainArchived.live).toBe(false);
+    expect(spaceMessageTopics(plainSpace)).toEqual([]);
+    expect(spaceSettledTopics(plainSpace).map((topic) => topic.key)).toEqual(["dm-lead:10"]);
+
+    const waitingTask: MxTask = {
+      id: "task-wait",
+      title: "查找并调研 Rea 软件近期动态",
+      requesterId: "lead",
+      doerId: "research",
+      roomId: "dm-lead",
+      status: "waiting",
+      archived: false,
+      brief: "调研近期动态",
+      startedAt: 100,
+      recordSeq: 20,
+    };
+    const waitingSpace: MxSpace = {
+      assistants: [],
+      rooms: plainSpace.rooms,
+      messages: [
+        {
+          seq: 20,
+          roomId: "dm-lead",
+          by: ME,
+          at: 100,
+          text: "我当前的工作进度怎么样啦？",
+          kind: "text",
+        },
+        {
+          seq: 21,
+          roomId: "dm-lead",
+          by: "research",
+          at: 200,
+          text: "需要确认一下",
+          kind: "dispatch",
+          thread: 20,
+          task: waitingTask,
+        },
+      ],
+      now: 300,
+    };
+
+    const waitingOpen = resolveTopicState(waitingSpace, "dm-lead", 20);
+    expect(waitingOpen.status).toBe("waiting");
+    expect(waitingOpen.live).toBe(true);
+    expect(waitingOpen.inProgress).toBe(false);
+    expect(waitingOpen.archived).toBe(false);
+
+    const waitingArchived = resolveTopicState(
+      { ...waitingSpace, archivedTopics: { "dm-lead:20": true } },
+      "dm-lead",
+      20,
+    );
+    expect(waitingArchived.archived).toBe(true);
+    expect(waitingArchived.live).toBe(false);
+    expect(waitingArchived.inProgress).toBe(false);
   });
 });
 
@@ -571,6 +665,52 @@ describe("isTopicSubscribed / spaceSubscribedTopics", () => {
     expect(isTopicSubscribed(space, "dm-xiaohei", 1)).toBe(false);
     expect(isTopicSubscribed(space, "ch-lobby", 10)).toBe(true);
     expect(spaceSubscribedTopics(space).map((topic) => topic.key)).toEqual(["ch-lobby:10"]);
+  });
+
+  it("does not auto-subscribe a dispatched topic just because its root replies to a user message", () => {
+    const space = baseSpace({
+      messages: [
+        {
+          seq: 1,
+          roomId: "dm-xiaohei",
+          by: ME,
+          at: 100,
+          text: "我当前的工作进度怎么样啦？",
+          kind: "text",
+        },
+        {
+          seq: 2,
+          roomId: "dm-xiaohei",
+          by: "xiaohei",
+          replyTo: 1,
+          at: 110,
+          text: "已把未完成的调研派给开发助手。",
+          kind: "dispatch",
+          task: {
+            id: "task-dispatch",
+            roomId: "dm-xiaohei",
+            recordSeq: 2,
+            title: "调研进度",
+            brief: "调研进度",
+            requesterId: "xiaohei",
+            doerId: "dev",
+            status: "done",
+            startedAt: 110,
+          },
+        },
+        {
+          seq: 3,
+          roomId: "dm-xiaohei",
+          by: "dev",
+          at: 120,
+          text: "已完成调研。",
+          kind: "answer",
+          thread: 2,
+        },
+      ],
+    });
+    expect(isTopicSubscribed(space, "dm-xiaohei", 2)).toBe(false);
+    expect(spaceSubscribedTopics(space)).toEqual([]);
   });
 
   it("honors explicit server-synced subscribe and unsubscribe overrides", () => {

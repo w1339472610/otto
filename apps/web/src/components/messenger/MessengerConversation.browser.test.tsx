@@ -179,6 +179,101 @@ it("keeps the centered title clear of the header actions when the conversation i
   expect(title.right).toBeLessThanOrEqual(actions.left);
 });
 
+it("keeps compact focus pills circular/horizontal and header bounds clean when very narrow", async () => {
+  const space = makeSpace([
+    makeTask({ id: "t-wait", title: "确认政策下发逻辑", status: "waiting", doerId: "unknown" }),
+  ]);
+  const room: MxRoom = { ...ROOM, title: "经营管理新政策讨论频道很长很长的名字" };
+
+  await using screen = await render(
+    <div
+      className="mx-root"
+      data-sidebar-collapsed="true"
+      style={{ display: "flex", width: 340, height: 600 }}
+    >
+      <MessengerConversation
+        space={space}
+        room={room}
+        sessions={[]}
+        now={space.now}
+        userName="你"
+        actions={makeActions()}
+        replyTo={null}
+        tasksOpen={false}
+        settingsOpen={false}
+        mediaOpen={false}
+        hasDrawer
+        rightPanelOpen={false}
+        showRightPanelToggle
+        rightPanelShortcutLabel={null}
+        botSpace={BOT_SPACE}
+        providers={[]}
+        onToggleSettings={vi.fn()}
+        onToggleMedia={vi.fn()}
+        onToggleSearch={vi.fn()}
+        onToggleRightPanel={vi.fn()}
+        demo={false}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const head = screen.container.querySelector(".mx-head")!.getBoundingClientRect();
+  const title = screen.container.querySelector(".mx-head-agent-btn")!.getBoundingClientRect();
+  const actions = screen.container.querySelector(".mx-head-actions")!.getBoundingClientRect();
+  const pill = screen.container
+    .querySelector<HTMLButtonElement>(".mx-head-pill")!
+    .getBoundingClientRect();
+
+  expect(pill.width).toBeGreaterThanOrEqual(pill.height);
+  expect(title.width).toBeGreaterThan(0);
+  expect(title.left).toBeGreaterThanOrEqual(head.left + 40);
+  expect(title.right).toBeLessThanOrEqual(actions.left);
+  expect(actions.right).toBeLessThanOrEqual(head.right);
+});
+
+it("renders a status dot inside a compact queued pill when no assistant faces are present", async () => {
+  const space = makeSpace([
+    makeTask({ id: "t-queued", title: "排队中的任务", status: "queued", doerId: "unknown" }),
+  ]);
+
+  await using screen = await render(
+    <div className="mx-root" style={{ display: "flex", width: 360, height: 600 }}>
+      <MessengerConversation
+        space={space}
+        room={ROOM}
+        sessions={[]}
+        now={space.now}
+        userName="你"
+        actions={makeActions()}
+        replyTo={null}
+        tasksOpen={false}
+        settingsOpen={false}
+        mediaOpen={false}
+        hasDrawer
+        rightPanelOpen={false}
+        showRightPanelToggle
+        rightPanelShortcutLabel={null}
+        botSpace={BOT_SPACE}
+        providers={[]}
+        onToggleSettings={vi.fn()}
+        onToggleMedia={vi.fn()}
+        onToggleSearch={vi.fn()}
+        onToggleRightPanel={vi.fn()}
+        demo={false}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const pillEl = screen.container.querySelector<HTMLButtonElement>(".mx-head-pill");
+  expect(pillEl?.dataset.tone).toBe("queued");
+  expect(pillEl?.dataset.compact).toBe("true");
+  expect(pillEl?.querySelector('.mx-head-pill-dot[data-tone="queued"]')).not.toBeNull();
+  const pillRect = pillEl!.getBoundingClientRect();
+  expect(pillRect.width).toBeGreaterThanOrEqual(pillRect.height);
+});
+
 it("shows only the highest-priority pending state without counts when both waiting and running tasks exist", async () => {
   const space = makeSpace([
     makeTask({ id: "t-wait", title: "确认部署配置", status: "waiting" }),

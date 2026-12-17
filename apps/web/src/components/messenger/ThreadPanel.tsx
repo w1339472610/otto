@@ -62,6 +62,7 @@ export function ThreadPanel(props: {
   readonly userName: string;
   readonly actions: MxActions;
   readonly expanded?: boolean;
+  readonly standalone?: boolean;
   readonly onToggleExpand?: () => void;
   readonly onRestoreDraftRef?: ((restore: (text: string) => boolean) => void) | undefined;
   /** The page runs on made-up content; nothing is uploaded. */
@@ -72,7 +73,14 @@ export function ThreadPanel(props: {
   const [renaming, setRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const topicState = resolveTopicState(space, props.room.id, root.seq, { root });
-  const { replies, tasks: allTopicTasks, status: topicStatus, archived, live } = topicState;
+  const {
+    replies,
+    tasks: allTopicTasks,
+    status: topicStatus,
+    archived,
+    live,
+    inProgress,
+  } = topicState;
   const task = root.task ?? topicState.primaryTask;
   const {
     attach: scrollRef,
@@ -159,21 +167,13 @@ export function ThreadPanel(props: {
         : baseTopicAssistant === undefined
           ? previousDistinctAssistant
           : undefined;
-  const origin =
-    root.replyTo === undefined
-      ? undefined
-      : space.messages.find(
-          (message) => message.seq === root.replyTo && message.roomId === root.roomId,
-        );
   const name = doer?.name ?? replies.at(-1)?.by ?? "";
   const title = task?.title ?? (oneLine(root.text) || speakerName(space, root.by, props.userName));
-  const finished =
-    allTopicTasks.length > 0 &&
-    !live &&
-    allTopicTasks.every((item) => item.status === "done" || item.status === "failed");
-  const showArchiveButton = allTopicTasks.length > 0 && !live && (finished || archived);
+  const showArchiveButton =
+    !inProgress && (actions.archiveTopic !== undefined || allTopicTasks.length > 0);
   const archiveLabel = archived ? "重新打开" : "收尾";
   const expanded = props.expanded === true;
+  const standalone = props.standalone === true;
   const expandLabel = expanded ? "还原宽度" : "展开面板";
   const subscribed = isTopicSubscribed(space, props.room.id, root.seq, { root, replies });
   const subscribeLabel = subscribed ? "取消订阅话题" : "订阅话题";
@@ -190,8 +190,14 @@ export function ThreadPanel(props: {
     flash(nextSubscribed ? "已订阅话题" : "已取消订阅");
   };
   const toggleArchive = () => {
-    if (allTopicTasks.length === 0) return;
+    if (inProgress) return;
     const nextArchived = !archived;
+    if (actions.archiveTopic !== undefined) {
+      actions.archiveTopic(props.room.id, root.seq, nextArchived);
+      flash(archived ? "已重新打开" : "已收尾");
+      return;
+    }
+    if (allTopicTasks.length === 0) return;
     const targets = allTopicTasks.filter((item) =>
       nextArchived ? item.archived !== true : item.archived === true,
     );
@@ -240,10 +246,12 @@ export function ThreadPanel(props: {
         {TASK_WORDS.waiting}
       </span>
     );
+  } else if (archived) {
+    status = <span className="mx-state-pill">已收尾</span>;
   } else if (task !== undefined && topicStatus !== undefined) {
     status = (
-      <span className="mx-state-pill" data-s={archived ? undefined : topicStatus}>
-        {archived ? "已收尾" : TASK_WORDS[topicStatus]}
+      <span className="mx-state-pill" data-s={topicStatus}>
+        {TASK_WORDS[topicStatus]}
       </span>
     );
   }
@@ -340,16 +348,6 @@ export function ThreadPanel(props: {
                   <MenuItemLabel>重命名</MenuItemLabel>
                 </MenuItem>
               )}
-              {task !== undefined && !showArchiveButton && (
-                <MenuItem onClick={toggleArchive}>
-                  {archived ? (
-                    <RotateCcwIcon className="size-4" />
-                  ) : (
-                    <CircleCheckIcon className="size-4" />
-                  )}
-                  <MenuItemLabel>{archiveLabel}</MenuItemLabel>
-                </MenuItem>
-              )}
             </MenuPopup>
           </Menu>
           {props.onToggleExpand !== undefined && (
@@ -365,16 +363,18 @@ export function ThreadPanel(props: {
               {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
             </button>
           )}
-          <button
-            type="button"
-            className="mx-icon-btn"
-            aria-label="关闭"
-            data-tip="关闭"
-            data-tip-pos="below"
-            onClick={actions.closePanel}
-          >
-            <XIcon />
-          </button>
+          {!standalone && (
+            <button
+              type="button"
+              className="mx-icon-btn"
+              aria-label="关闭"
+              data-tip="关闭"
+              data-tip-pos="below"
+              onClick={actions.closePanel}
+            >
+              <XIcon />
+            </button>
+          )}
         </div>
       </div>
       {renaming && task !== undefined && (
@@ -404,65 +404,30 @@ export function ThreadPanel(props: {
       <div className="mx-scroll-wrap">
         <div className="mx-scroll" key={`scroll-${props.room.id}-${root.seq}`} ref={scrollRef}>
           <div className="mx-scroll-inner">
-            {origin !== undefined ? (
-              <MessageItem
-                space={space}
-                environmentId={props.environmentId}
-                providers={props.providers}
-                sessions={props.sessions}
-                message={origin}
-                now={now}
-                userName={props.userName}
-                actions={actions}
-                inThread
-                onExpandBody={pauseFollowing}
-                onOpenThread={(seq) => actions.openThread(props.room.id, seq)}
-              />
-            ) : (
-              <MessageItem
-                space={space}
-                environmentId={props.environmentId}
-                providers={props.providers}
-                sessions={props.sessions}
-                message={root}
-                now={now}
-                userName={props.userName}
-                actions={actions}
-                inThread
-                rootTask={task}
-                onExpandBody={pauseFollowing}
-                onOpenThread={() => {}}
-              />
-            )}
-            {(live ||
-              replies.length > 0 ||
-              (origin !== undefined && root.kind === "dispatch" && root.task !== undefined)) && (
+            <MessageItem
+              space={space}
+              environmentId={props.environmentId}
+              providers={props.providers}
+              sessions={props.sessions}
+              message={root}
+              now={now}
+              userName={props.userName}
+              actions={actions}
+              inThread
+              rootTask={task}
+              onExpandBody={pauseFollowing}
+              onOpenThread={() => {}}
+            />
+            {(live || replies.length > 0) && (
               <div className="mx-new">
                 <span>新消息</span>
               </div>
             )}
-            {origin !== undefined && root.kind === "dispatch" && root.task !== undefined && (
-              <MessageItem
-                space={space}
-                environmentId={props.environmentId}
-                providers={props.providers}
-                sessions={props.sessions}
-                message={root}
-                now={now}
-                userName={props.userName}
-                actions={actions}
-                inThread
-                rootTask={task}
-                onExpandBody={pauseFollowing}
-                onOpenThread={() => {}}
-              />
+            {replies.length === 0 && (
+              <div className="mx-empty">
+                <span>{live ? `${name} 正在做` : "还没有回复"}</span>
+              </div>
             )}
-            {replies.length === 0 &&
-              !(origin !== undefined && root.kind === "dispatch" && root.task !== undefined) && (
-                <div className="mx-empty">
-                  <span>{live ? `${name} 正在做` : "还没有回复"}</span>
-                </div>
-              )}
             <LoadEarlierMessages hiddenCount={hiddenCount} step={loadStep} onLoad={loadEarlier} />
             {visibleReplies.map((reply) => (
               <MessageItem
