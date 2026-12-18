@@ -358,6 +358,7 @@ export interface MxActions {
       readonly notice?: string | null;
     },
   ) => void;
+  clearChannelHistory?: (roomId: string) => void;
   deleteChannel?: (roomId: string) => void;
   stopTurn?: (roomId: string, seq: number) => void;
   steerTurn?: (roomId: string, seq: number) => void;

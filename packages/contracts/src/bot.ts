@@ -100,6 +100,24 @@ export const BotAvatarEyes = Schema.Literals([
 ]);
 export type BotAvatarEyes = typeof BotAvatarEyes.Type;
 
+export const BotMemoryTidySchedule = Schema.Literals(["threshold", "daily", "weekly", "off"]);
+export type BotMemoryTidySchedule = typeof BotMemoryTidySchedule.Type;
+
+export const BotMemoryTidyOutcome = Schema.Literals(["updated", "noop", "rejected", "failed"]);
+export type BotMemoryTidyOutcome = typeof BotMemoryTidyOutcome.Type;
+
+export const BotMemoryTidyStatus = Schema.Struct({
+  lastTidiedAt: Schema.optionalKey(Schema.Number),
+  runCount: Schema.Number,
+  lastOutcome: Schema.optionalKey(BotMemoryTidyOutcome),
+  lastArchivedCount: Schema.optionalKey(Schema.Number),
+  lastTrigger: Schema.optionalKey(Schema.Literals(["schedule", "manual"])),
+  lastModel: Schema.optionalKey(Schema.String),
+  lastMessage: Schema.optionalKey(Schema.String),
+  lastErrorAt: Schema.optionalKey(Schema.Number),
+});
+export type BotMemoryTidyStatus = typeof BotMemoryTidyStatus.Type;
+
 export const BotAssistant = Schema.Struct({
   id: BotAssistantId,
   name: TrimmedNonEmptyString,
@@ -128,6 +146,10 @@ export const BotAssistant = Schema.Struct({
   memoryEnabled: Schema.optionalKey(Schema.Boolean),
   /** Optional model override for this assistant's cross-session memory tidy task; null/omitted follows the background model. */
   memoryTidyModel: Schema.optionalKey(Schema.NullOr(BotModelSelection)),
+  /** Optional schedule mode for automatic memory tidy (`threshold` by default). */
+  memoryTidySchedule: Schema.optionalKey(BotMemoryTidySchedule),
+  /** Optional fact-count threshold for automatic memory tidy (default 60, clamped 5..200). */
+  memoryTidyThreshold: Schema.optionalKey(Schema.Number),
   canDispatch: Schema.Boolean,
   /** Empty means a folder of its own under the T3 home. */
   workspaceRoot: Schema.String,
@@ -666,6 +688,8 @@ export const BotSnapshot = Schema.Struct({
   memoryHistory: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.Array(BotMemoryHistoryEntry)),
   ),
+  /** Per-assistant memory tidy run status (last run time, run count, outcome, model, reason). */
+  memoryTidyStatus: Schema.optionalKey(Schema.Record(Schema.String, BotMemoryTidyStatus)),
   /** Per-channel curated Markdown documents stored under `bot/docs/<channelId>/`. */
   docs: Schema.optionalKey(Schema.Array(BotChannelDoc)),
   /** Self-built Feishu / Lark bot connection state (legacy summary; see `feishuByAssistant`). */
@@ -768,6 +792,10 @@ export const BotCommand = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("deleteChannel"),
+    channelId: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("clearChannelHistory"),
     channelId: Schema.String,
   }),
   Schema.Struct({ type: Schema.Literal("openDm"), assistantId: BotAssistantId }),

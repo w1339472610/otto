@@ -1480,7 +1480,15 @@ it("vertically aligns mention pills with surrounding message text", async () => 
   }
 });
 
-it("highlights @我 inline inside assistant markdown replies and marks the bubble", async () => {
+it("highlights @我 inline inside assistant markdown replies without tinting the bubble", async () => {
+  const normalMessage: MxMessage = {
+    seq: 21,
+    roomId: room.id,
+    by: assistant.id,
+    at: 2_000,
+    text: "普通回复消息。",
+    kind: "text",
+  };
   const alertMessage: MxMessage = {
     seq: 22,
     roomId: room.id,
@@ -1493,8 +1501,17 @@ it("highlights @我 inline inside assistant markdown replies and marks the bubbl
 
   await using screen = await render(
     <div className="mx-root" style={{ width: 680 }}>
+      <style>{appStyles}</style>
       <MessageItem
-        space={{ ...space, messages: [alertMessage] }}
+        space={{ ...space, messages: [normalMessage, alertMessage] }}
+        message={normalMessage}
+        now={3_000}
+        userName="你"
+        actions={makeActions()}
+        onOpenThread={vi.fn()}
+      />
+      <MessageItem
+        space={{ ...space, messages: [normalMessage, alertMessage] }}
         message={alertMessage}
         now={3_000}
         userName="你"
@@ -1505,10 +1522,18 @@ it("highlights @我 inline inside assistant markdown replies and marks the bubbl
     { router: false },
   );
 
-  const msgEl = screen.container.querySelector(".mx-msg");
-  const bubbleEl = screen.container.querySelector(".mx-bubble");
+  const normalBubble = screen.container.querySelector<HTMLElement>(
+    '[data-chat-msg="21"] .mx-bubble',
+  );
+  const msgEl = screen.container.querySelector<HTMLElement>('[data-chat-msg="22"]');
+  const bubbleEl = screen.container.querySelector<HTMLElement>('[data-chat-msg="22"] .mx-bubble');
   expect(msgEl?.hasAttribute("data-mention-me")).toBe(true);
   expect(bubbleEl?.hasAttribute("data-mention-me")).toBe(true);
+
+  const normalStyle = getComputedStyle(normalBubble!);
+  const mentionStyle = getComputedStyle(bubbleEl!);
+  expect(mentionStyle.backgroundColor).toBe(normalStyle.backgroundColor);
+  expect(mentionStyle.borderLeftWidth).toBe("0px");
 
   const userPills = screen.container.querySelectorAll('.mx-mention[data-kind="user"]');
   expect(userPills).toHaveLength(1);

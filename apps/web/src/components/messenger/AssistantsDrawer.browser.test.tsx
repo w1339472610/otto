@@ -178,7 +178,7 @@ it("toggles assistant memory, triggers manual tidy, and toggles proactive auto-t
   );
 
   // Switch to History tab and trigger Undo
-  await userEvent.click(screen.getByRole("button", { name: /变更历史/ }));
+  await userEvent.click(screen.getByRole("tab", { name: /变更历史/ }));
   const undoButton = screen.getByRole("button", { name: "撤销" });
   await userEvent.click(undoButton);
   expect(commands.at(-1)).toEqual({
@@ -296,7 +296,7 @@ it("renders as a full-screen mobile drawer with back navigation and assistant cr
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
-it("places memory item actions below text and keeps memory subpage overflow-free on desktop and mobile", async () => {
+it("reveals memory actions on hover and focus and supports keyboard tab navigation at both widths", async () => {
   const botSpace: BotSpaceConnection = {
     snapshot: makeSnapshot(),
     error: null,
@@ -323,22 +323,33 @@ it("places memory item actions below text and keeps memory subpage overflow-free
 
     await userEvent.click(screen.getByRole("button", { name: /长期记忆/ }));
 
-    const cardsTab = screen.getByRole("button", { name: /记忆条目/ });
-    const rawTab = screen.getByRole("button", { name: "Markdown 原文" });
-    const historyTab = screen.getByRole("button", { name: /变更历史/ });
-    await expect.element(cardsTab).toHaveAttribute("data-on", "true");
-    await expect.element(rawTab).toHaveAttribute("data-on", "false");
-    await expect.element(historyTab).toHaveAttribute("data-on", "false");
+    const cardsTab = screen.getByRole("tab", { name: /记忆条目/ });
+    const rawTab = screen.getByRole("tab", { name: "Markdown 原文" });
+    const historyTab = screen.getByRole("tab", { name: /变更历史/ });
+    await expect.element(cardsTab).toHaveAttribute("aria-selected", "true");
 
-    const factText = screen.getByText("优先走 `vp test run` 验证").element();
-    const editBtn = screen.getByRole("button", { name: "编辑第 1 条" }).element();
-    expect(editBtn.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-      factText.getBoundingClientRect().bottom - 1,
-    );
+    const factText = screen.getByText("优先走 `vp test run` 验证");
+    const edit = screen.getByRole("button", { name: "编辑第 1 条" });
+    const remove = screen.getByRole("button", { name: "删除第 1 条" });
+    await userEvent.hover(cardsTab);
+    await expect.element(edit).toHaveStyle({ pointerEvents: "none" });
+    await userEvent.hover(factText);
+    await expect.element(edit).toHaveStyle({ pointerEvents: "auto" });
+    await userEvent.click(edit);
+    await expect.element(screen.getByRole("textbox", { name: "编辑第 1 条" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.hover(cardsTab);
+    (remove.element() as HTMLButtonElement).focus();
+    await expect.element(remove).toHaveStyle({ pointerEvents: "auto" });
 
+    await userEvent.click(cardsTab);
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(rawTab).toHaveFocus();
+    await expect.element(rawTab).toHaveAttribute("aria-selected", "true");
+    await expect.element(screen.getByRole("tabpanel", { name: "Markdown 原文" })).toBeVisible();
     await userEvent.click(historyTab);
-    await expect.element(historyTab).toHaveAttribute("data-on", "true");
-    await expect.element(cardsTab).toHaveAttribute("data-on", "false");
+    await expect.element(historyTab).toHaveAttribute("aria-selected", "true");
+    await expect.element(cardsTab).toHaveAttribute("aria-selected", "false");
 
     const historySummary = screen
       .getByText("自动整理（经验 1 · 背景 0 · 记录 0 · 归档 2 条）")
@@ -389,6 +400,51 @@ it("notifies onCreatedAssistant with the new assistant id after saving a new ass
   if (saved?.type === "saveAssistant") {
     expect(onCreatedAssistant).toHaveBeenCalledExactlyOnceWith(saved.assistant.id);
   }
+});
+
+it("keeps the badge until deletion succeeds and the assistant finishes leaving", async () => {
+  await page.viewport(1280, 820);
+  const snapshot = makeSnapshot();
+  const result = Promise.withResolvers<string | null>();
+  const command = vi
+    .fn<BotSpaceConnection["command"]>()
+    .mockResolvedValueOnce("offline")
+    .mockReturnValue(result.promise);
+  const drawer = (current: BotSnapshot) => (
+    <div className="mx-root" style={{ height: 780 }}>
+      <style>{appStyles}</style>
+      <AssistantsDrawer
+        space={SPACE}
+        botSpace={{ snapshot: current, error: null, command }}
+        providers={[]}
+        activeAssistantId="lead"
+        onLeaveCreate={vi.fn()}
+        onClose={vi.fn()}
+      />
+    </div>
+  );
+  await using screen = await render(drawer(snapshot), { locale: "zh" });
+  const remove = screen.getByRole("button", { name: "删除", exact: true });
+  const confirm = screen.getByRole("button", { name: "确认离职" });
+  await userEvent.click(remove);
+  await userEvent.click(screen.getByRole("button", { name: "留下来" }));
+  expect(command).not.toHaveBeenCalled();
+  await userEvent.click(remove);
+  await userEvent.click(confirm);
+  await expect.element(remove).toBeVisible();
+  await userEvent.click(remove);
+  await userEvent.click(confirm);
+  expect(command).toHaveBeenLastCalledWith({ type: "deleteAssistant", id: "lead" });
+  await screen.rerender(drawer({ ...snapshot, assistants: [] }));
+  await expect.element(screen.getByText("正在删除…")).toBeVisible();
+  await expect.element(screen.getByText("MIRA · LEAD")).toBeVisible();
+  result.resolve(null);
+  await expect.element(screen.getByRole("status")).toHaveTextContent("回头见！");
+  const panel = screen.getByRole("complementary", { name: "助手设置" }).element();
+  const rig = panel.querySelector(".mx-botset-key-rig");
+  expect(rig?.querySelector(".mx-botset-box")).not.toBeNull();
+  for (const animation of rig?.getAnimations() ?? []) animation.finish();
+  await expect.element(screen.getByText("助手 0")).toBeVisible();
 });
 
 it("renders the anodized aluminum keychain badge, cycles runtime mode, and switches three curved tabs", async () => {
@@ -763,5 +819,145 @@ it("configures independent Feishu bots per assistant without cross-assistant blo
   expect(commands.at(-1)).toEqual({
     type: "feishuDisconnect",
     assistantId: "lead",
+  });
+});
+
+it("shows clear chat history button in assistant settings with confirmation and clears the DM channel", async () => {
+  const commands: BotCommand[] = [];
+  const snapshot: BotSnapshot = {
+    ...makeSnapshot(),
+    channels: [
+      {
+        id: "dm-lead",
+        name: "Mira Bot",
+        kind: "dm",
+        assistantId: "lead",
+        createdAt: "2026-12-13T00:00:00.000Z" as BotSnapshot["channels"][number]["createdAt"],
+      },
+    ],
+  };
+
+  const botSpace: BotSpaceConnection = {
+    snapshot,
+    error: null,
+    command: async (input) => {
+      commands.push(input);
+      return null;
+    },
+  };
+
+  await using screen = await render(
+    <AssistantsDrawer
+      space={SPACE}
+      botSpace={botSpace}
+      providers={[]}
+      activeAssistantId="lead"
+      onLeaveCreate={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "清空聊天记录" }));
+  const dialog = screen.getByRole("dialog", { name: "清空与「Mira Bot」的聊天记录" });
+  await expect.element(dialog).toBeVisible();
+  await userEvent.click(dialog.getByRole("button", { name: "清空聊天记录" }));
+
+  expect(commands).toContainEqual({
+    type: "clearChannelHistory",
+    channelId: "dm-lead",
+  });
+});
+
+it("sorts memory facts newest-first, prepends quick-add items, and configures tidy schedule and threshold", async () => {
+  await page.viewport(1400, 900);
+  const commands: Array<BotCommand> = [];
+  const baseSnap = makeSnapshot();
+  const snapshot: BotSnapshot = {
+    ...baseSnap,
+    notes: {
+      lead: [
+        "# Memory",
+        "",
+        "One line per fact, newest first.",
+        "",
+        "- 2026-12-01 Fact: 较早的事实",
+        "- 2026-12-15 Lesson: 最新的经验",
+        "- 2026-12-08 Rule: 中间的规矩",
+      ].join("\n"),
+    },
+    memoryTidyStatus: {
+      lead: {
+        runCount: 2,
+        lastTidiedAt: Date.UTC(2026, 11, 18, 2, 30, 0),
+        lastOutcome: "noop",
+        lastArchivedCount: 0,
+        lastTrigger: "schedule",
+        lastModel: "codex · glm-flash",
+        lastMessage: "无需删减",
+      },
+    },
+  };
+
+  const botSpace: BotSpaceConnection = {
+    snapshot,
+    error: null,
+    command: async (input) => {
+      commands.push(input);
+      return null;
+    },
+  };
+
+  await using screen = await render(
+    <AssistantsDrawer
+      space={SPACE}
+      botSpace={botSpace}
+      providers={[CODEX_PROVIDER]}
+      activeAssistantId="lead"
+      onLeaveCreate={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: /长期记忆/ }));
+
+  // Tidy status summary is visible without opening settings
+  await expect.element(screen.getByText(/已整理 2 次/)).toBeVisible();
+  await expect.element(screen.getByText(/无需删减/)).toBeVisible();
+
+  // Facts are displayed newest-first by date
+  const renderedTexts = Array.from(document.querySelectorAll(".mx-mem-fact-text")).map(
+    (node) => node.textContent,
+  );
+  expect(renderedTexts).toEqual(["最新的经验", "中间的规矩", "较早的事实"]);
+
+  // Quick-add prepends to the top of the serialized file
+  const quickInput = screen.getByPlaceholder("快速添加一条偏好、规矩或避坑经验…");
+  await userEvent.fill(quickInput, "刚加的新偏好");
+  await userEvent.click(screen.getByRole("button", { name: "添加" }));
+  const saveNotesCmd = commands.at(-1) as Extract<BotCommand, { type: "saveNotes" }>;
+  expect(saveNotesCmd.type).toBe("saveNotes");
+  const lines = saveNotesCmd.raw.split("\n").filter((line) => line.startsWith("- "));
+  expect(lines[0]).toContain("刚加的新偏好");
+
+  // Open collapsible tidy settings and change schedule + threshold
+  await userEvent.click(screen.getByRole("button", { name: "整理设置" }));
+  const scheduleSelect = screen.getByRole("combobox", { name: "自动整理周期" });
+  await userEvent.selectOptions(scheduleSelect, "daily");
+  expect(commands.at(-1)).toEqual({
+    type: "saveAssistant",
+    assistant: expect.objectContaining({
+      id: "lead",
+      memoryTidySchedule: "daily",
+    }),
+  });
+
+  const thresholdSelect = screen.getByRole("combobox", { name: "触发条目阈值" });
+  await userEvent.selectOptions(thresholdSelect, "40");
+  expect(commands.at(-1)).toEqual({
+    type: "saveAssistant",
+    assistant: expect.objectContaining({
+      id: "lead",
+      memoryTidyThreshold: 40,
+    }),
   });
 });

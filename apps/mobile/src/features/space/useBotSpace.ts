@@ -82,7 +82,17 @@ export function useBotSpace(requestedEnvironmentId?: EnvironmentId | null): Mobi
   const command = async (input: BotCommand): Promise<string | null> => {
     if (environmentId === null) return gt`Not connected to an Trima server.`;
     const result = await runCommand({ environmentId, input });
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
+      if (input.type === "clearChannelHistory" || input.type === "deleteChannel") {
+        setEarlierByChannel((previous) => {
+          if (!(input.channelId in previous)) return previous;
+          const next = { ...previous };
+          delete next[input.channelId];
+          return next;
+        });
+      }
+      return null;
+    }
     const failure = squashAtomCommandFailure(result);
     return failure instanceof Error ? failure.message : gt`Action failed. Try again.`;
   };

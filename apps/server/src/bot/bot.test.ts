@@ -1050,6 +1050,7 @@ function makeBotTestLayer(
   const projects = new Map<string, Project>(
     (overrides.initialProjects ?? []).map((project) => [project.workspaceRoot, project]),
   );
+  const launchedThreadIds = new Set<string>();
   const dispatch = overrides.dispatch ?? (() => Effect.succeed({ sequence: 0, storedEvents: [] }));
   return botLayer.pipe(
     Layer.provideMerge(
@@ -1109,6 +1110,7 @@ function makeBotTestLayer(
           }) =>
             Effect.gen(function* () {
               if (threadId === undefined) throw new Error("Bot launches must provide a thread ID");
+              launchedThreadIds.add(String(threadId));
               overrides.onLaunch?.({
                 threadId,
                 projectId,
@@ -1133,11 +1135,13 @@ function makeBotTestLayer(
         Layer.mock(ThreadManagementService)({
           dispatch,
           getThreadEventSequence: () => Effect.succeed(0),
-          getThreadShell: () =>
-            Effect.succeed({
-              modelSelection,
-              deletedAt: null,
-            } as Effect.Success<ReturnType<ThreadManagementServiceShape["getThreadShell"]>>),
+          getThreadShell: (threadId) =>
+            launchedThreadIds.has(String(threadId))
+              ? Effect.succeed({
+                  modelSelection,
+                  deletedAt: null,
+                } as Effect.Success<ReturnType<ThreadManagementServiceShape["getThreadShell"]>>)
+              : Effect.succeed(null),
           getThreadRecords:
             overrides.getThreadRecords ??
             (() => Effect.succeed({ turnItems: [] } as unknown as OrchestrationV2ThreadProjection)),
@@ -2951,6 +2955,121 @@ it.effect(
         bot.command({ type: "deleteChannel", channelId: dmChannel.id }),
       );
       expect(exitDm._tag).toBe("Failure");
+    }).pipe(Effect.provide(Layer.merge(makeBotTestLayer(events), NodeServices.layer)));
+  },
+);
+
+it.effect(
+  "clearChannelHistory clears messages and resets bindings while preserving the previous T3 thread and starting a fresh session on the next message",
+  () => {
+    const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+    return Effect.gen(function* () {
+      const bot = yield* Bot;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig;
+      const threads = yield* ThreadManagementService;
+
+      const withDm = yield* bot.command({ type: "openDm", assistantId: "lead" });
+      const dmChannel = withDm.channels.find(
+        (candidate) => candidate.kind === "dm" && candidate.assistantId === "lead",
+      )!;
+
+      // Also post a message in general so we can verify other channels are untouched.
+      yield* bot.command({
+        type: "postMessage",
+        channelId: "general",
+        text: "大厅保留消息",
+      });
+
+      // Post a message in DM to create a binding and start a turn.
+      yield* bot.command({
+        type: "postMessage",
+        channelId: dmChannel.id,
+        text: "第一段对话",
+      });
+      const mdDir = path.join(config.baseDir, "bot", "rooms", dmChannel.id, "md");
+      expect(yield* fs.exists(mdDir)).toBe(true);
+
+      // Cannot clear while a turn is running in this channel.
+      const exitBusy = yield* Effect.exit(
+        bot.command({ type: "clearChannelHistory", channelId: dmChannel.id }),
+      );
+      expect(exitBusy._tag).toBe("Failure");
+      if (exitBusy._tag === "Failure") {
+        expect(String(exitBusy.cause)).toContain("请先停止当前任务");
+      }
+
+      // Complete the running turn.
+      const runningSnap = yield* bot.snapshot;
+      const cardMsg = runningSnap.messages.find(
+        (m) => m.channelId === dmChannel.id && m.card !== undefined,
+      )!;
+      const oldBinding = runningSnap.bindings.find(
+        (b) => b.channelId === dmChannel.id && b.assistantId === "lead",
+      )!;
+      const oldThreadId = ThreadId.make(oldBinding.threadId);
+      const completedRun = makeBotRun(oldThreadId, MessageId.make("clear-run-1"), "completed");
+      yield* Queue.offer(events.get(oldThreadId)!, {
+        sequence: 1,
+        commandId: null,
+        event: {
+          id: EventId.make("evt-clear-1"),
+          occurredAt: DateTime.makeUnsafe("2026-04-12T10:00:00.000Z"),
+          threadId: oldThreadId,
+          type: "run.updated",
+          payload: completedRun,
+        },
+      });
+      yield* Stream.runHead(
+        Stream.merge(Stream.fromEffect(bot.snapshot), bot.streamChanges).pipe(
+          Stream.filter(
+            (snap) =>
+              snap.messages.find((m) => m.channelId === dmChannel.id && m.seq === cardMsg.seq)?.card
+                ?.state === "done",
+          ),
+        ),
+      );
+      yield* Effect.yieldNow;
+
+      // Clear DM chat history.
+      const afterClear = yield* bot.command({
+        type: "clearChannelHistory",
+        channelId: dmChannel.id,
+      });
+      // Channel itself remains, readSeq/stoppedThroughSeq reset, messages & bindings cleared.
+      const clearedChannel = afterClear.channels.find((c) => c.id === dmChannel.id);
+      expect(clearedChannel).toBeDefined();
+      expect(clearedChannel?.readSeq).toBeUndefined();
+      expect(clearedChannel?.stoppedThroughSeq).toBeUndefined();
+      expect(afterClear.messages.some((m) => m.channelId === dmChannel.id)).toBe(false);
+      expect(afterClear.bindings.some((b) => b.channelId === dmChannel.id)).toBe(false);
+      // Other channels are unaffected.
+      expect(
+        afterClear.messages.some((m) => m.channelId === "general" && m.text === "大厅保留消息"),
+      ).toBe(true);
+      // Local markdown archive is preserved.
+      expect(yield* fs.exists(mdDir)).toBe(true);
+      // Previous T3 thread is preserved (NOT deleted).
+      const oldShell = yield* threads.getThreadShell(oldThreadId);
+      expect(oldShell).not.toBeNull();
+      expect(oldShell?.deletedAt).toBeNull();
+
+      // Next message starts a brand-new T3 thread and restarts seq from 1.
+      const afterNewMessage = yield* bot.command({
+        type: "postMessage",
+        channelId: dmChannel.id,
+        text: "新会话第一句",
+      });
+      const newBinding = afterNewMessage.bindings.find(
+        (b) => b.channelId === dmChannel.id && b.assistantId === "lead",
+      )!;
+      expect(newBinding).toBeDefined();
+      expect(newBinding.threadId).not.toBe(oldBinding.threadId);
+      const firstNewMsg = afterNewMessage.messages.find(
+        (m) => m.channelId === dmChannel.id && m.text === "新会话第一句",
+      );
+      expect(firstNewMsg?.seq).toBe(1);
     }).pipe(Effect.provide(Layer.merge(makeBotTestLayer(events), NodeServices.layer)));
   },
 );

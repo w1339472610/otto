@@ -50,6 +50,7 @@ import {
   type MxSpace,
 } from "./messengerModel";
 import {
+  clearMarkUnreadRoom,
   clearMarkUnreadTopic,
   getLoadedAt,
   setLastBotReturn,
@@ -401,21 +402,29 @@ export function MessengerPage(props: {
     reportSessionPresent?.(sessionPresent);
     return () => reportSessionPresent?.(false);
   }, [reportSessionPresent, sessionPresent]);
-  const drawerFraction =
-    !showingSession && panel === "settings" ? 0.38 : narrowDrawerLayout ? 0.44 : 0.46;
-  const availableWidth = deskWidth ?? Infinity;
-  const standaloneTopic = panel === "thread" && root !== undefined && search.solo === "1";
+  const hasThread = panel === "thread" && root !== undefined;
+  const standaloneTopic = hasThread && search.solo === "1";
   const showingTopic = (panel === "thread" || panel === "chain") && !showingSession;
+  const availableWidth = deskWidth ?? Infinity;
   const topicFillsConversation =
     showingTopic && availableWidth < DRAWER_WIDTH_MIN + MAIN_CONVERSATION_MIN_WIDTH;
+  const sessionFillsTopic =
+    !sidebarIsMobile &&
+    hasThread &&
+    showingSession &&
+    availableWidth < DRAWER_WIDTH_MIN + MAIN_CONVERSATION_MIN_WIDTH;
+  const topicSessionSplit = hasThread && showingSession && !sidebarIsMobile && !sessionFillsTopic;
+  const drawerFraction =
+    !showingSession && panel === "settings" ? 0.38 : narrowDrawerLayout ? 0.44 : 0.46;
+  const splitDrawer = showingTopic || topicSessionSplit;
   const proportionalWidth = Math.floor(availableWidth * drawerFraction);
   const defaultWidth = Math.min(narrowDrawerLayout ? 420 : DRAWER_WIDTH_DEFAULT, proportionalWidth);
-  const minWidth = showingTopic ? DRAWER_WIDTH_MIN : Math.min(DRAWER_WIDTH_MIN, defaultWidth);
+  const minWidth = splitDrawer ? DRAWER_WIDTH_MIN : Math.min(DRAWER_WIDTH_MIN, defaultWidth);
   const maxWidth = Math.max(
     minWidth,
     Math.min(
       DRAWER_WIDTH_MAX,
-      showingTopic ? availableWidth - MAIN_CONVERSATION_MIN_WIDTH : proportionalWidth,
+      splitDrawer ? availableWidth - MAIN_CONVERSATION_MIN_WIDTH : proportionalWidth,
     ),
   );
   const {
@@ -1195,6 +1204,27 @@ export function MessengerPage(props: {
           else flash(successText);
         });
     },
+    clearChannelHistory(roomId) {
+      if (isMock) {
+        updateMockSpace((current) => ({
+          ...current,
+          messages: current.messages.filter((message) => message.roomId !== roomId),
+        }));
+        clearMarkUnreadRoom(roomId);
+        flash("已清空聊天记录，下次发消息将开启新会话");
+        if (activeRoomId === roomId) go({ channel: roomId });
+        return;
+      }
+      void botSpace.command({ type: "clearChannelHistory", channelId: roomId }).then((err) => {
+        if (err !== null) {
+          flash(err);
+          return;
+        }
+        clearMarkUnreadRoom(roomId);
+        flash("已清空聊天记录，下次发消息将开启新会话");
+        if (activeRoomId === roomId) go({ channel: roomId });
+      });
+    },
     deleteChannel(roomId) {
       const targetTitle = space?.rooms.find((candidate) => candidate.id === roomId)?.title;
       if (isMock) {
@@ -1322,10 +1352,12 @@ export function MessengerPage(props: {
   if (room === undefined) return null;
 
   const hasDrawer = showingSession || panel !== "none";
-  const resizableDrawer = !sidebarIsMobile && !showingSession && hasDrawer && deskWidth !== null;
+  const resizableDrawer =
+    !sidebarIsMobile && (!showingSession || topicSessionSplit) && hasDrawer && deskWidth !== null;
   const expandedDrawer =
     hasDrawer &&
     (sidebarIsMobile ||
+      sessionFillsTopic ||
       (!showingSession && (drawerExpanded || topicFillsConversation || standaloneTopic)));
 
   return (
@@ -1346,6 +1378,7 @@ export function MessengerPage(props: {
               data-with-drawer={hasDrawer || undefined}
               data-drawer-resizable={resizableDrawer || undefined}
               data-drawer-expanded={expandedDrawer ? "true" : undefined}
+              data-topic-session={topicSessionSplit ? "true" : undefined}
               style={{ [RESIZABLE_WIDTH_PROPERTY]: `${drawerWidth}px` } as CSSProperties}
             >
               <MessengerConversation
@@ -1435,7 +1468,33 @@ export function MessengerPage(props: {
                 }}
                 demo={isMock}
               />
-              {showingSession ? (
+              {hasThread && !sessionFillsTopic && (
+                <ThreadPanel
+                  key={`${room.id}:${root.seq}`}
+                  space={space}
+                  room={room}
+                  environmentId={environmentId}
+                  providers={providers}
+                  sessions={mentionSessions}
+                  root={root}
+                  now={now}
+                  userName="你"
+                  actions={actions}
+                  expanded={expandedDrawer || topicSessionSplit}
+                  standalone={standaloneTopic}
+                  onRestoreDraftRef={(restore) => {
+                    threadRestoreDraftRef.current = restore;
+                  }}
+                  {...(topicFillsConversation ||
+                  sidebarIsMobile ||
+                  standaloneTopic ||
+                  showingSession
+                    ? {}
+                    : { onToggleExpand: () => setDrawerExpanded((value) => !value) })}
+                  demo={isMock}
+                />
+              )}
+              {showingSession && (
                 <SessionDrawer
                   environmentId={environmentId}
                   room={
@@ -1447,7 +1506,7 @@ export function MessengerPage(props: {
                   threadId={activeSessionThreadId}
                   title={sessionTarget?.kind === "thread" ? sessionTarget.title : undefined}
                   subtitle={sessionTarget?.kind === "thread" ? sessionTarget.subtitle : undefined}
-                  canBack={panel === "thread" && root !== undefined}
+                  canBack={hasThread && !topicSessionSplit}
                   onBack={() => setSessionTarget(null)}
                   onPopOut={() => {
                     setLastBotReturn({
@@ -1461,34 +1520,9 @@ export function MessengerPage(props: {
                   }}
                   onClose={() => {
                     setSessionTarget(null);
-                    if (panel !== "none") actions.closePanel();
+                    if (panel !== "none" && !hasThread) actions.closePanel();
                   }}
                 />
-              ) : (
-                panel === "thread" &&
-                root !== undefined && (
-                  <ThreadPanel
-                    key={`${room.id}:${root.seq}`}
-                    space={space}
-                    room={room}
-                    environmentId={environmentId}
-                    providers={providers}
-                    sessions={mentionSessions}
-                    root={root}
-                    now={now}
-                    userName="你"
-                    actions={actions}
-                    expanded={expandedDrawer}
-                    standalone={standaloneTopic}
-                    onRestoreDraftRef={(restore) => {
-                      threadRestoreDraftRef.current = restore;
-                    }}
-                    {...(topicFillsConversation || sidebarIsMobile || standaloneTopic
-                      ? {}
-                      : { onToggleExpand: () => setDrawerExpanded((value) => !value) })}
-                    demo={isMock}
-                  />
-                )
               )}
               {!showingSession && panel === "chain" && chainRoot !== undefined && (
                 <QuoteChainPanel
@@ -1580,6 +1614,7 @@ export function MessengerPage(props: {
                       actions.updateChannelMembers?.(roomId, memberIds)
                     }
                     onUpdateChannel={(roomId, patch) => actions.updateChannel?.(roomId, patch)}
+                    onClearHistory={(roomId) => actions.clearChannelHistory?.(roomId)}
                     onDeleteChannel={(roomId) => actions.deleteChannel?.(roomId)}
                     onClose={actions.closePanel}
                   />
@@ -1605,6 +1640,7 @@ export function MessengerPage(props: {
                       setSettingsInitialRoutineId(null);
                       go({ channel: `dm-${assistantId}` });
                     }}
+                    onClearHistory={(roomId) => actions.clearChannelHistory?.(roomId)}
                     onClose={() => {
                       setSettingsAssistantId(null);
                       setSettingsInitialRoutineId(null);

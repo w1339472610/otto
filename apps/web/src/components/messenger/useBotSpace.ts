@@ -52,9 +52,21 @@ function mergeSnapshotWithEarlier(
   const entries = Object.entries(earlierByKey).filter(([key]) => key.startsWith(prefix));
   if (entries.length === 0) return snapshot;
 
+  const activeChannels = new Set<string>();
+  for (const msg of snapshot.messages) {
+    activeChannels.add(msg.channelId);
+  }
+  if (snapshot.olderMessageCounts !== undefined) {
+    for (const [channelId, count] of Object.entries(snapshot.olderMessageCounts)) {
+      if (count > 0) activeChannels.add(channelId);
+    }
+  }
+  const activeEntries = entries.filter(([key]) => activeChannels.has(key.slice(prefix.length)));
+  if (activeEntries.length === 0) return snapshot;
+
   const seen = new Set<string>();
   const merged: BotMessage[] = [];
-  for (const [, entry] of entries) {
+  for (const [, entry] of activeEntries) {
     for (const msg of entry.messages) {
       const id = `${msg.channelId}:${msg.seq}`;
       if (seen.has(id)) continue;
@@ -71,7 +83,7 @@ function mergeSnapshotWithEarlier(
   merged.sort((a, b) => a.seq - b.seq);
 
   const nextCounts: Record<string, number> = { ...snapshot.olderMessageCounts };
-  for (const [key, entry] of entries) {
+  for (const [key, entry] of activeEntries) {
     const channelId = key.slice(prefix.length);
     if (entry.remaining > 0) {
       nextCounts[channelId] = entry.remaining;
@@ -113,7 +125,18 @@ export function useBotSpace(enabled: boolean): BotSpaceConnection {
   const command = async (input: BotCommand): Promise<string | null> => {
     if (environmentId === null) return "还没连上服务，稍等一下再试。";
     const result = await run({ environmentId, input });
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
+      if (input.type === "clearChannelHistory" || input.type === "deleteChannel") {
+        const cacheKey = `${environmentId}:${input.channelId}`;
+        setEarlierByKey((prev) => {
+          if (!(cacheKey in prev)) return prev;
+          const next = { ...prev };
+          delete next[cacheKey];
+          return next;
+        });
+      }
+      return null;
+    }
     const failure = squashAtomCommandFailure(result);
     return failure instanceof Error ? failure.message : "没有改成，再试一次。";
   };

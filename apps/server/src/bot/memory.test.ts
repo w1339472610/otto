@@ -6,7 +6,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { expect } from "vite-plus/test";
 
-import { makeBotMemory } from "./memory.ts";
+import {
+  evaluateMemoryTidyNeed,
+  makeBotMemory,
+  parseBotMemoryFacts,
+  watermarkToTidyStatus,
+} from "./memory.ts";
 
 it.effect("normalizes legacy files on read: headings and Done bookkeeping dropped", () => {
   return Effect.scoped(
@@ -123,4 +128,79 @@ it.effect("ignores entries removed by the memory rewrite", () => {
       expect(history.map((entry) => entry.id)).toEqual(["history:new"]);
     }),
   ).pipe(Effect.provide(NodeServices.layer));
+});
+
+it("evaluates custom tidy schedule and threshold and converts watermarks to status", () => {
+  const raw = Array.from({ length: 25 }, (_, i) => `- 2026-12-01 Fact: item ${i + 1}`).join("\n");
+  const facts = parseBotMemoryFacts(raw);
+  const nowMs = Date.UTC(2026, 11, 18, 10, 0, 0);
+
+  expect(
+    evaluateMemoryTidyNeed({
+      memoryEnabled: true,
+      raw,
+      facts,
+      watermark: undefined,
+      nowMs,
+      schedule: "off",
+      threshold: 20,
+    }),
+  ).toEqual({ shouldTidy: false, reason: "schedule-off" });
+
+  expect(
+    evaluateMemoryTidyNeed({
+      memoryEnabled: true,
+      raw,
+      facts,
+      watermark: undefined,
+      nowMs,
+      schedule: "threshold",
+      threshold: 20,
+    }),
+  ).toEqual({ shouldTidy: true, reason: "over-target" });
+
+  expect(
+    evaluateMemoryTidyNeed({
+      memoryEnabled: true,
+      raw,
+      facts,
+      watermark: { lastTidiedAt: nowMs - 25 * 60 * 60 * 1000, lastHash: "old" },
+      nowMs,
+      schedule: "daily",
+      threshold: 60,
+    }),
+  ).toEqual({ shouldTidy: true, reason: "daily-due" });
+
+  expect(
+    evaluateMemoryTidyNeed({
+      memoryEnabled: true,
+      raw,
+      facts,
+      watermark: { lastTidiedAt: nowMs - 3 * 24 * 60 * 60 * 1000, lastHash: "old" },
+      nowMs,
+      schedule: "weekly",
+      threshold: 60,
+    }),
+  ).toEqual({ shouldTidy: false, reason: "below-threshold" });
+
+  expect(
+    watermarkToTidyStatus({
+      lastTidiedAt: nowMs,
+      lastHash: "abc",
+      runCount: 3,
+      lastOutcome: "noop",
+      lastArchivedCount: 0,
+      lastTrigger: "schedule",
+      lastModel: "codex · glm-flash",
+      lastMessage: "无需删减",
+    }),
+  ).toEqual({
+    runCount: 3,
+    lastTidiedAt: nowMs,
+    lastOutcome: "noop",
+    lastArchivedCount: 0,
+    lastTrigger: "schedule",
+    lastModel: "codex · glm-flash",
+    lastMessage: "无需删减",
+  });
 });

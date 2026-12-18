@@ -18,6 +18,7 @@ import {
   type BotHtmlRenderRef,
   type BotInboxItem,
   type BotMemoryHistoryEntry,
+  type BotMemoryTidyStatus,
   type BotMessage,
   type BotModelSelection,
   type BotProcessItem,
@@ -101,12 +102,14 @@ import {
   withClaimedAttachments,
 } from "./attachments.ts";
 import {
+  clampMemoryTidyThreshold,
   evaluateMemoryTidyNeed,
   formatMemoryForPrompt,
   makeBotMemory,
   memoryContentHash,
   memorySnapshotFacts,
   parseTidyOpsReply,
+  watermarkToTidyStatus,
 } from "./memory.ts";
 import {
   BOT_TASK_THREAD_PREFIX,
@@ -1423,19 +1426,27 @@ const make = Effect.gen(function* () {
   };
   const notesCache = new Map<string, string>();
   const memoryHistoryCache = new Map<string, ReadonlyArray<BotMemoryHistoryEntry>>();
+  const memoryTidyStatusCache = new Map<string, BotMemoryTidyStatus>();
   const liveFlushFiberRef = yield* Ref.make<Fiber.Fiber<void> | undefined>(undefined);
   const lastLiveAtRef = yield* Ref.make(0);
 
   const refreshNoteCache = Effect.fn("Bot.refreshNoteCache")(function* (assistantId: string) {
-    const [loaded, history] = yield* Effect.all([
+    const [loaded, history, tidyState] = yield* Effect.all([
       memory.read(assistantId),
       memory.readHistory(assistantId),
+      memory.readTidyState(),
     ]);
     notesCache.set(assistantId, loaded.raw);
     if (history.length > 0) {
       memoryHistoryCache.set(assistantId, history);
     } else {
       memoryHistoryCache.delete(assistantId);
+    }
+    const tidyStatus = watermarkToTidyStatus(tidyState.assistants[assistantId]);
+    if (tidyStatus !== null) {
+      memoryTidyStatusCache.set(assistantId, tidyStatus);
+    } else {
+      memoryTidyStatusCache.delete(assistantId);
     }
   });
 
@@ -1590,6 +1601,9 @@ const make = Effect.gen(function* () {
       notes: Object.fromEntries(notesCache),
       ...(memoryHistoryCache.size > 0
         ? { memoryHistory: Object.fromEntries(memoryHistoryCache) }
+        : {}),
+      ...(memoryTidyStatusCache.size > 0
+        ? { memoryTidyStatus: Object.fromEntries(memoryTidyStatusCache) }
         : {}),
       ...(docsCache.length > 0 ? { docs: [...docsCache] } : {}),
       ...(feishuBridge
@@ -2109,14 +2123,18 @@ const make = Effect.gen(function* () {
       thread === undefined
         ? `${BOT_THREAD_PREFIX}${channelId}:${assistant.id}`
         : `${BOT_THREAD_PREFIX}${channelId}:t${thread}:${assistant.id}`;
+    const existingDeterministic = yield* threads
+      .getThreadShell(ThreadId.make(deterministicThreadId))
+      .pipe(Effect.orElseSucceed(() => null));
+    const preferredThreadId = existingDeterministic === null ? deterministicThreadId : undefined;
     const launched = yield* launch({
       assistant,
       title,
-      threadId: deterministicThreadId,
+      threadId: preferredThreadId,
       prompt: undefined,
       botOrigin,
     }).pipe(
-      // A thread the person deleted keeps its id, so the replacement takes one of its own.
+      // A thread the person deleted or kept after clearing keeps its id, so the replacement takes one of its own.
       Effect.catch(() =>
         launch({ assistant, title, threadId: undefined, prompt: undefined, botOrigin }),
       ),
@@ -6445,6 +6463,12 @@ ${unseenTopicHistory}
       watermark: tidyState.assistants[assistantId],
       nowMs,
       force: trigger === "manual",
+      ...(assistant.memoryTidySchedule !== undefined
+        ? { schedule: assistant.memoryTidySchedule }
+        : {}),
+      ...(assistant.memoryTidyThreshold !== undefined
+        ? { threshold: assistant.memoryTidyThreshold }
+        : {}),
     });
     if (!decision.shouldTidy) return false;
 
@@ -6461,6 +6485,12 @@ ${unseenTopicHistory}
       );
       const effectiveAssistant: BotAssistant =
         backgroundModel !== null ? { ...assistant, modelSelection: backgroundModel } : assistant;
+      const runModelLabel =
+        effectiveAssistant.modelSelection !== null
+          ? `${effectiveAssistant.modelSelection.instanceId} · ${effectiveAssistant.modelSelection.model}`
+          : undefined;
+      const prevWatermark = tidyState.assistants[assistantId];
+      const nextRunCount = (prevWatermark?.runCount ?? 0) + 1;
       const runIdSuffix = (yield* uuid).slice(0, 8);
       const prompt = buildMemoryOpsPrompt({
         assistantName: assistant.name,
@@ -6483,10 +6513,18 @@ ${unseenTopicHistory}
       if (launched.runId === null) {
         const failedAt = yield* Clock.currentTimeMillis;
         yield* memory.updateTidyWatermark(assistantId, {
-          lastTidiedAt: tidyState.assistants[assistantId]?.lastTidiedAt ?? 0,
-          lastHash: tidyState.assistants[assistantId]?.lastHash ?? "",
+          lastTidiedAt: prevWatermark?.lastTidiedAt ?? 0,
+          lastHash: prevWatermark?.lastHash ?? "",
           lastErrorAt: failedAt,
+          runCount: nextRunCount,
+          lastOutcome: "failed",
+          lastArchivedCount: 0,
+          lastTrigger: trigger,
+          ...(runModelLabel !== undefined ? { lastModel: runModelLabel } : {}),
+          lastMessage: "整理任务未能启动",
         });
+        yield* refreshNoteCache(assistantId);
+        yield* broadcastLiveNow;
         return;
       }
       const result = yield* awaitIsolatedRun(launched.threadId, launched.runId);
@@ -6494,10 +6532,34 @@ ${unseenTopicHistory}
       const ops = result.ok ? parseTidyOpsReply(result.answer ?? "") : null;
       if (!result.ok || ops === null) {
         yield* memory.updateTidyWatermark(assistantId, {
-          lastTidiedAt: tidyState.assistants[assistantId]?.lastTidiedAt ?? 0,
-          lastHash: tidyState.assistants[assistantId]?.lastHash ?? "",
+          lastTidiedAt: prevWatermark?.lastTidiedAt ?? 0,
+          lastHash: prevWatermark?.lastHash ?? "",
           lastErrorAt: finishedMs,
+          runCount: nextRunCount,
+          lastOutcome: "failed",
+          lastArchivedCount: 0,
+          lastTrigger: trigger,
+          ...(runModelLabel !== undefined ? { lastModel: runModelLabel } : {}),
+          lastMessage: !result.ok ? "整理执行失败" : "模型返回格式无法解析",
         });
+        yield* refreshNoteCache(assistantId);
+        yield* broadcastLiveNow;
+        return;
+      }
+      if (ops.length === 0) {
+        const updatedNotes = yield* memory.read(assistantId);
+        yield* memory.updateTidyWatermark(assistantId, {
+          lastTidiedAt: finishedMs,
+          lastHash: memoryContentHash(updatedNotes.raw),
+          runCount: nextRunCount,
+          lastOutcome: "noop",
+          lastArchivedCount: 0,
+          lastTrigger: trigger,
+          ...(runModelLabel !== undefined ? { lastModel: runModelLabel } : {}),
+          lastMessage: "无需删减",
+        });
+        yield* refreshNoteCache(assistantId);
+        yield* broadcastLiveNow;
         return;
       }
       const applied = yield* memory.applyTidyOps({
@@ -6510,7 +6572,7 @@ ${unseenTopicHistory}
           id: yield* uuid,
           assistantId,
           kind: "tidy",
-          summary: `自动整理（移除 ${applied.archivedCount} 条）`,
+          summary: `${trigger === "manual" ? "手动整理" : "自动整理"}（移除 ${applied.archivedCount} 条）`,
           at: yield* now(),
           previousRaw: notes.raw,
           nextRaw: applied.notes.raw,
@@ -6526,6 +6588,14 @@ ${unseenTopicHistory}
         lastTidiedAt: finishedMs,
         lastHash: memoryContentHash(applied.updated ? applied.notes.raw : updatedNotes.raw),
         ...(applied.updated ? {} : { lastErrorAt: finishedMs }),
+        runCount: nextRunCount,
+        lastOutcome: applied.updated ? "updated" : "rejected",
+        lastArchivedCount: applied.archivedCount,
+        lastTrigger: trigger,
+        ...(runModelLabel !== undefined ? { lastModel: runModelLabel } : {}),
+        lastMessage: applied.updated
+          ? `移除 ${applied.archivedCount} 条`
+          : (applied.rejectedReason ?? "没有可执行的操作"),
       });
       yield* refreshNoteCache(assistantId);
       yield* broadcastLiveNow;
@@ -6957,6 +7027,8 @@ ${unseenTopicHistory}
             disabledMcpServers: rawDisabledMcp,
             maxConcurrency: rawMaxConcurrency,
             memoryTidyModel: rawMemoryTidyModel,
+            memoryTidySchedule: rawMemoryTidySchedule,
+            memoryTidyThreshold: rawMemoryTidyThreshold,
             ...rest
           } = input.assistant;
           const cleanedAllow = rawAllowCall?.filter((targetId) => targetId !== id);
@@ -6964,6 +7036,10 @@ ${unseenTopicHistory}
             ? [...new Set(rawDisabledMcp.map((item) => item.trim()).filter(Boolean))]
             : undefined;
           const cleanedMaxConcurrency = concurrencyLimitOf(rawMaxConcurrency);
+          const cleanedTidyThreshold =
+            rawMemoryTidyThreshold !== undefined
+              ? clampMemoryTidyThreshold(rawMemoryTidyThreshold)
+              : undefined;
           const next: BotAssistant = {
             ...rest,
             id,
@@ -6981,6 +7057,12 @@ ${unseenTopicHistory}
               : {}),
             ...(rawMemoryTidyModel !== undefined && rawMemoryTidyModel !== null
               ? { memoryTidyModel: rawMemoryTidyModel }
+              : {}),
+            ...(rawMemoryTidySchedule !== undefined
+              ? { memoryTidySchedule: rawMemoryTidySchedule }
+              : {}),
+            ...(cleanedTidyThreshold !== undefined
+              ? { memoryTidyThreshold: cleanedTidyThreshold }
               : {}),
             ...(builtin === undefined ? {} : { builtin }),
           };
@@ -7316,6 +7398,81 @@ ${unseenTopicHistory}
               tasks: nextTasks,
               inbox: latest.inbox.filter((item) => item.channelId !== channel.id),
               ...(nextRoutines !== undefined ? { routines: nextRoutines } : {}),
+            },
+          ] as const;
+        });
+        return yield* current;
+      }
+      case "clearChannelHistory": {
+        const state = yield* Ref.get(stateRef);
+        const channel = state.channels.find((candidate) => candidate.id === input.channelId);
+        if (channel === undefined) return yield* fail("这个频道不在了。");
+        const hasLiveTurn = [...liveTurns.values()].some(
+          (entry) => entry.turn.channelId === channel.id,
+        );
+        const hasActiveTask = state.tasks.some(
+          (task) =>
+            task.channelId === channel.id &&
+            (task.status === "running" ||
+              task.status === "waiting" ||
+              task.status === "queued" ||
+              task.status === "waiting_dependency"),
+        );
+        if (hasLiveTurn || hasActiveTask) {
+          return yield* fail("请先停止当前任务");
+        }
+        for (const binding of Object.values(state.bindings)) {
+          if (binding.channelId === channel.id) {
+            sessionContextCache.delete(binding.threadId);
+          }
+        }
+        const topicPrefix = `${channel.id}:`;
+        yield* mutate((latest) => {
+          const nextChannels = latest.channels.map((candidate) => {
+            if (candidate.id !== channel.id) return candidate;
+            const { readSeq: _readSeq, stoppedThroughSeq: _stoppedThroughSeq, ...rest } = candidate;
+            return rest;
+          });
+          const nextTasks = latest.tasks
+            .filter((task) => task.channelId !== channel.id)
+            .map((task) => {
+              if (task.originChannelId !== channel.id) return task;
+              const { originChannelId: _, ...rest } = task;
+              return rest;
+            });
+          const nextTopicSubscriptions =
+            latest.topicSubscriptions === undefined
+              ? undefined
+              : Object.fromEntries(
+                  Object.entries(latest.topicSubscriptions).filter(
+                    ([key]) => !key.startsWith(topicPrefix),
+                  ),
+                );
+          const nextArchivedTopics =
+            latest.archivedTopics === undefined
+              ? undefined
+              : Object.fromEntries(
+                  Object.entries(latest.archivedTopics).filter(
+                    ([key]) => !key.startsWith(topicPrefix),
+                  ),
+                );
+          return [
+            undefined,
+            {
+              ...latest,
+              channels: nextChannels,
+              messages: latest.messages.filter((message) => message.channelId !== channel.id),
+              bindings: Object.fromEntries(
+                Object.entries(latest.bindings).filter(
+                  ([, binding]) => binding.channelId !== channel.id,
+                ),
+              ),
+              tasks: nextTasks,
+              inbox: latest.inbox.filter((item) => item.channelId !== channel.id),
+              ...(nextTopicSubscriptions !== undefined
+                ? { topicSubscriptions: nextTopicSubscriptions }
+                : {}),
+              ...(nextArchivedTopics !== undefined ? { archivedTopics: nextArchivedTopics } : {}),
             },
           ] as const;
         });

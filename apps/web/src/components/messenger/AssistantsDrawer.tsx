@@ -1,6 +1,7 @@
 import type {
   BotAssistant,
   BotChannel,
+  BotMemoryTidySchedule,
   BotModelSelection,
   BotRoutine,
   RuntimeMode,
@@ -21,20 +22,14 @@ import {
   PlusIcon,
   SaveIcon,
   SettingsIcon,
+  Trash2Icon,
   TrashIcon,
   XIcon,
 } from "lucide-react";
-import {
-  type CSSProperties,
-  type KeyboardEvent,
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { type CSSProperties, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { Button } from "../ui/button";
 import {
   type AssistantSubpage,
   JobSubpage,
@@ -49,10 +44,11 @@ import {
   proactiveSummary,
   RoutineEditorSubpage,
 } from "./BotProactiveSubpages";
+import { ClearHistoryDialog } from "./ClearHistoryDialog";
+import { type ArcTabItem, CurvedTabBar } from "./CurvedTabBar";
 import { AssistantFace, BotFace, botLook } from "./Faces";
 import { FeishuBotPanel, feishuStateOf, feishuStatusSummary } from "./FeishuBotPanel";
 import { usePrimarySettings } from "~/hooks/useSettings";
-import { observeResize } from "~/lib/observeResize";
 import { useFlash } from "./messengerContext";
 import { assistantOf, type MxSpace } from "./messengerModel";
 import type { BotSpaceConnection } from "./useBotSpace";
@@ -73,180 +69,6 @@ const FOLLOW_DEFAULT = "__default__";
 const AUTO_SAVE_DEBOUNCE_MS = 400;
 
 type RootTab = "general" | "routines" | "collab";
-
-interface ArcTabItem {
-  readonly id: RootTab;
-  readonly label: string;
-  readonly dot?: boolean;
-}
-
-function CurvedTabBar(props: {
-  readonly items: ReadonlyArray<ArcTabItem>;
-  readonly active: RootTab;
-  readonly onSelect: (tab: RootTab) => void;
-}) {
-  const { items, active, onSelect } = props;
-  const barRef = useRef<HTMLDivElement | null>(null);
-  const pathRef = useRef<SVGPathElement | null>(null);
-  const btnRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const spanRef = useRef<{ l: number; r: number } | null>(null);
-  const animRef = useRef<number>(0);
-
-  const itemCount = items.length;
-  const activeIndex = Math.max(
-    0,
-    items.findIndex((item) => item.id === active),
-  );
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs SVG folder-arc path geometry and resize observer with tab DOM layout
-  useLayoutEffect(() => {
-    const bar = barRef.current;
-    const path = pathRef.current;
-    if (bar === null || path === null) return;
-
-    const measure = (index: number): { l: number; r: number } | null => {
-      const btn = btnRefs.current[index];
-      if (!btn) return null;
-      const l = btn.offsetLeft + 0.5;
-      return { l, r: l + btn.offsetWidth - 1 };
-    };
-
-    const draw = (span: { l: number; r: number } | null) => {
-      const y = 45.4;
-      if (span === null) {
-        path.setAttribute("d", `M0 ${y} H${bar.clientWidth}`);
-        return;
-      }
-      const { l, r } = span;
-      const top = y - 43.6;
-      const f = 11.5;
-      const rad = Math.min(12, Math.max(0, (r - l) / 2));
-      const d =
-        `M0 ${y}` +
-        ` H${l - f}` +
-        ` c${f * 0.58} 0 ${f} ${-f * 0.42} ${f} ${-f}` +
-        ` V${top + rad}` +
-        ` c0 ${-rad * 0.58} ${rad * 0.42} ${-rad} ${rad} ${-rad}` +
-        ` H${r - rad}` +
-        ` c${rad * 0.58} 0 ${rad} ${rad * 0.42} ${rad} ${rad}` +
-        ` V${y - f}` +
-        ` c0 ${f * 0.58} ${f * 0.42} ${f} ${f} ${f}` +
-        ` H${bar.clientWidth}`;
-      path.setAttribute("d", d);
-    };
-
-    const initialTarget = measure(activeIndex);
-    const start = spanRef.current ?? initialTarget;
-    const reduce =
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    cancelAnimationFrame(animRef.current);
-    let animating = false;
-
-    if (
-      reduce ||
-      start === null ||
-      initialTarget === null ||
-      (Math.abs(initialTarget.l - start.l) < 0.25 && Math.abs(initialTarget.r - start.r) < 0.25)
-    ) {
-      spanRef.current = initialTarget;
-      draw(initialTarget);
-    } else {
-      animating = true;
-      const startTime = performance.now();
-      const step = (now: number) => {
-        const target = measure(activeIndex);
-        if (target === null) {
-          animating = false;
-          spanRef.current = null;
-          draw(null);
-          return;
-        }
-        const p = Math.max(0, Math.min(1, (now - startTime) / 240));
-        const ease = 1 - (1 - p) ** 3;
-        const next = {
-          l: start.l + (target.l - start.l) * ease,
-          r: start.r + (target.r - start.r) * ease,
-        };
-        spanRef.current = next;
-        draw(next);
-        if (p < 1) {
-          animRef.current = requestAnimationFrame(step);
-        } else {
-          animating = false;
-        }
-      };
-      step(startTime);
-    }
-
-    const observed: Array<Element> = [bar];
-    for (let i = 0; i < itemCount; i++) {
-      const btn = btnRefs.current[i];
-      if (btn) observed.push(btn);
-    }
-    const stopResize = observeResize(observed, () => {
-      if (animating) return;
-      const current = measure(activeIndex);
-      spanRef.current = current;
-      draw(current);
-    });
-    return () => {
-      cancelAnimationFrame(animRef.current);
-      stopResize();
-    };
-  }, [activeIndex, itemCount]);
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (items.length <= 1) return;
-    let nextIndex: number | undefined;
-    if (event.key === "ArrowRight") nextIndex = (activeIndex + 1) % items.length;
-    else if (event.key === "ArrowLeft") nextIndex = (activeIndex + items.length - 1) % items.length;
-    else if (event.key === "Home") nextIndex = 0;
-    else if (event.key === "End") nextIndex = items.length - 1;
-    if (nextIndex === undefined) return;
-    const target = items[nextIndex];
-    if (!target) return;
-    event.preventDefault();
-    onSelect(target.id);
-    btnRefs.current[nextIndex]?.focus({ preventScroll: true });
-  };
-
-  return (
-    <div
-      ref={barRef}
-      role="tablist"
-      aria-label="助手设置页签"
-      className="mx-botset-arc-tabs"
-      onKeyDown={handleKeyDown}
-    >
-      <svg className="mx-botset-arc-svg" aria-hidden="true">
-        <path ref={pathRef} />
-      </svg>
-      {items.map((item, idx) => {
-        const selected = item.id === active;
-        return (
-          <button
-            key={item.id}
-            ref={(el) => {
-              btnRefs.current[idx] = el;
-            }}
-            type="button"
-            role="tab"
-            aria-selected={selected}
-            tabIndex={selected ? 0 : -1}
-            className="mx-botset-arc-tab"
-            data-on={selected}
-            onClick={() => onSelect(item.id)}
-          >
-            <span>{item.label}</span>
-            {item.dot && <span className="mx-botset-pill-dot" />}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 function blankAssistant(): BotAssistant {
   return {
@@ -273,6 +95,40 @@ function useDispatchSummary(draft: BotAssistant): string {
   return `${scope} · ${conc}`;
 }
 
+function MovingBoxAndGoodbye() {
+  const gt = useGT();
+  return (
+    <>
+      <svg
+        className="mx-botset-box absolute -right-4 bottom-0"
+        width="36"
+        height="36"
+        viewBox="0 0 36 36"
+      >
+        <path d="M18 15Q15 5 6 5Q7 12 18 15" className="fill-success" />
+        <path d="M18 15Q18 4 29 1Q28 11 18 15" className="fill-success-foreground" />
+        <rect
+          x="4"
+          y="12"
+          width="28"
+          height="21"
+          rx="3"
+          className="fill-warning stroke-warning-foreground"
+        />
+        <path d="M4 18H32" className="stroke-warning-foreground" />
+        <path d="M15 12H21V22L18 20L15 22Z" className="fill-zinc-25/75" />
+        <g fill="var(--mx-badge-ink)" stroke="var(--mx-panel)">
+          <circle cx="4" cy="23" r="3.5" />
+          <circle cx="32" cy="23" r="3.5" />
+        </g>
+      </svg>
+      <span className="mx-botset-goodbye absolute right-5 bottom-full mb-1 rounded-xl rounded-br-sm bg-(--mx-fg) px-2 py-1 text-2xs font-medium whitespace-nowrap text-(--mx-panel)">
+        {gt`See you!`}
+      </span>
+    </>
+  );
+}
+
 function AssistantEditor(props: {
   readonly space: MxSpace;
   readonly botSpace: BotSpaceConnection;
@@ -283,12 +139,18 @@ function AssistantEditor(props: {
   readonly initialRoutineId?: string | undefined;
   readonly onShowList: () => void;
   readonly onCreatedAssistant?: ((assistantId: string) => void) | undefined;
+  readonly onClearHistory?: ((channelId: string) => void) | undefined;
   readonly onClose: () => void;
 }) {
-  const { assistant: base } = props;
-  const isNew = base === null;
+  const gt = useGT();
   const flash = useFlash();
-  const [draft, setDraft] = useState<BotAssistant>(() => base ?? blankAssistant());
+  const [draft, setDraft] = useState<BotAssistant>(() => props.assistant ?? blankAssistant());
+  const [deletion, setDeletion] = useState<"confirm" | "pending" | "leaving" | null>(null);
+  // The server snapshot can drop this assistant before the delete command resolves.
+  const base = props.assistant ?? (deletion === "pending" || deletion === "leaving" ? draft : null);
+  const isNew = base === null;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const rigRef = useRef<HTMLDivElement>(null);
   const draftRef = useRef<BotAssistant>(draft);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const microtaskQueuedRef = useRef(false);
@@ -306,6 +168,7 @@ function AssistantEditor(props: {
           (routine) => routine.id === props.initialRoutineId && routine.assistantId === base.id,
         ) ?? null)
       : null;
+  const panelId = useId();
   const [tab, setTab] = useState<RootTab>(() =>
     !isNew && props.initialRoutineId !== undefined ? "routines" : "general",
   );
@@ -320,7 +183,11 @@ function AssistantEditor(props: {
   const [savingNotes, setSavingNotes] = useState(false);
   const [tidyingNotes, setTidyingNotes] = useState(false);
   const [undoingHistoryId, setUndoingHistoryId] = useState<string | null>(null);
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [badgeSwingTick, setBadgeSwingTick] = useState(0);
+  const dmChannel = !isNew
+    ? props.channels.find((channel) => channel.kind === "dm" && channel.assistantId === base.id)
+    : undefined;
   const look = botLook(draft.id, draft.avatarInk, draft.avatarShape);
   const workspaceShort =
     draft.workspaceRoot.trim() !== ""
@@ -503,8 +370,23 @@ function AssistantEditor(props: {
     }
   };
 
+  const finishDeparture = useEffectEvent(() => props.onShowList());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- wait for the badge to retract, including cancellation or disabled animations
+  useEffect(() => {
+    if (deletion !== "leaving") return;
+    let active = true;
+    const animations = rigRef.current?.getAnimations() ?? [];
+    void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+      if (active) finishDeparture();
+    });
+    return () => {
+      active = false;
+    };
+  }, [deletion]);
+
   const remove = async () => {
-    if (base === null) return;
+    if (base === null || deletion !== "confirm") return;
+    setDeletion("pending");
     if (saveTimerRef.current !== null) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
@@ -512,11 +394,12 @@ function AssistantEditor(props: {
     dirtyRef.current = false;
     const failure = await props.botSpace.command({ type: "deleteAssistant", id: base.id });
     if (failure !== null) {
+      setDeletion(null);
       flash(`删除失败：${failure}`);
       return;
     }
     flash(`已删除「${base.name}」`);
-    props.onShowList();
+    setDeletion("leaving");
   };
 
   const saveNotes = async (rawOverride?: string) => {
@@ -597,6 +480,53 @@ function AssistantEditor(props: {
     flash(next === null ? "整理任务已恢复跟随后台模型" : "已更新整理模型");
   };
 
+  const changeMemoryTidySchedule = async (next: BotMemoryTidySchedule) => {
+    const previous = draftRef.current.memoryTidySchedule;
+    const nextDraft = updateDraftLocal(
+      "memoryTidySchedule",
+      next === "threshold" ? undefined : next,
+    );
+    if (base === null) return;
+    setSavingMemoryTidyModel(true);
+    const nextAssistant: BotAssistant = {
+      ...nextDraft,
+      name: nextDraft.name.trim() || base.name,
+    };
+    const err = await props.botSpace.command({
+      type: "saveAssistant",
+      assistant: nextAssistant,
+    });
+    setSavingMemoryTidyModel(false);
+    if (err !== null) {
+      updateDraftLocal("memoryTidySchedule", previous);
+      flash(`保存失败：${err}`);
+      return;
+    }
+    flash("已更新自动整理策略");
+  };
+
+  const changeMemoryTidyThreshold = async (next: number) => {
+    const previous = draftRef.current.memoryTidyThreshold;
+    const nextDraft = updateDraftLocal("memoryTidyThreshold", next === 60 ? undefined : next);
+    if (base === null) return;
+    setSavingMemoryTidyModel(true);
+    const nextAssistant: BotAssistant = {
+      ...nextDraft,
+      name: nextDraft.name.trim() || base.name,
+    };
+    const err = await props.botSpace.command({
+      type: "saveAssistant",
+      assistant: nextAssistant,
+    });
+    setSavingMemoryTidyModel(false);
+    if (err !== null) {
+      updateDraftLocal("memoryTidyThreshold", previous);
+      flash(`保存失败：${err}`);
+      return;
+    }
+    flash(`已将整理阈值设为 ${next} 条`);
+  };
+
   const tidyNotes = async () => {
     if (base === null) return;
     setTidyingNotes(true);
@@ -621,7 +551,7 @@ function AssistantEditor(props: {
     setBadgeSwingTick((tick) => tick + 1);
   };
 
-  const tabItems: ReadonlyArray<ArcTabItem> = isNew
+  const tabItems: ReadonlyArray<ArcTabItem<RootTab>> = isNew
     ? [
         { id: "general", label: "常规" },
         { id: "collab", label: "协作" },
@@ -644,7 +574,7 @@ function AssistantEditor(props: {
 
   return (
     <>
-      <div className="mx-botset-top">
+      <div className="mx-botset-top" data-memory={subpage === "memory" || undefined}>
         {subpage !== null ? (
           <button
             type="button"
@@ -685,6 +615,7 @@ function AssistantEditor(props: {
             className="mx-botset-circle"
             data-on={subpage === "profile"}
             aria-label="外观与身份"
+            disabled={deletion !== null}
             data-tip="外观与身份"
             onClick={() => setSubpage(subpage === "profile" ? null : "profile")}
           >
@@ -704,7 +635,9 @@ function AssistantEditor(props: {
 
       <div
         className="mx-botset-scroll"
-        data-root={subpage === null ? "true" : undefined}
+        ref={scrollRef}
+        inert={deletion !== null}
+        data-root={subpage === null || subpage === "memory" ? "true" : undefined}
         onBlurCapture={() => flushPendingAutoSave()}
       >
         {subpage === null ? (
@@ -712,8 +645,10 @@ function AssistantEditor(props: {
             <div className="mx-botset-key-hero">
               <div
                 key={badgeSwingTick}
+                ref={rigRef}
+                data-deletion={deletion}
                 className={
-                  badgeSwingTick > 0
+                  badgeSwingTick > 0 && deletion === null
                     ? "mx-botset-key-rig mx-botset-badge-swing"
                     : "mx-botset-key-rig"
                 }
@@ -776,15 +711,24 @@ function AssistantEditor(props: {
                       aria-label="更换头像与名称"
                       onClick={() => setSubpage("profile")}
                     >
-                      <BotFace
-                        seed={draft.id}
-                        ink={draft.avatarInk}
-                        shape={draft.avatarShape}
-                        eyes={draft.avatarEyes}
-                        emoji={draft.avatarEmoji}
-                        image={draft.avatarImage}
-                        size={50}
-                      />
+                      <span className="mx-botset-carrier relative grid" aria-hidden="true">
+                        <BotFace
+                          seed={draft.id}
+                          ink={draft.avatarInk}
+                          shape={draft.avatarShape}
+                          eyes={
+                            deletion === "leaving"
+                              ? "wink"
+                              : deletion === "confirm"
+                                ? "bigsmall"
+                                : draft.avatarEyes
+                          }
+                          emoji={draft.avatarEmoji}
+                          image={draft.avatarImage}
+                          size={50}
+                        />
+                        {deletion === "leaving" && <MovingBoxAndGoodbye />}
+                      </span>
                     </button>
 
                     <div className="mx-botset-key-info">
@@ -805,9 +749,13 @@ function AssistantEditor(props: {
                     aria-label={`切换运行权限，当前：${RUNTIME_MODE_WORD[draft.runtimeMode]}`}
                     onClick={cycleRuntimeMode}
                   >
-                    <span>
-                      运行权限 · <b>{RUNTIME_MODE_WORD[draft.runtimeMode]}</b>
-                    </span>
+                    {deletion === "leaving" ? (
+                      <b>{gt`All packed!`}</b>
+                    ) : (
+                      <span>
+                        运行权限 · <b>{RUNTIME_MODE_WORD[draft.runtimeMode]}</b>
+                      </span>
+                    )}
                     <span className="mx-botset-key-pips" aria-hidden="true">
                       {modes.map((mode, idx) => (
                         <i
@@ -825,13 +773,20 @@ function AssistantEditor(props: {
             <CurvedTabBar
               items={tabItems}
               active={tab}
+              ariaLabel="助手设置页签"
+              panelId={panelId}
               onSelect={(nextTab) => {
                 setTab(nextTab);
                 setModelPickerOpen(false);
               }}
             />
 
-            <div className="mx-botset-panel">
+            <div
+              className="mx-botset-panel"
+              role="tabpanel"
+              id={panelId}
+              aria-labelledby={`${panelId}-${tab}`}
+            >
               {tab === "general" && (
                 <div className="mx-botset-blocks">
                   <div className="mx-botset-block">
@@ -1023,6 +978,19 @@ function AssistantEditor(props: {
                       )}
                     </div>
                   </div>
+
+                  {!isNew && dmChannel !== undefined && (
+                    <div className="mx-botset-block">
+                      <button
+                        type="button"
+                        className="mx-chset-danger-btn"
+                        onClick={() => setConfirmClearHistory(true)}
+                      >
+                        <Trash2Icon className="size-3.5" />
+                        <span>清空聊天记录</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1124,6 +1092,11 @@ function AssistantEditor(props: {
             savingMemorySetting={savingMemorySetting}
             providers={props.providers}
             memoryTidyModel={draft.memoryTidyModel ?? null}
+            memoryTidySchedule={draft.memoryTidySchedule ?? "threshold"}
+            memoryTidyThreshold={draft.memoryTidyThreshold ?? 60}
+            memoryTidyStatus={
+              base === null ? null : (props.botSpace.snapshot?.memoryTidyStatus?.[base.id] ?? null)
+            }
             inheritedBackgroundModel={inheritedBackgroundModel}
             savingMemoryTidyModel={savingMemoryTidyModel}
             tidyingNotes={tidyingNotes}
@@ -1133,6 +1106,8 @@ function AssistantEditor(props: {
             undoingHistoryId={undoingHistoryId}
             onToggleMemory={(next) => void toggleMemoryEnabled(next)}
             onChangeMemoryTidyModel={(next) => void changeMemoryTidyModel(next)}
+            onChangeMemoryTidySchedule={(next) => void changeMemoryTidySchedule(next)}
+            onChangeMemoryTidyThreshold={(next) => void changeMemoryTidyThreshold(next)}
             onTidyNotes={() => void tidyNotes()}
             onChange={setEditedNotes}
             onSaveNotes={(rawOverride) => void saveNotes(rawOverride)}
@@ -1175,32 +1150,82 @@ function AssistantEditor(props: {
         subpage !== "routine-edit" &&
         (isNew || base.builtin !== true) && (
           <div className="mx-botset-foot">
-            <div>
-              {!isNew && base.builtin !== true && (
+            {isNew ? (
+              <div className="ml-auto">
                 <button
                   type="button"
-                  className="mx-head-btn mx-botset-del-btn"
-                  onClick={() => void remove()}
+                  className="mx-head-btn"
+                  data-on
+                  disabled={!canSave || saving}
+                  onClick={() => void save()}
                 >
-                  <TrashIcon style={{ width: 13, height: 13 }} />
-                  删除
+                  <SaveIcon style={{ width: 13, height: 13 }} />
+                  {saving ? "保存中…" : "保存"}
                 </button>
-              )}
-            </div>
-            {isNew && (
+              </div>
+            ) : deletion === "confirm" ? (
+              <div className="flex w-full flex-wrap items-center justify-between gap-2 text-xs">
+                <span>{gt`Delete assistant?`}</span>
+                <div className="flex gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setDeletion(null);
+                      setBadgeSwingTick((tick) => tick + 1);
+                    }}
+                  >
+                    {gt`Keep assistant`}
+                  </Button>
+                  <Button variant="destructive" size="sm" onClick={() => void remove()}>
+                    {gt`Confirm deletion`}
+                  </Button>
+                </div>
+              </div>
+            ) : deletion !== null ? (
+              <span className="flex h-8 items-center text-xs" role="status">
+                {deletion === "pending" ? (
+                  gt`Deleting…`
+                ) : (
+                  <span className="sr-only">{gt`See you!`}</span>
+                )}
+              </span>
+            ) : (
               <button
                 type="button"
-                className="mx-head-btn"
-                data-on
-                disabled={!canSave || saving}
-                onClick={() => void save()}
+                className="mx-head-btn mx-botset-del-btn"
+                onClick={() => {
+                  setSubpage(null);
+                  setModelPickerOpen(false);
+                  scrollRef.current?.scrollTo({ top: 0 });
+                  setDeletion("confirm");
+                }}
               >
-                <SaveIcon style={{ width: 13, height: 13 }} />
-                {saving ? "保存中…" : "保存"}
+                <TrashIcon style={{ width: 13, height: 13 }} />
+                删除
               </button>
             )}
           </div>
         )}
+      <ClearHistoryDialog
+        open={confirmClearHistory && dmChannel !== undefined}
+        targetLabel={draft.name.trim() || base?.name || ""}
+        isDm
+        onClose={() => setConfirmClearHistory(false)}
+        onConfirm={() => {
+          if (dmChannel === undefined) return;
+          if (props.onClearHistory !== undefined) {
+            props.onClearHistory(dmChannel.id);
+            return;
+          }
+          void props.botSpace
+            .command({ type: "clearChannelHistory", channelId: dmChannel.id })
+            .then((err) => {
+              if (err !== null) flash(err);
+              else flash("已清空聊天记录，下次发消息将开启新会话");
+            });
+        }}
+      />
     </>
   );
 }
@@ -1217,6 +1242,7 @@ export function AssistantsDrawer(props: {
   /** Leave the create address so closing the form does not re-open it. */
   readonly onLeaveCreate: () => void;
   readonly onCreatedAssistant?: ((assistantId: string) => void) | undefined;
+  readonly onClearHistory?: ((channelId: string) => void) | undefined;
   readonly onClose: () => void;
 }) {
   const snapshot = props.botSpace.snapshot;
@@ -1275,6 +1301,7 @@ export function AssistantsDrawer(props: {
           initialRoutineId={props.initialRoutineId}
           onShowList={leaveEditor}
           onCreatedAssistant={props.onCreatedAssistant}
+          onClearHistory={props.onClearHistory}
           onClose={props.onClose}
         />
       ) : (

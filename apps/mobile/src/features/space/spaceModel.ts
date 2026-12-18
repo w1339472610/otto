@@ -221,9 +221,21 @@ export function mergeEarlierMessages(
   const entries = Object.entries(earlierByChannel);
   if (entries.length === 0) return snapshot;
 
+  const activeChannels = new Set<string>();
+  for (const message of snapshot.messages) {
+    activeChannels.add(message.channelId);
+  }
+  if (snapshot.olderMessageCounts !== undefined) {
+    for (const [channelId, count] of Object.entries(snapshot.olderMessageCounts)) {
+      if (count > 0) activeChannels.add(channelId);
+    }
+  }
+  const activeEntries = entries.filter(([channelId]) => activeChannels.has(channelId));
+  if (activeEntries.length === 0) return snapshot;
+
   const seen = new Set<string>();
   const merged: BotMessage[] = [];
-  for (const [, entry] of entries) {
+  for (const [, entry] of activeEntries) {
     for (const message of entry.messages) {
       const key = `${message.channelId}:${message.seq}`;
       if (seen.has(key)) continue;
@@ -240,7 +252,7 @@ export function mergeEarlierMessages(
   merged.sort((left, right) => left.seq - right.seq);
 
   const nextCounts: Record<string, number> = { ...snapshot.olderMessageCounts };
-  for (const [channelId, entry] of entries) {
+  for (const [channelId, entry] of activeEntries) {
     if (entry.remaining > 0) {
       nextCounts[channelId] = entry.remaining;
     } else {

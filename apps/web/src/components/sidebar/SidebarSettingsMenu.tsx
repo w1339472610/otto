@@ -30,7 +30,7 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 
 const ConnectPhoneDialog = lazy(() => import("../settings/ConnectPhoneDialog"));
 
-const SIDEBAR_FEEDBACK_URL = "";
+const SIDEBAR_FEEDBACK_URL = "https://my.feishu.cn/share/base/form/shrcnLlJXYUkoPIZvdbyC8h4R4b";
 
 function SidebarSettingsTriggerButton({
   label,
@@ -76,7 +76,6 @@ export function SidebarSettingsMenu() {
   };
 
   const handleFeedbackClick = () => {
-    if (!SIDEBAR_FEEDBACK_URL) return;
     window.open(SIDEBAR_FEEDBACK_URL, "_blank", "noopener,noreferrer");
   };
 

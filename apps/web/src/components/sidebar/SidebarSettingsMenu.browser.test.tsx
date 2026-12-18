@@ -100,4 +100,22 @@ describe("SidebarSettingsMenu", () => {
     await userEvent.click(page.getByRole("menuitem", { name: /More settings/ }));
     expect(mocks.navigate).toHaveBeenLastCalledWith({ to: "/settings" });
   });
+
+  it("opens the feedback form in a new tab", async () => {
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+    try {
+      await using screen = await renderMenu();
+
+      await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+      await userEvent.click(page.getByRole("menuitem", { name: "Feedback" }));
+
+      expect(openSpy).toHaveBeenCalledWith(
+        "https://my.feishu.cn/share/base/form/shrcnLlJXYUkoPIZvdbyC8h4R4b",
+        "_blank",
+        "noopener,noreferrer",
+      );
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
 });

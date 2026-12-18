@@ -1,4 +1,9 @@
-import type { BotMemoryHistoryEntry } from "@t3tools/contracts";
+import type {
+  BotMemoryHistoryEntry,
+  BotMemoryTidyOutcome,
+  BotMemoryTidySchedule,
+  BotMemoryTidyStatus,
+} from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -46,10 +51,22 @@ export interface BotMemoryFile {
 /** Lines of the memory file a session loads; the rest stays on disk for `memory_read`. */
 const MEMORY_INDEX_LINE_CAP = 200;
 /** The fact count a tidy aims for; past it, one run may retire at most 25%. */
-const MEMORY_TIDY_TARGET_FACTS = 60;
+const DEFAULT_MEMORY_TIDY_THRESHOLD = 60;
+const MIN_MEMORY_TIDY_THRESHOLD = 5;
+const MAX_MEMORY_TIDY_THRESHOLD = 200;
 const MEMORY_TIDY_SOFT_BYTES = 8_192;
 const MEMORY_TIDY_MAX_LOSS_RATIO = 0.25;
 const MEMORY_TIDY_ERROR_BACKOFF_MS = 6 * 60 * 60 * 1000;
+const MEMORY_TIDY_DAILY_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const MEMORY_TIDY_WEEKLY_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function clampMemoryTidyThreshold(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return DEFAULT_MEMORY_TIDY_THRESHOLD;
+  return Math.max(
+    MIN_MEMORY_TIDY_THRESHOLD,
+    Math.min(MAX_MEMORY_TIDY_THRESHOLD, Math.round(value)),
+  );
+}
 const MEMORY_HISTORY_MAX_ENTRIES = 30;
 const SUPPORTED_MEMORY_HISTORY_KINDS = new Set([
   "add",
@@ -237,6 +254,39 @@ export interface BotMemoryTidyWatermark {
   readonly lastTidiedAt: number;
   readonly lastHash: string;
   readonly lastErrorAt?: number;
+  readonly runCount?: number;
+  readonly lastOutcome?: BotMemoryTidyOutcome;
+  readonly lastArchivedCount?: number;
+  readonly lastTrigger?: "schedule" | "manual";
+  readonly lastModel?: string;
+  readonly lastMessage?: string;
+}
+
+export function watermarkToTidyStatus(
+  watermark: BotMemoryTidyWatermark | undefined,
+): BotMemoryTidyStatus | null {
+  if (watermark === undefined) return null;
+  const runCount =
+    typeof watermark.runCount === "number" && Number.isFinite(watermark.runCount)
+      ? Math.max(0, Math.round(watermark.runCount))
+      : watermark.lastTidiedAt > 0 || watermark.lastErrorAt !== undefined
+        ? 1
+        : 0;
+  if (runCount === 0 && watermark.lastTidiedAt <= 0 && watermark.lastErrorAt === undefined) {
+    return null;
+  }
+  return {
+    runCount,
+    ...(watermark.lastTidiedAt > 0 ? { lastTidiedAt: watermark.lastTidiedAt } : {}),
+    ...(watermark.lastOutcome !== undefined ? { lastOutcome: watermark.lastOutcome } : {}),
+    ...(watermark.lastArchivedCount !== undefined
+      ? { lastArchivedCount: watermark.lastArchivedCount }
+      : {}),
+    ...(watermark.lastTrigger !== undefined ? { lastTrigger: watermark.lastTrigger } : {}),
+    ...(watermark.lastModel !== undefined ? { lastModel: watermark.lastModel } : {}),
+    ...(watermark.lastMessage !== undefined ? { lastMessage: watermark.lastMessage } : {}),
+    ...(watermark.lastErrorAt !== undefined ? { lastErrorAt: watermark.lastErrorAt } : {}),
+  };
 }
 
 export interface BotMemoryTidyState {
@@ -251,10 +301,14 @@ export function evaluateMemoryTidyNeed(input: {
   readonly watermark: BotMemoryTidyWatermark | undefined;
   readonly nowMs: number;
   readonly force?: boolean;
+  readonly schedule?: BotMemoryTidySchedule;
+  readonly threshold?: number;
 }): { readonly shouldTidy: boolean; readonly reason: string } {
   if (!input.memoryEnabled) return { shouldTidy: false, reason: "memory-disabled" };
   if (input.facts.length === 0) return { shouldTidy: false, reason: "empty" };
   if (input.force === true) return { shouldTidy: true, reason: "manual" };
+  const schedule: BotMemoryTidySchedule = input.schedule ?? "threshold";
+  if (schedule === "off") return { shouldTidy: false, reason: "schedule-off" };
   if (
     input.watermark?.lastErrorAt !== undefined &&
     input.nowMs - input.watermark.lastErrorAt < MEMORY_TIDY_ERROR_BACKOFF_MS
@@ -264,10 +318,20 @@ export function evaluateMemoryTidyNeed(input: {
   if (input.watermark?.lastHash === memoryContentHash(input.raw)) {
     return { shouldTidy: false, reason: "unchanged" };
   }
+  const targetFacts = clampMemoryTidyThreshold(input.threshold);
   const rawBytes = Buffer.byteLength(input.raw, "utf8");
-  return input.facts.length > MEMORY_TIDY_TARGET_FACTS || rawBytes > MEMORY_TIDY_SOFT_BYTES
-    ? { shouldTidy: true, reason: "over-target" }
-    : { shouldTidy: false, reason: "below-threshold" };
+  if (input.facts.length > targetFacts || rawBytes > MEMORY_TIDY_SOFT_BYTES) {
+    return { shouldTidy: true, reason: "over-target" };
+  }
+  if (schedule === "daily" || schedule === "weekly") {
+    const intervalMs =
+      schedule === "daily" ? MEMORY_TIDY_DAILY_INTERVAL_MS : MEMORY_TIDY_WEEKLY_INTERVAL_MS;
+    const lastTidiedAt = input.watermark?.lastTidiedAt ?? 0;
+    if (lastTidiedAt <= 0 || input.nowMs - lastTidiedAt >= intervalMs) {
+      return { shouldTidy: true, reason: schedule === "daily" ? "daily-due" : "weekly-due" };
+    }
+  }
+  return { shouldTidy: false, reason: "below-threshold" };
 }
 
 export type TidyOp =

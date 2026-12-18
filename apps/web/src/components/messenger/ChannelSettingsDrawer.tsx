@@ -1,6 +1,7 @@
 import type { BotChannelAvatar, ServerProvider } from "@t3tools/contracts";
 import {
   ChevronLeftIcon,
+  ChevronRightIcon,
   MinusIcon,
   PencilIcon,
   PlusIcon,
@@ -10,8 +11,9 @@ import {
   UploadIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
+import { ClearHistoryDialog } from "./ClearHistoryDialog";
 import { DeleteChannelDialog } from "./DeleteChannelDialog";
 
 import {
@@ -421,28 +423,42 @@ export function ChannelSettingsDrawer(props: {
   readonly providers?: ReadonlyArray<ServerProvider> | undefined;
   readonly onUpdateMembers: (roomId: string, memberIds: ReadonlyArray<string>) => void;
   readonly onUpdateChannel?: (roomId: string, patch: ChannelUpdatePatch) => void;
+  readonly onClearHistory?: (roomId: string) => void;
   readonly onDeleteChannel?: (roomId: string) => void;
   readonly onClose: () => void;
 }) {
   const { space, room } = props;
   const [editingRoomId, setEditingRoomId] = useState<string | null>(null);
+  const [managingRoomId, setManagingRoomId] = useState<string | null>(null);
+  const [selectedAssistantId, setSelectedAssistantId] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const availableSectionRef = useRef<HTMLDivElement | null>(null);
   const editingProfile = editingRoomId === room.id;
-  const canDelete =
-    room.kind === "channel" && !isLobbyRoom(room) && props.onDeleteChannel !== undefined;
+  const canClear = props.onClearHistory !== undefined;
+  const isLobby = isLobbyRoom(room);
+  const canDelete = room.kind === "channel" && !isLobby && props.onDeleteChannel !== undefined;
 
   const memberIdSet = new Set(room.members.filter((id) => id !== ME));
   const inChannel = space.assistants.filter((assistant) => memberIdSet.has(assistant.id));
   const notInChannel = space.assistants.filter((assistant) => !memberIdSet.has(assistant.id));
+  const managingMembers = managingRoomId === room.id && inChannel.length > 0;
+  const selectedAssistant =
+    inChannel.find((assistant) => assistant.id === selectedAssistantId) ?? inChannel[0];
 
   const addAssistant = (assistantId: string) => {
     const next = [...inChannel.map((assistant) => assistant.id), assistantId];
+    setSelectedAssistantId(assistantId);
     props.onUpdateMembers(room.id, next);
   };
 
   const removeAssistant = (assistantId: string) => {
     const next = inChannel.map((assistant) => assistant.id).filter((id) => id !== assistantId);
     props.onUpdateMembers(room.id, next);
+  };
+
+  const scrollToAvailable = () => {
+    availableSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   };
 
   return (
@@ -491,76 +507,150 @@ export function ChannelSettingsDrawer(props: {
           }}
         />
       ) : (
-        <div className="mx-botset-scroll">
-          <div className="mx-botset-hero">
+        <div className="mx-botset-scroll mx-chset-scroll">
+          <div className="mx-chset-hero-card">
             {props.onUpdateChannel !== undefined ? (
               <button
                 type="button"
-                className="mx-botset-avbtn"
+                className="mx-chset-hero-av"
                 aria-label="更换头像与名称"
                 data-tip="点击编辑头像与名称"
                 onClick={() => setEditingRoomId(room.id)}
               >
-                <RoomFace size={58} room={room} assistants={space.assistants} />
-                <span className="mx-botset-avdot">
-                  <PencilIcon />
-                </span>
+                <RoomFace size={46} room={room} assistants={space.assistants} />
               </button>
             ) : (
-              <RoomFace size={52} room={room} assistants={space.assistants} />
-            )}
-            <div className="mx-botset-name">{room.title}</div>
-            <div className="mx-botset-tag">{inChannel.length} 个助手在频道中</div>
-          </div>
-
-          <div className="mx-chset-section">
-            <div className="mx-chset-section-head">
-              <span>频道中的助手</span>
-              <span className="mx-chset-count">{inChannel.length}</span>
-            </div>
-            {inChannel.length === 0 ? (
-              <div className="mx-chset-empty">频道里还没有助手，可以从下方加入</div>
-            ) : (
-              <div className="mx-chset-list">
-                {inChannel.map((assistant) => (
-                  <div key={assistant.id} className="mx-chset-row">
-                    <AssistantFace assistant={assistant} size={28} />
-                    <div className="mx-chset-row-main">
-                      <div className="mx-chset-row-name">
-                        <span>{assistant.name}</span>
-                        {assistant.canDispatch && <span className="mx-chset-badge">默认</span>}
-                      </div>
-                      {assistant.tagline !== "" && (
-                        <div className="mx-chset-row-sub">{assistant.tagline}</div>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      className="mx-chset-act mx-chset-act-remove"
-                      aria-label={`移除 ${assistant.name}`}
-                      onClick={() => removeAssistant(assistant.id)}
-                    >
-                      <MinusIcon className="size-3" />
-                      <span>移除</span>
-                    </button>
-                  </div>
-                ))}
+              <div className="mx-chset-hero-av" data-static="true">
+                <RoomFace size={46} room={room} assistants={space.assistants} />
               </div>
             )}
+            <div className="mx-chset-hero-meta">
+              <div className="mx-chset-hero-title-row">
+                <div className="mx-chset-hero-name">{room.title}</div>
+                {isLobby && <span className="mx-chset-badge">默认频道</span>}
+              </div>
+              <div className="mx-chset-hero-sub">{inChannel.length} 个助手在频道中</div>
+            </div>
+            {props.onUpdateChannel !== undefined && (
+              <button
+                type="button"
+                className="mx-chset-hero-edit"
+                onClick={() => setEditingRoomId(room.id)}
+              >
+                <PencilIcon className="size-3" />
+                <span>编辑</span>
+              </button>
+            )}
           </div>
 
           <div className="mx-chset-section">
             <div className="mx-chset-section-head">
-              <span>可加入的助手</span>
-              <span className="mx-chset-count">{notInChannel.length}</span>
+              <span className="mx-chset-section-title">
+                <span>频道成员</span>
+                <span className="mx-chset-count">{inChannel.length}</span>
+              </span>
+              {inChannel.length > 0 && (
+                <button
+                  type="button"
+                  className="mx-chset-manage-btn"
+                  data-on={managingMembers}
+                  onClick={() => setManagingRoomId(managingMembers ? null : room.id)}
+                >
+                  {managingMembers ? "完成" : "管理"}
+                </button>
+              )}
             </div>
-            {notInChannel.length === 0 ? (
-              <div className="mx-chset-empty">全部助手都已加入该频道</div>
-            ) : (
-              <div className="mx-chset-list">
+            <div className="mx-chset-wall-card">
+              {inChannel.length === 0 ? (
+                <div className="mx-chset-wall-empty">频道里还没有助手，可以从下方加入</div>
+              ) : (
+                <>
+                  <div className="mx-chset-wall-grid">
+                    {inChannel.map((assistant) => {
+                      const isSelected = selectedAssistant?.id === assistant.id;
+                      return (
+                        <div
+                          key={assistant.id}
+                          className="mx-chset-wall-cell"
+                          data-selected={isSelected}
+                        >
+                          <button
+                            type="button"
+                            className="mx-chset-wall-tile"
+                            aria-pressed={isSelected}
+                            onClick={() => setSelectedAssistantId(assistant.id)}
+                          >
+                            <span className="mx-chset-wall-av">
+                              <AssistantFace assistant={assistant} size={38} />
+                              {assistant.canDispatch && !managingMembers && (
+                                <span className="mx-chset-wall-pip">默认</span>
+                              )}
+                            </span>
+                            <span className="mx-chset-wall-name">{assistant.name}</span>
+                          </button>
+                          {managingMembers && (
+                            <button
+                              type="button"
+                              className="mx-chset-wall-del"
+                              aria-label={`移除 ${assistant.name}`}
+                              data-tip={`移除 ${assistant.name}`}
+                              onClick={() => removeAssistant(assistant.id)}
+                            >
+                              <MinusIcon className="size-2.5" strokeWidth={3} />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                    {notInChannel.length > 0 && !managingMembers && (
+                      <div className="mx-chset-wall-cell">
+                        <button
+                          type="button"
+                          className="mx-chset-wall-tile mx-chset-wall-add-tile"
+                          aria-label="定位到可加入的助手"
+                          onClick={scrollToAvailable}
+                        >
+                          <span className="mx-chset-wall-add-box">
+                            <PlusIcon className="size-4" />
+                          </span>
+                          <span className="mx-chset-wall-name mx-chset-wall-add-label">添加</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {selectedAssistant !== undefined && (
+                    <div className="mx-chset-wall-strip">
+                      <AssistantFace assistant={selectedAssistant} size={20} />
+                      <div className="mx-chset-wall-strip-text">
+                        <span className="mx-chset-wall-strip-name">{selectedAssistant.name}</span>
+                        {selectedAssistant.canDispatch && (
+                          <span className="mx-chset-badge">默认</span>
+                        )}
+                        <span className="mx-chset-wall-strip-sub">
+                          {selectedAssistant.tagline !== ""
+                            ? `· ${selectedAssistant.tagline}`
+                            : "· 暂无简介"}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+          {notInChannel.length > 0 && (
+            <div ref={availableSectionRef} className="mx-chset-section">
+              <div className="mx-chset-section-head">
+                <span className="mx-chset-section-title">
+                  <span>可加入的助手</span>
+                  <span className="mx-chset-count">{notInChannel.length}</span>
+                </span>
+              </div>
+              <div className="mx-chset-group-card">
                 {notInChannel.map((assistant) => (
                   <div key={assistant.id} className="mx-chset-row">
-                    <AssistantFace assistant={assistant} size={28} />
+                    <AssistantFace assistant={assistant} size={30} />
                     <div className="mx-chset-row-main">
                       <div className="mx-chset-row-name">
                         <span>{assistant.name}</span>
@@ -581,23 +671,49 @@ export function ChannelSettingsDrawer(props: {
                   </div>
                 ))}
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
-          {canDelete && (
+          {(canClear || canDelete) && (
             <div className="mx-chset-section">
-              <button
-                type="button"
-                className="mx-chset-danger-btn"
-                onClick={() => setConfirmDelete(true)}
-              >
-                <Trash2Icon className="size-3.5" />
-                <span>删除频道</span>
-              </button>
+              <div className="mx-chset-group-card">
+                {canClear && (
+                  <button
+                    type="button"
+                    className="mx-chset-action-row"
+                    onClick={() => setConfirmClear(true)}
+                  >
+                    <span className="mx-chset-action-left">
+                      <Trash2Icon className="size-3.5" />
+                      <span>清空聊天记录</span>
+                    </span>
+                    <ChevronRightIcon className="mx-chset-action-chev size-3.5" />
+                  </button>
+                )}
+                {canDelete && (
+                  <button
+                    type="button"
+                    className="mx-chset-action-row"
+                    onClick={() => setConfirmDelete(true)}
+                  >
+                    <span className="mx-chset-action-left">
+                      <Trash2Icon className="size-3.5" />
+                      <span>删除频道</span>
+                    </span>
+                    <ChevronRightIcon className="mx-chset-action-chev size-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
       )}
+      <ClearHistoryDialog
+        open={confirmClear}
+        targetLabel={room.title}
+        onClose={() => setConfirmClear(false)}
+        onConfirm={() => props.onClearHistory?.(room.id)}
+      />
       <DeleteChannelDialog
         open={confirmDelete}
         channelName={room.title}

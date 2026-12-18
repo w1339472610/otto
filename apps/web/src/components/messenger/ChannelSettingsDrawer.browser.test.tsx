@@ -48,7 +48,7 @@ const space: MxSpace = {
   now: 0,
 };
 
-it("adds and removes assistants in channel settings", async () => {
+it("adds, inspects, and removes assistants via the avatar wall", async () => {
   const onUpdateMembers = vi.fn();
 
   await using screen = await render(
@@ -62,12 +62,42 @@ it("adds and removes assistants in channel settings", async () => {
   );
 
   await expect.element(screen.getByText("2 个助手在频道中")).toBeVisible();
+  await expect.element(screen.getByText("· 总助理")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "产品研发" }));
+  await expect.element(screen.getByText("· 写代码")).toBeVisible();
 
   await userEvent.click(screen.getByRole("button", { name: "加入 问题排查" }));
   expect(onUpdateMembers).toHaveBeenCalledWith("c-growth", ["lead", "dev", "ops"]);
 
+  await expect
+    .element(screen.getByRole("button", { name: "移除 产品研发" }))
+    .not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "管理" }));
   await userEvent.click(screen.getByRole("button", { name: "移除 产品研发" }));
   expect(onUpdateMembers).toHaveBeenCalledWith("c-growth", ["lead"]);
+});
+
+it("hides the available assistants section when all assistants are already in the channel", async () => {
+  const fullRoom: MxRoom = {
+    ...room,
+    members: [ME, lead.id, dev.id, ops.id],
+  };
+
+  await using screen = await render(
+    <ChannelSettingsDrawer
+      space={{ ...space, rooms: [fullRoom] }}
+      room={fullRoom}
+      onUpdateMembers={vi.fn()}
+      onClose={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  await expect.element(screen.getByText("3 个助手在频道中")).toBeVisible();
+  await expect.element(screen.getByText("可加入的助手")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("全部助手都已加入该频道")).not.toBeInTheDocument();
 });
 
 it("edits channel avatar modes and renames the channel", async () => {
@@ -205,4 +235,46 @@ it("shows delete channel button for custom channels with confirmation, and hides
   await expect
     .element(lobbyScreen.getByRole("button", { name: "删除频道" }))
     .not.toBeInTheDocument();
+});
+
+it("shows clear chat history button with confirmation for both custom channels and lobby", async () => {
+  const onClearHistory = vi.fn();
+
+  {
+    await using customScreen = await render(
+      <ChannelSettingsDrawer
+        space={space}
+        room={room}
+        onUpdateMembers={vi.fn()}
+        onClearHistory={onClearHistory}
+        onClose={vi.fn()}
+      />,
+      { router: false },
+    );
+
+    await userEvent.click(customScreen.getByRole("button", { name: "清空聊天记录" }));
+    const dialog = customScreen.getByRole("dialog", { name: "清空「增长项目」的聊天记录" });
+    await expect.element(dialog).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "清空聊天记录" }));
+    expect(onClearHistory).toHaveBeenCalledExactlyOnceWith("c-growth");
+  }
+
+  const onClearLobby = vi.fn();
+  const lobbyRoom: MxRoom = { ...room, id: "general", title: "大厅" };
+  await using lobbyScreen = await render(
+    <ChannelSettingsDrawer
+      space={{ ...space, rooms: [lobbyRoom] }}
+      room={lobbyRoom}
+      onUpdateMembers={vi.fn()}
+      onClearHistory={onClearLobby}
+      onClose={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  await userEvent.click(lobbyScreen.getByRole("button", { name: "清空聊天记录" }));
+  const lobbyDialog = lobbyScreen.getByRole("dialog", { name: "清空「大厅」的聊天记录" });
+  await expect.element(lobbyDialog).toBeVisible();
+  await userEvent.click(lobbyDialog.getByRole("button", { name: "清空聊天记录" }));
+  expect(onClearLobby).toHaveBeenCalledExactlyOnceWith("general");
 });
