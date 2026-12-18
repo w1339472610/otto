@@ -502,6 +502,9 @@ it("keeps own-message avatar to the right of the bubble without overlapping when
             </div>
           </div>
         </div>
+        <div className="mx-composer-tray">
+          <div data-slot="composer-shell" />
+        </div>
       </div>
     </div>,
     { router: false },
@@ -517,6 +520,9 @@ it("keeps own-message avatar to the right of the bubble without overlapping when
   const ownGutter = ownMsg.querySelector(".mx-gutter")!.getBoundingClientRect();
   const ownBody = ownMsg.querySelector(".mx-body")!.getBoundingClientRect();
   const ownBubble = ownMsg.querySelector(".mx-bubble")!.getBoundingClientRect();
+  const composerShell = screen.container
+    .querySelector(".mx-composer-tray > div")!
+    .getBoundingClientRect();
 
   expect(otherGutter.left).toBeGreaterThanOrEqual(convRect.left);
   expect(otherGutter.right).toBeLessThan(otherBody.left);
@@ -526,6 +532,8 @@ it("keeps own-message avatar to the right of the bubble without overlapping when
   expect(ownGutter.right).toBeLessThan(convRect.right - 292);
   expect(Math.abs(ownBody.left - otherBody.left)).toBeLessThanOrEqual(1);
   expect(Math.abs(ownBody.right - otherBody.right)).toBeLessThanOrEqual(1);
+  expect(Math.abs(composerShell.left - otherBody.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(composerShell.right - ownBody.right)).toBeLessThanOrEqual(1);
 });
 
 it("aligns own and assistant bubble edges without extending past the opposite avatar track", async () => {

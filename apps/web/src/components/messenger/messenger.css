@@ -11668,10 +11668,19 @@ button.mx-botdesk-row:hover {
   --mx-content-right: 0px;
 }
 
-.mx-conv-main[data-focus-inline="true"] .mx-scroll,
-.mx-conv-main[data-focus-inline="true"] .mx-composer-tray {
+.mx-conv-main[data-focus-inline="true"] .mx-scroll {
   padding-left: clamp(var(--mx-message-inset), calc((100% - 736px) / 2), calc(100% - 1076px));
   padding-right: calc(var(--mx-focus-card-width) + 60px);
+}
+
+.mx-conv-main[data-focus-inline="true"] .mx-composer-tray {
+  padding-left: calc(
+    clamp(var(--mx-message-inset), calc((100% - 736px) / 2), calc(100% - 1076px)) +
+      var(--mx-avatar-track)
+  );
+  padding-right: calc(
+    var(--mx-focus-card-width) + 60px + var(--mx-avatar-track) + var(--mx-scrollbar-size, 0px)
+  );
 }
 
 .mx-conv-main[data-focus-inline="true"] .mx-composer-tray [data-slot="composer-shell"] {
