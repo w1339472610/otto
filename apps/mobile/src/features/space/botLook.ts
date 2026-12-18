@@ -41,6 +41,21 @@ export const ALL_MOBILE_BOT_SHAPES: ReadonlyArray<BotAvatarShape> = [
   "pixel-chick",
   "pixel-bunny",
   "pixel-octo",
+  "peek-01",
+  "peek-02",
+  "peek-03",
+  "peek-04",
+  "peek-05",
+  "loop-01",
+  "loop-02",
+  "loop-03",
+  "loop-04",
+  "loop-05",
+  "bite-01",
+  "bite-02",
+  "bite-03",
+  "bite-04",
+  "bite-05",
 ];
 
 const BLOUB_PALETTE = [

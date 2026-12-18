@@ -12,6 +12,9 @@ describe("botLook", () => {
     expect(resolveBotLook("someone-new", null, "snack-onigiri").variant).toBe("snack-onigiri");
     expect(resolveBotLook("someone-new", null, "sticker-cat").variant).toBe("sticker-cat");
     expect(resolveBotLook("someone-new", null, "pixel-cat").variant).toBe("pixel-cat");
+    expect(resolveBotLook("someone-new", null, "peek-01").variant).toBe("peek-01");
+    expect(resolveBotLook("someone-new", null, "loop-01").variant).toBe("loop-01");
+    expect(resolveBotLook("someone-new", null, "bite-01").variant).toBe("bite-01");
     expect(resolveBotLook("someone-new")).toEqual(resolveBotLook("someone-new"));
     expect(resolveBotLook("someone-new").ink).toMatch(/^#[0-9a-f]{6}$/);
   });

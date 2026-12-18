@@ -136,6 +136,7 @@ function ChatRouteLayout() {
       : {};
   const indexSearch = location.pathname === "/" ? (location.search as Record<string, unknown>) : {};
   const showsSpaceList =
+    location.pathname === "/space" &&
     spaceSearch.channel === undefined &&
     spaceSearch.thread === undefined &&
     spaceSearch.chain === undefined &&

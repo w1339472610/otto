@@ -27,6 +27,7 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { LoadEarlierMessages } from "./LoadEarlierMessages";
 import { MessageItem, Star, TASK_WORDS } from "./MessageItem";
 import { MessengerComposer } from "./MessengerComposer";
@@ -174,6 +175,7 @@ export function ThreadPanel(props: {
   const archiveLabel = archived ? "重新打开" : "收尾";
   const expanded = props.expanded === true;
   const standalone = props.standalone === true;
+  const isMobile = useMediaQuery("max-md");
   const expandLabel = expanded ? "还原宽度" : "展开面板";
   const subscribed = isTopicSubscribed(space, props.room.id, root.seq, { root, replies });
   const subscribeLabel = subscribed ? "取消订阅话题" : "订阅话题";
@@ -366,7 +368,7 @@ export function ThreadPanel(props: {
           {!standalone && (
             <button
               type="button"
-              className="mx-icon-btn"
+              className="mx-icon-btn mx-desktop-only-action"
               aria-label="关闭"
               data-tip="关闭"
               data-tip-pos="below"
@@ -481,7 +483,9 @@ export function ThreadPanel(props: {
           ? {}
           : { onRestoreDraftRef: props.onRestoreDraftRef })}
       />
-      <BotSelectionToolbar viewport={scrollElement} onQuote={(text) => quoteRef.current(text)} />
+      {!isMobile ? (
+        <BotSelectionToolbar viewport={scrollElement} onQuote={(text) => quoteRef.current(text)} />
+      ) : null}
     </aside>
   );
 }

@@ -57,7 +57,7 @@ export function MobileThreadUndoNotice() {
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-4 bottom-[calc(env(safe-area-inset-bottom)+78px)] z-40 flex justify-center md:hidden"
+      className="mobile-undo-bar pointer-events-none fixed inset-x-4 z-50 flex justify-center md:hidden"
     >
       <div className="mobile-glass-dock-pill pointer-events-auto flex items-center gap-3 rounded-full py-2 pr-2.5 pl-4 text-xs text-foreground">
         <span className="font-medium">

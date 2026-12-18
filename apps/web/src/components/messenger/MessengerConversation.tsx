@@ -11,14 +11,15 @@ import {
   ChevronLeftIcon,
   EllipsisIcon,
   ImageIcon,
+  ListChecksIcon,
   MegaphoneIcon,
   MessageSquareIcon,
+  MessagesSquareIcon,
   PanelRightIcon,
   PinIcon,
   PinOffIcon,
   SearchIcon,
   SlidersHorizontalIcon,
-  SquareMenuIcon,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
@@ -59,7 +60,7 @@ import {
   type MxSession,
   type MxSpace,
 } from "./messengerModel";
-import { toggleFocusRailOpen, useMessengerUiState } from "./messengerUiStore";
+import { toggleFocusRailOpen, togglePinRoom, useMessengerUiState } from "./messengerUiStore";
 import { THREAD_DETAILS_CARD_GAP } from "../chat/threadDetailsCardLayout";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Toggle } from "../ui/toggle";
@@ -68,7 +69,6 @@ import {
   MobileBottomSheetItem,
   MobileBottomSheetSeparator,
 } from "../mobile/MobileBottomSheet";
-import { toggleMobilePinnedRoom, useMobilePinnedRoomIds } from "../mobile/mobileNavStore";
 import type { BotSpaceConnection } from "./useBotSpace";
 
 /**
@@ -153,8 +153,7 @@ export function MessengerConversation(props: {
   });
   const ui = useMessengerUiState();
   const isMobileView = props.onBackToList !== undefined;
-  const pinnedRoomIds = useMobilePinnedRoomIds();
-  const isRoomPinned = pinnedRoomIds.includes(room.id);
+  const isRoomPinned = ui.pinnedRoomIds.includes(room.id);
   const [roomSheetOpen, setRoomSheetOpen] = useState(false);
   const [focusSheetOpen, setFocusSheetOpen] = useState(false);
   const [focusPopoverOpen, setFocusPopoverOpen] = useState(false);
@@ -736,7 +735,7 @@ export function MessengerConversation(props: {
                       data-tip={focusPopoverVisible ? undefined : focusSummaryTip}
                       data-tip-pos="below"
                     >
-                      <SquareMenuIcon className="size-4" />
+                      <MessagesSquareIcon className="size-4" />
                     </Toggle>
                   );
                 return focusMode === "popover" ? (
@@ -929,8 +928,38 @@ export function MessengerConversation(props: {
               }
               label={isRoomPinned ? <T>Unpin conversation</T> : <T>Pin conversation</T>}
               onClick={() => {
-                toggleMobilePinnedRoom(room.id);
+                togglePinRoom(room.id);
                 setRoomSheetOpen(false);
+              }}
+            />
+            <MobileBottomSheetItem
+              icon={<ListChecksIcon className="size-5" />}
+              label={<T>Room tasks</T>}
+              trailing={
+                waitingTopics.length +
+                  unansweredChoices.length +
+                  runningTopics.length +
+                  queuedTopics.length +
+                  snoozedTopics.length +
+                  completedTopics.length +
+                  settledTopics.length +
+                  scheduledEntries.length >
+                0 ? (
+                  <span className="rounded-full bg-foreground/[0.08] px-2 py-0.5 text-xs font-semibold tabular-nums text-muted-foreground">
+                    {waitingTopics.length +
+                      unansweredChoices.length +
+                      runningTopics.length +
+                      queuedTopics.length +
+                      snoozedTopics.length +
+                      completedTopics.length +
+                      settledTopics.length +
+                      scheduledEntries.length}
+                  </span>
+                ) : null
+              }
+              onClick={() => {
+                setRoomSheetOpen(false);
+                setFocusSheetOpen(true);
               }}
             />
             {props.onToggleSearch ? (
@@ -946,7 +975,7 @@ export function MessengerConversation(props: {
             {noticeToggleHandler ? (
               <MobileBottomSheetItem
                 icon={<MegaphoneIcon className="size-5" />}
-                label="群公告"
+                label={<T>Channel notice</T>}
                 onClick={() => {
                   setRoomSheetOpen(false);
                   noticeToggleHandler();

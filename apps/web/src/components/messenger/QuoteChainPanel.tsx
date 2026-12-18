@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { ArrowDownIcon, ChevronLeftIcon, Maximize2Icon, Minimize2Icon, XIcon } from "lucide-react";
 import { useRef } from "react";
 
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { BotSelectionToolbar } from "./BotSelectionToolbar";
 import { LoadEarlierMessages } from "./LoadEarlierMessages";
 import { MessageItem } from "./MessageItem";
@@ -34,6 +35,7 @@ export function QuoteChainPanel(props: {
   readonly demo?: boolean;
 }) {
   const { space, root, now, actions } = props;
+  const isMobile = useMediaQuery("max-md");
   const chain = quoteChainMessages(space, props.room.id, root.seq);
   const {
     attach: scrollRef,
@@ -114,7 +116,7 @@ export function QuoteChainPanel(props: {
           )}
           <button
             type="button"
-            className="mx-icon-btn"
+            className="mx-icon-btn mx-desktop-only-action"
             aria-label="关闭"
             data-tip="关闭"
             data-tip-pos="below"
@@ -181,7 +183,9 @@ export function QuoteChainPanel(props: {
           ? {}
           : { onRestoreDraftRef: props.onRestoreDraftRef })}
       />
-      <BotSelectionToolbar viewport={scrollElement} onQuote={(text) => quoteRef.current(text)} />
+      {!isMobile ? (
+        <BotSelectionToolbar viewport={scrollElement} onQuote={(text) => quoteRef.current(text)} />
+      ) : null}
     </aside>
   );
 }

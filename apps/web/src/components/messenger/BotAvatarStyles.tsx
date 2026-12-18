@@ -2,7 +2,16 @@
 import type { BotAvatarEyes, BotAvatarShape } from "@t3tools/contracts";
 import { useId } from "react";
 
-export type BotAvatarStyleGroup = "pop" | "keycap" | "snack" | "sticker" | "pixel" | "classic";
+export type BotAvatarStyleGroup =
+  | "peek"
+  | "loop"
+  | "bite"
+  | "pop"
+  | "keycap"
+  | "snack"
+  | "sticker"
+  | "pixel"
+  | "classic";
 
 export interface BotAvatarStyleGroupDef {
   readonly id: BotAvatarStyleGroup;
@@ -11,6 +20,21 @@ export interface BotAvatarStyleGroupDef {
 }
 
 export const BOT_AVATAR_STYLE_GROUPS: ReadonlyArray<BotAvatarStyleGroupDef> = [
+  {
+    id: "peek",
+    label: "探头",
+    variants: ["peek-01", "peek-02", "peek-03", "peek-04", "peek-05"],
+  },
+  {
+    id: "loop",
+    label: "绕绕",
+    variants: ["loop-01", "loop-02", "loop-03", "loop-04", "loop-05"],
+  },
+  {
+    id: "bite",
+    label: "缺一口",
+    variants: ["bite-01", "bite-02", "bite-03", "bite-04", "bite-05"],
+  },
   {
     id: "pop",
     label: "歪头积木",
@@ -80,6 +104,9 @@ export const ALL_BOT_AVATAR_SHAPES: ReadonlyArray<BotAvatarShape> = BOT_AVATAR_S
 );
 
 export function styleGroupOf(shape: BotAvatarShape): BotAvatarStyleGroup {
+  if (shape.startsWith("peek-")) return "peek";
+  if (shape.startsWith("loop-")) return "loop";
+  if (shape.startsWith("bite-")) return "bite";
   if (shape.startsWith("pop-")) return "pop";
   if (shape.startsWith("keycap-")) return "keycap";
   if (shape.startsWith("snack-")) return "snack";
@@ -999,6 +1026,411 @@ function PixelPetSvg(props: {
   );
 }
 
+/** 6. Peek (探头) */
+function PeekStudyEyes(props: {
+  readonly eyes: BotAvatarEyes;
+  readonly dx: number;
+  readonly dy: number;
+}) {
+  const { eyes, dx, dy } = props;
+  if (eyes === "happy") {
+    return (
+      <g fill="none" stroke="#fffef9" strokeWidth={5.2} strokeLinecap="round">
+        <path d="M-22 3 Q-12.5 -10 -3 3" />
+        <path d="M3 3 Q12.5 -10 22 3" />
+      </g>
+    );
+  }
+  if (eyes === "starry") {
+    return (
+      <g fill="#fffef9">
+        <path d="M-12.5 -13 L-9.5 -3 L-1.5 0 L-9.5 3 L-12.5 13 L-15.5 3 L-23.5 0 L-15.5 -3 Z" />
+        <path d="M12.5 -13 L15.5 -3 L23.5 0 L15.5 3 L12.5 13 L9.5 3 L1.5 0 L9.5 -3 Z" />
+      </g>
+    );
+  }
+  if (eyes === "cool") {
+    return (
+      <g>
+        <rect x={-26} y={-9} width={22} height={15} rx={6} fill="#fffef9" />
+        <rect x={4} y={-9} width={22} height={15} rx={6} fill="#fffef9" />
+        <rect x={-23} y={-6} width={16} height={9} rx={3.5} fill="#101012" />
+        <rect x={7} y={-6} width={16} height={9} rx={3.5} fill="#101012" />
+        <line x1={-4} y1={-1.5} x2={4} y2={-1.5} stroke="#fffef9" strokeWidth={3.5} />
+      </g>
+    );
+  }
+  if (eyes === "wink") {
+    return (
+      <g>
+        <ellipse cx={-12.5} cy={0} rx={11.8} ry={16} fill="#fffef9" />
+        <ellipse cx={-12.5 + dx} cy={dy} rx={5.9} ry={8.4} fill="#101012" />
+        <path
+          d="M3 2 Q12.5 -10 22 2"
+          fill="none"
+          stroke="#fffef9"
+          strokeWidth={5.2}
+          strokeLinecap="round"
+        />
+      </g>
+    );
+  }
+  if (eyes === "sleepy") {
+    return (
+      <g>
+        <path d="M-24 -1 H-1 C-1 13 -24 13 -24 -1 Z" fill="#fffef9" />
+        <path d="M1 -1 H24 C24 13 1 13 1 -1 Z" fill="#fffef9" />
+        <circle cx={-12.5 + dx * 0.6} cy={4} r={4.2} fill="#101012" />
+        <circle cx={12.5 + dx * 0.6} cy={4} r={4.2} fill="#101012" />
+      </g>
+    );
+  }
+  if (eyes === "bigsmall") {
+    return (
+      <g>
+        <ellipse cx={-12.5} cy={0} rx={12.6} ry={16.8} fill="#fffef9" />
+        <ellipse cx={-12.5 + dx} cy={dy} rx={6.2} ry={8.8} fill="#101012" />
+        <ellipse cx={13} cy={1} rx={8.8} ry={12} fill="#fffef9" />
+        <ellipse cx={13 + dx * 0.75} cy={1 + dy * 0.75} rx={4.5} ry={6.2} fill="#101012" />
+      </g>
+    );
+  }
+  return (
+    <g>
+      <ellipse cx={-12.5} cy={0} rx={11.8} ry={16} fill="#fffef9" />
+      <ellipse cx={-12.5 + dx} cy={dy} rx={5.9} ry={8.4} fill="#101012" />
+      <ellipse cx={12.5} cy={0} rx={11.8} ry={16} fill="#fffef9" />
+      <ellipse cx={12.5 + dx} cy={dy} rx={5.9} ry={8.4} fill="#101012" />
+    </g>
+  );
+}
+
+function PeekStudySvg(props: {
+  readonly variant: BotAvatarShape;
+  readonly eyes: BotAvatarEyes;
+  readonly ink: string;
+  readonly size: number;
+  readonly uid: string;
+}) {
+  const { variant, eyes, ink, size, uid } = props;
+  const bgInk = isDarkHex(ink) ? shadeHex(ink, 0.55) : ink;
+  const config: Record<
+    string,
+    { d: string; ex: number; ey: number; rot: number; dx: number; dy: number }
+  > = {
+    "peek-01": {
+      d: "M-15 116V87Q-14 63 14 48L45 32C82 12 103 64 95 117Z",
+      ex: 59,
+      ey: 54,
+      rot: -18,
+      dx: 4,
+      dy: -2,
+    },
+    "peek-02": {
+      d: "M107 105L47 108C20 108 17 83 36 63L59 39Q75 21 108 20Z",
+      ex: 57,
+      ey: 67,
+      rot: 24,
+      dx: -4,
+      dy: -1,
+    },
+    "peek-03": {
+      d: "M-10 -10H75L76 26C79 70 62 86 40 86C10 86 4 59 -10 58Z",
+      ex: 44,
+      ey: 58,
+      rot: 12,
+      dx: 1,
+      dy: 6,
+    },
+    "peek-04": {
+      d: "M9 110V47C9 13 47 8 52 44C62 19 92 30 92 59V110Z",
+      ex: 49,
+      ey: 57,
+      rot: 8,
+      dx: -3,
+      dy: -4,
+    },
+    "peek-05": {
+      d: "M-10 109L-9 21C29 4 41 12 49 34L68 81Q78 102 69 109Z",
+      ex: 37,
+      ey: 54,
+      rot: -28,
+      dx: 4,
+      dy: 3,
+    },
+  };
+  const c = config[variant] ?? config["peek-01"]!;
+  return (
+    <svg className="mx-bloub-svg" viewBox="0 0 100 100" width={size} height={size} aria-hidden>
+      <defs>
+        <clipPath id={`${uid}p`}>
+          <circle cx={50} cy={50} r={48} />
+        </clipPath>
+      </defs>
+      <g clipPath={`url(#${uid}p)`}>
+        <circle cx={50} cy={50} r={48} fill={bgInk} />
+        <path d={c.d} fill="#101012" />
+        <g transform={`translate(${c.ex} ${c.ey}) rotate(${c.rot})`}>
+          <PeekStudyEyes eyes={eyes} dx={c.dx} dy={c.dy} />
+        </g>
+      </g>
+    </svg>
+  );
+}
+
+/** 7. Loop (绕绕) */
+function LoopStudyEyes(props: { readonly eyes: BotAvatarEyes; readonly eyeInk: string }) {
+  const { eyes, eyeInk } = props;
+  if (eyes === "googly") {
+    return (
+      <g>
+        <ellipse cx={-9} cy={0} rx={8} ry={11} fill="#fffef9" stroke={eyeInk} strokeWidth={2.4} />
+        <ellipse cx={9} cy={0} rx={8} ry={11} fill="#fffef9" stroke={eyeInk} strokeWidth={2.4} />
+        <circle cx={-7} cy={0} r={4} fill={eyeInk} />
+        <circle cx={11} cy={0} r={4} fill={eyeInk} />
+      </g>
+    );
+  }
+  if (eyes === "bigsmall") {
+    return (
+      <g fill={eyeInk}>
+        <ellipse cx={-9.5} cy={0} rx={6.8} ry={12} />
+        <ellipse cx={9.5} cy={1} rx={4.6} ry={8} />
+      </g>
+    );
+  }
+  if (eyes === "happy") {
+    return (
+      <g fill="none" stroke={eyeInk} strokeWidth={5.2} strokeLinecap="round">
+        <path d="M-16 3 Q-9 -8 -2 3" />
+        <path d="M2 3 Q9 -8 16 3" />
+      </g>
+    );
+  }
+  if (eyes === "starry") {
+    return (
+      <g fill={eyeInk}>
+        <path d="M-9 -10 L-6.8 -2.4 L0 0 L-6.8 2.4 L-9 10 L-11.2 2.4 L-18 0 L-11.2 -2.4 Z" />
+        <path d="M9 -10 L11.2 -2.4 L18 0 L11.2 2.4 L9 10 L6.8 2.4 L0 0 L6.8 -2.4 Z" />
+      </g>
+    );
+  }
+  if (eyes === "cool") {
+    return (
+      <g fill={eyeInk}>
+        <rect x={-21} y={-7} width={18} height={13} rx={5} />
+        <rect x={3} y={-7} width={18} height={13} rx={5} />
+        <rect x={-4} y={-2} width={8} height={4} rx={2} />
+      </g>
+    );
+  }
+  if (eyes === "wink") {
+    return (
+      <g>
+        <ellipse cx={-9} cy={0} rx={5.9} ry={11} fill={eyeInk} />
+        <path
+          d="M2 2 Q9 -8 16 2"
+          fill="none"
+          stroke={eyeInk}
+          strokeWidth={5}
+          strokeLinecap="round"
+        />
+      </g>
+    );
+  }
+  if (eyes === "sleepy") {
+    return (
+      <g fill="none" stroke={eyeInk} strokeWidth={5.2} strokeLinecap="round">
+        <line x1={-15} y1={1} x2={-3} y2={1} />
+        <line x1={3} y1={1} x2={15} y2={1} />
+      </g>
+    );
+  }
+  return (
+    <g fill={eyeInk}>
+      <ellipse cx={-9} cy={0} rx={5.9} ry={11} />
+      <ellipse cx={9} cy={0} rx={5.9} ry={11} />
+    </g>
+  );
+}
+
+function LoopStudySvg(props: {
+  readonly variant: BotAvatarShape;
+  readonly eyes: BotAvatarEyes;
+  readonly ink: string;
+  readonly size: number;
+}) {
+  const { variant, eyes, ink, size } = props;
+  const eyeInk = isDarkHex(ink) ? "#f8fafc" : "#101012";
+  const config: Record<string, { d: string; cx: number; cy: number; rot: number }> = {
+    "loop-01": {
+      d: "M10 72Q12 39 23 38C39 36 27 79 43 79C60 79 35 17 58 17C75 17 61 72 77 72Q87 72 90 42",
+      cx: 50,
+      cy: 50,
+      rot: -7,
+    },
+    "loop-02": {
+      d: "M16 74C-8 46 52 32 75 28C114 22 67 84 46 84C13 84 31 10 47 12C63 14 94 53 83 77",
+      cx: 52,
+      cy: 51,
+      rot: 14,
+    },
+    "loop-03": {
+      d: "M11 66C-2 34 58 -1 39 26C28 42 7 87 31 83C53 79 87 0 65 18C49 31 46 93 74 80Q88 73 90 49",
+      cx: 50,
+      cy: 56,
+      rot: 9,
+    },
+    "loop-04": {
+      d: "M27 88C32 71 4 65 11 48C15 38 27 42 32 32C37 22 40 8 57 13C68 16 65 30 76 33C95 38 97 54 80 64C65 73 83 87 62 86Q50 85 42 79",
+      cx: 51,
+      cy: 53,
+      rot: -12,
+    },
+    "loop-05": {
+      d: "M10 66Q12 31 28 30C59 28 63 85 81 76C99 67 78 13 62 21C45 29 52 91 31 81Q20 76 27 56",
+      cx: 49,
+      cy: 51,
+      rot: -18,
+    },
+  };
+  const c = config[variant] ?? config["loop-01"]!;
+  return (
+    <svg className="mx-bloub-svg" viewBox="0 0 100 100" width={size} height={size} aria-hidden>
+      <path d={c.d} fill="none" stroke={ink} strokeLinecap="round" strokeWidth={13} />
+      <g transform={`translate(${c.cx} ${c.cy}) rotate(${c.rot})`}>
+        <LoopStudyEyes eyes={eyes} eyeInk={eyeInk} />
+      </g>
+    </svg>
+  );
+}
+
+/** 8. Bite (缺一口) */
+function BiteStudyEyes(props: { readonly eyes: BotAvatarEyes }) {
+  const { eyes } = props;
+  if (eyes === "googly") {
+    return (
+      <g>
+        <ellipse cx={-8.5} cy={0} rx={6.4} ry={8} fill="#fffef9" />
+        <ellipse cx={8.5} cy={0} rx={6.4} ry={8} fill="#fffef9" />
+        <circle cx={-6.8} cy={0} r={3.1} fill="#101012" />
+        <circle cx={10.2} cy={0} r={3.1} fill="#101012" />
+      </g>
+    );
+  }
+  if (eyes === "bigsmall") {
+    return (
+      <g fill="#fffef9">
+        <ellipse cx={-8.5} cy={0} rx={5.8} ry={7.6} />
+        <ellipse cx={8.5} cy={0.8} rx={3.8} ry={5.2} />
+      </g>
+    );
+  }
+  if (eyes === "happy") {
+    return (
+      <g fill="none" stroke="#fffef9" strokeWidth={4.4} strokeLinecap="round">
+        <path d="M-13.5 2 Q-8 -5.5 -2.5 2" />
+        <path d="M2.5 2 Q8 -5.5 13.5 2" />
+      </g>
+    );
+  }
+  if (eyes === "starry") {
+    return (
+      <g fill="#fffef9">
+        <path d="M-8 -7.5 L-6 -2 L-0.5 0 L-6 2 L-8 7.5 L-10 2 L-15.5 0 L-10 -2 Z" />
+        <path d="M8 -7.5 L10 -2 L15.5 0 L10 2 L8 7.5 L6 2 L0.5 0 L6 -2 Z" />
+      </g>
+    );
+  }
+  if (eyes === "cool") {
+    return (
+      <g fill="#101012">
+        <rect x={-18} y={-5.5} width={15} height={11} rx={4} />
+        <rect x={3} y={-5.5} width={15} height={11} rx={4} />
+        <rect x={-4} y={-1.5} width={8} height={3} rx={1.5} />
+      </g>
+    );
+  }
+  if (eyes === "wink") {
+    return (
+      <g>
+        <ellipse cx={-8} cy={0} rx={4.8} ry={6.4} fill="#fffef9" />
+        <path
+          d="M2.5 1.5 Q8 -5.5 13.5 1.5"
+          fill="none"
+          stroke="#fffef9"
+          strokeWidth={4.2}
+          strokeLinecap="round"
+        />
+      </g>
+    );
+  }
+  if (eyes === "sleepy") {
+    return (
+      <g fill="none" stroke="#fffef9" strokeWidth={4.4} strokeLinecap="round">
+        <line x1={-13} y1={0.5} x2={-3} y2={0.5} />
+        <line x1={3} y1={0.5} x2={13} y2={0.5} />
+      </g>
+    );
+  }
+  return (
+    <g fill="#fffef9">
+      <ellipse cx={-8} cy={0} rx={4.8} ry={6.4} />
+      <ellipse cx={8} cy={0} rx={4.8} ry={6.4} />
+    </g>
+  );
+}
+
+function BiteStudySvg(props: {
+  readonly variant: BotAvatarShape;
+  readonly eyes: BotAvatarEyes;
+  readonly ink: string;
+  readonly size: number;
+}) {
+  const { variant, eyes, ink, size } = props;
+  const config: Record<string, { d: string; cx: number; cy: number; rot: number }> = {
+    "bite-01": {
+      d: "M11 81V45C11 5 80 -3 91 39L48 57L92 62Q88 85 62 85H11Z",
+      cx: 49,
+      cy: 32,
+      rot: -9,
+    },
+    "bite-02": {
+      d: "M6 83L9 46L26 51L21 26L43 39L50 9L63 36L88 18L79 46L97 47L77 84Z",
+      cx: 55,
+      cy: 59,
+      rot: 4,
+    },
+    "bite-03": {
+      d: "M5 82V36C5 11 47 8 50 40H96V59L83 54L75 63L66 55L57 63L45 56L32 66L91 71L91 82Z",
+      cx: 27,
+      cy: 37,
+      rot: 0,
+    },
+    "bite-04": {
+      d: "M12 89L12 29Q12 5 31 10Q43 12 45 37L59 17Q73 0 85 15Q91 24 80 41C75 51 91 53 91 71V89Z",
+      cx: 52,
+      cy: 62,
+      rot: -6,
+    },
+    "bite-05": {
+      d: "M7 51C7 1 90 0 93 47V86L72 68L57 86L41 69L23 86L7 72Z",
+      cx: 65,
+      cy: 41,
+      rot: 12,
+    },
+  };
+  const c = config[variant] ?? config["bite-01"]!;
+  return (
+    <svg className="mx-bloub-svg" viewBox="0 0 100 100" width={size} height={size} aria-hidden>
+      <path d={c.d} fill={ink} />
+      <g transform={`translate(${c.cx} ${c.cy}) rotate(${c.rot})`}>
+        <BiteStudyEyes eyes={eyes} />
+      </g>
+    </svg>
+  );
+}
+
 export function StyledBotAvatarSvg(props: {
   readonly variant: BotAvatarShape;
   readonly eyes: BotAvatarEyes;
@@ -1009,6 +1441,15 @@ export function StyledBotAvatarSvg(props: {
   const uid = `bav${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const group = styleGroupOf(variant);
 
+  if (group === "peek") {
+    return <PeekStudySvg variant={variant} eyes={eyes} ink={ink} size={size} uid={uid} />;
+  }
+  if (group === "loop") {
+    return <LoopStudySvg variant={variant} eyes={eyes} ink={ink} size={size} />;
+  }
+  if (group === "bite") {
+    return <BiteStudySvg variant={variant} eyes={eyes} ink={ink} size={size} />;
+  }
   if (group === "pop") {
     return <PopBlockSvg variant={variant} eyes={eyes} ink={ink} size={size} uid={uid} />;
   }

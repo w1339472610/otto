@@ -137,34 +137,28 @@ it("renders collapsible active, completed, and settled groups with bot status av
     { router: false },
   );
 
-  // Four collapsible groups: 待处理 (expanded), 进行中 (expanded), 已完成 (expanded), 已收尾 (collapsed by default).
-  const waitingToggle = screen.getByRole("button", { name: /^待处理/ });
+  // Three collapsible groups: 进行中 (expanded), 已完成 (expanded, with waiting items pinned at top), 已收尾 (collapsed by default).
   const activeToggle = screen.getByRole("button", { name: /^进行中/ });
-  const completedToggle = screen.getByRole("button", { name: "已完成 1" });
+  const completedToggle = screen.getByRole("button", { name: "已完成 2" });
   const settledToggle = screen.getByRole("button", { name: "已收尾 1" });
-  await expect.element(waitingToggle).toHaveAttribute("aria-expanded", "true");
   await expect.element(activeToggle).toHaveAttribute("aria-expanded", "true");
   await expect.element(completedToggle).toHaveAttribute("aria-expanded", "true");
   await expect.element(settledToggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByRole("button", { name: /^待处理/ }).query()).toBeNull();
 
-  // Bot status avatars render with distinct status attributes.
-  expect(screen.container.querySelector('.mx-fc-av[data-status="waiting"]')).not.toBeNull();
-  expect(screen.container.querySelector('.mx-fc-av[data-status="running"]')).not.toBeNull();
-  expect(screen.container.querySelector('.mx-fc-av[data-status="done"]')).not.toBeNull();
+  // Status icons render with distinct status attributes; completed row does not repeat 已完成.
+  expect(screen.container.querySelector('.mx-fc-status-ico[data-status="waiting"]')).not.toBeNull();
+  expect(screen.container.querySelector('.mx-fc-status-ico[data-status="running"]')).not.toBeNull();
+  expect(screen.container.querySelector('.mx-fc-status-ico[data-status="done"]')).not.toBeNull();
   await expect.element(screen.getByText("去处理")).toBeVisible();
   await expect.element(screen.getByText("2/3")).toBeVisible();
   await expect.element(screen.getByText("修复登录按钮对齐")).toBeVisible();
+  expect(
+    screen.getByText("修复登录按钮对齐").element().closest(".mx-fc-row-wrap")?.textContent,
+  ).not.toContain("已完成");
   expect(screen.getByText("修复头像裁剪").query()).toBeNull();
 
-  // Collapsing 待处理 hides waiting items and keeps an amber warning dot.
-  await userEvent.click(waitingToggle);
-  await expect.element(waitingToggle).toHaveAttribute("aria-expanded", "false");
-  expect(screen.getByText("OAuth 回调超时修复").query()).toBeNull();
-  expect(screen.container.querySelector(".mx-fc-warn-dot")).not.toBeNull();
-  await userEvent.click(waitingToggle);
-  await expect.element(screen.getByText("OAuth 回调超时修复")).toBeVisible();
-
-  // Collapsing 进行中 hides running items without hiding waiting items.
+  // Collapsing 进行中 hides running items without hiding items in 已完成.
   await userEvent.click(activeToggle);
   await expect.element(activeToggle).toHaveAttribute("aria-expanded", "false");
   expect(screen.getByText("整理 Notion 发布清单").query()).toBeNull();
@@ -172,11 +166,14 @@ it("renders collapsible active, completed, and settled groups with bot status av
   await userEvent.click(activeToggle);
   await expect.element(screen.getByText("整理 Notion 发布清单")).toBeVisible();
 
-  // Collapsing 已完成 hides completed items.
+  // Collapsing 已完成 hides both waiting and completed items and shows an amber warning dot.
   await userEvent.click(completedToggle);
   await expect.element(completedToggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByText("OAuth 回调超时修复").query()).toBeNull();
   expect(screen.getByText("修复登录按钮对齐").query()).toBeNull();
+  expect(screen.container.querySelector(".mx-fc-warn-dot")).not.toBeNull();
   await userEvent.click(completedToggle);
+  await expect.element(screen.getByText("OAuth 回调超时修复")).toBeVisible();
   await expect.element(screen.getByText("修复登录按钮对齐")).toBeVisible();
 
   // Hovering a completed item exposes the 收尾 action.
@@ -334,8 +331,8 @@ it("shows a detail hover card for active tasks and unanswered choices", async ()
     { router: false },
   );
 
-  // Waiting items appear in 待处理 and do not render an empty 进行中 section.
-  await expect.element(screen.getByRole("button", { name: /^待处理/ })).toBeVisible();
+  // Waiting items appear in 已完成 and do not render an empty 进行中 section.
+  await expect.element(screen.getByRole("button", { name: /^已完成/ })).toBeVisible();
   expect(screen.getByRole("button", { name: /^进行中/ }).query()).toBeNull();
 
   const taskRow = screen
@@ -401,11 +398,15 @@ it("renders pinned messages in a collapsible block that jumps to the original me
     { router: false },
   );
 
-  // Channel notice section sits at the very bottom after empty state, settled group, and drawer actions.
-  const sectionFirstLabels = [...screen.container.querySelectorAll(".mx-fc-sec")].map(
-    (section) => section.querySelector(".mx-fc-label")?.textContent,
+  // Two zones: topics zone (empty state + settled group) and tools zone (media + notice).
+  const sections = [...screen.container.querySelectorAll(".mx-fc-sec")];
+  expect(sections).toHaveLength(2);
+  expect(sections[0]?.querySelector(".mx-fc-empty")?.textContent).toBe("当前无待办");
+  expect(sections[0]?.querySelector(".mx-fc-group-title")?.textContent).toBe("已收尾");
+  const toolLabels = [...(sections[1]?.querySelectorAll(".mx-fc-label") ?? [])].map(
+    (el) => el.textContent,
   );
-  expect(sectionFirstLabels).toStrictEqual(["当前无待办", "已收尾", "图片、文件和链接", "群公告"]);
+  expect(toolLabels).toStrictEqual(["图片、文件和链接", "群公告"]);
 
   const noticeToggle = screen.getByRole("button", { name: "群公告 已设置" });
   await expect.element(noticeToggle).toBeVisible();
@@ -517,16 +518,20 @@ it("groups multi-assistant tasks in the same topic into one topic row and settle
     { router: false },
   );
 
-  // Running topic sits in 进行中 and completed topic sits in 已完成.
-  const sectionFirstLabels = [...screen.container.querySelectorAll(".mx-fc-sec")].map(
-    (section) => section.querySelector(".mx-fc-label")?.textContent,
+  // Running topic sits in 进行中 and completed topic sits in 已完成, without repeating status words.
+  const groupTitles = [...screen.container.querySelectorAll(".mx-fc-group-title")].map(
+    (el) => el.textContent,
   );
-  expect(sectionFirstLabels).toStrictEqual(["进行中", "已完成"]);
+  expect(groupTitles).toStrictEqual(["进行中", "已完成"]);
   await expect.element(screen.getByText("创建 serial-demo.txt")).toBeVisible();
   await expect.element(screen.getByText("创建并核对 topic-verify.txt")).toBeVisible();
 
-  // Hovering a multi-task topic reveals all subtasks in the hover card.
+  // Running task without step uses a calm status icon and omits redundant 进行中 text.
   const runningRow = screen.getByText("创建 serial-demo.txt").element().closest("button")!;
+  expect(runningRow.textContent).not.toContain("进行中");
+  expect(runningRow.querySelector('.mx-fc-status-ico[data-status="running"]')).not.toBeNull();
+
+  // Hovering a multi-task topic reveals all subtasks in the hover card.
   await userEvent.hover(runningRow);
   await expect
     .poll(() => document.querySelector("[data-slot='tooltip-popup']")?.textContent ?? "")
@@ -737,15 +742,13 @@ it("renders scheduled tasks in the focus card with hover details and quick run/t
     { router: false },
   );
 
-  const sectionFirstLabels = [...screen.container.querySelectorAll(".mx-fc-sec")].map(
-    (section) => section.querySelector(".mx-fc-label")?.textContent,
+  const sections = [...screen.container.querySelectorAll(".mx-fc-sec")];
+  expect(sections).toHaveLength(2);
+  expect(sections[0]?.querySelector(".mx-fc-empty")?.textContent).toBe("暂无事项话题");
+  const toolLabels = [...(sections[1]?.querySelectorAll(".mx-fc-label") ?? [])].map(
+    (el) => el.textContent,
   );
-  expect(sectionFirstLabels).toStrictEqual([
-    "暂无事项话题",
-    "定时任务",
-    "图片、文件和链接",
-    "群公告",
-  ]);
+  expect(toolLabels).toStrictEqual(["定时任务", "图片、文件和链接", "群公告"]);
 
   await expect.element(screen.getByText("每日发布巡检", { exact: true }).query()).toBeNull();
 

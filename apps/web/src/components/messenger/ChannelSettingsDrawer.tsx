@@ -215,7 +215,7 @@ function ChannelProfileEditor(props: {
             {mode === "text" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 8, width: "100%" }}>
                 <input
-                  className="h-8 rounded-md border border-border bg-card px-2.5 text-center text-xs"
+                  className="h-8 rounded-md border border-border bg-card px-2.5 text-center text-xs max-md:h-10 max-md:text-base"
                   aria-label="头像文字"
                   value={textValue}
                   placeholder="留空默认取频道名首字（最多 2 字）"
@@ -250,7 +250,7 @@ function ChannelProfileEditor(props: {
                   ))}
                 </div>
                 <input
-                  className="h-8 rounded-md border border-border bg-card px-2.5 text-center text-xs"
+                  className="h-8 rounded-md border border-border bg-card px-2.5 text-center text-xs max-md:h-10 max-md:text-base"
                   aria-label="自定义表情"
                   value={emojiValue}
                   placeholder="或输入任意 Emoji"

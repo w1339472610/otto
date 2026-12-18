@@ -2,6 +2,8 @@ import { T, useGT } from "gt-react";
 import {
   ArchiveIcon,
   ArrowUpRightIcon,
+  BellIcon,
+  BellOffIcon,
   CheckIcon,
   ChevronDownIcon,
   Clock3Icon,
@@ -21,10 +23,13 @@ import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { useNavigate } from "@tanstack/react-router";
 import { useActiveScheduledTasksCount } from "../scheduledTasks/SidebarScheduledTasksButton";
 import { groupFocusTopics, type FocusTopicEntry } from "../messenger/ConversationFocusCard";
+import { CreateChannelDialog } from "../messenger/CreateChannelDialog";
+import { buildSnoozePresets, formatSnoozeUntilZh } from "../messenger/digestSnooze";
 import { AssistantFace, IdentityFace } from "../messenger/Faces";
 import {
   assistantOf,
   elapsedText,
+  isTaskSnoozedAt,
   listTime,
   ME,
   spaceTasks,
@@ -32,7 +37,12 @@ import {
   type MxMessage,
   type MxSpace,
 } from "../messenger/messengerModel";
-import { snoozeTask, unsnoozeTask, useMessengerUiState } from "../messenger/messengerUiStore";
+import {
+  snoozeTask,
+  unsnoozeTask,
+  useMessengerUiState,
+  type SnoozedTaskEntry,
+} from "../messenger/messengerUiStore";
 import {
   MobileBottomSheet,
   MobileBottomSheetItem,
@@ -44,8 +54,14 @@ import { setMobileDockStatus } from "./mobileNavStore";
 
 type MobileTaskFilter = "all" | "waiting" | "running" | "settled";
 
-export function countSpaceWaitingItems(space: MxSpace): number {
-  const { waitingTopics, completedTopics } = groupFocusTopics(space, spaceTasks(space));
+export function countSpaceWaitingItems(
+  space: MxSpace,
+  options?: {
+    readonly now?: number;
+    readonly localSnoozedTasks?: Readonly<Record<string, SnoozedTaskEntry>>;
+  },
+): number {
+  const { waitingTopics, completedTopics } = groupFocusTopics(space, spaceTasks(space), options);
   const unansweredChoices = space.messages.filter(
     (msg) =>
       msg.by !== ME &&
@@ -76,7 +92,7 @@ export function MobileTasksTab(props: {
   readonly actions: MxActions;
   readonly onOpenRoom: (roomId: string) => void;
   readonly onOpenAssistantsSettings: () => void;
-  readonly onCreateChannel: () => void;
+  readonly onCreateChannel: (name: string, memberIds: ReadonlyArray<string>) => void;
 }) {
   const { space, now, actions } = props;
   const gt = useGT();
@@ -89,6 +105,7 @@ export function MobileTasksTab(props: {
     environments.find((env) => env.environmentId === primaryEnvironmentId) ?? environments[0];
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [creatingChannel, setCreatingChannel] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<MobileTaskFilter>("all");
@@ -100,20 +117,23 @@ export function MobileTasksTab(props: {
   const [snoozedExpanded, setSnoozedExpanded] = useState(false);
 
   const needle = query.trim().toLowerCase();
-  const buckets = groupFocusTopics(space, spaceTasks(space));
+  const buckets = groupFocusTopics(space, spaceTasks(space), {
+    now,
+    localSnoozedTasks: ui.snoozedTasks,
+  });
 
   const isTopicSnoozed = (topic: FocusTopicEntry) => {
     if (topic.archived) return false;
-    return topic.tasks.some((task) => {
-      const entry = ui.snoozedTasks[task.id];
-      return entry !== undefined && entry.until > now;
-    });
+    return topic.tasks.some((task) => isTaskSnoozedAt(task, now, ui.snoozedTasks));
   };
 
   const snoozeLabelOf = (topic: FocusTopicEntry): string | undefined => {
     for (const task of topic.tasks) {
       const entry = ui.snoozedTasks[task.id];
       if (entry !== undefined && entry.until > now) return entry.label;
+      if (task.snoozedUntil !== undefined && task.snoozedUntil > now) {
+        return formatSnoozeUntilZh(new Date(task.snoozedUntil).toISOString(), now);
+      }
     }
     return undefined;
   };
@@ -146,20 +166,11 @@ export function MobileTasksTab(props: {
     );
   });
 
-  const attentionTopics = [...buckets.waitingTopics, ...buckets.completedTopics]
-    .filter((topic) => !isTopicSnoozed(topic))
-    .filter(matchesTopic);
-  const activeRunTopics = [...buckets.runningTopics, ...buckets.queuedTopics]
-    .filter((topic) => !isTopicSnoozed(topic))
-    .filter(matchesTopic);
-  const snoozedTopics = [
-    ...buckets.waitingTopics,
-    ...buckets.completedTopics,
-    ...buckets.runningTopics,
-    ...buckets.queuedTopics,
-  ]
-    .filter(isTopicSnoozed)
-    .filter(matchesTopic);
+  const attentionTopics = [...buckets.waitingTopics, ...buckets.completedTopics].filter(
+    matchesTopic,
+  );
+  const activeRunTopics = [...buckets.runningTopics, ...buckets.queuedTopics].filter(matchesTopic);
+  const snoozedTopics = buckets.snoozedTopics.filter(matchesTopic);
   const settledTopics = buckets.settledTopics.filter(matchesTopic);
 
   const attentionTotal = attentionTopics.length + unansweredChoices.length;
@@ -182,7 +193,10 @@ export function MobileTasksTab(props: {
   const hasVisible = showAttention || showRunning || showSnoozed || showSettled;
 
   const totalUnread = space.rooms.reduce((sum, room) => sum + room.unread, 0);
-  const globalWaitingBadge = countSpaceWaitingItems(space);
+  const globalWaitingBadge = countSpaceWaitingItems(space, {
+    now,
+    localSnoozedTasks: ui.snoozedTasks,
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the layout-owned dock badges in step with the visible tab
   useLayoutEffect(() => {
@@ -229,16 +243,18 @@ export function MobileTasksTab(props: {
             ? gt`Snoozed · ${{ until: snoozeLabel }}`
             : gt`Snoozed`
           : topic.status === "waiting"
-            ? gt`Waiting for you`
+            ? topic.primaryTask.needsYouReason?.trim() || gt`Waiting for you`
             : topic.status === "running"
               ? topic.primaryTask.step
                 ? gt`Step ${{ index: topic.primaryTask.step.index }}/${{ total: topic.primaryTask.step.total }} · ${{ elapsed: elapsedText(now - topic.startedAt) }}`
                 : gt`Running · ${{ elapsed: elapsedText(now - topic.startedAt) }}`
-              : topic.status === "queued" || topic.status === "waiting_dependency"
-                ? gt`Queued`
-                : topic.status === "failed"
-                  ? gt`Needs attention`
-                  : gt`Has result`;
+              : topic.status === "waiting_dependency"
+                ? gt`Waiting on dependency`
+                : topic.status === "queued"
+                  ? gt`Queued`
+                  : topic.status === "failed"
+                    ? gt`Needs attention`
+                    : topic.primaryTask.needsYouReason?.trim() || gt`Has result`;
 
     const primaryAction: MobileSwipeAction = topic.archived
       ? {
@@ -270,6 +286,7 @@ export function MobileTasksTab(props: {
       <MobileSwipeableRow
         key={rowKey}
         isOpen={openSwipeKey === rowKey}
+        surfaceClassName="mobile-subtle-card-surface"
         onOpenChange={(open) => {
           setOpenSwipeKey((current) => (open ? rowKey : current === rowKey ? null : current));
         }}
@@ -497,7 +514,7 @@ export function MobileTasksTab(props: {
                 type="button"
                 aria-label={gt`Clear search`}
                 onClick={() => setQuery("")}
-                className="flex size-6 items-center justify-center rounded-full text-muted-foreground"
+                className="-mr-1.5 flex size-9 items-center justify-center rounded-full text-muted-foreground"
               >
                 <XIcon className="size-4" />
               </button>
@@ -512,7 +529,7 @@ export function MobileTasksTab(props: {
           if (openSwipeKey !== null) setOpenSwipeKey(null);
         }}
       >
-        <div className="flex items-center gap-2 overflow-x-auto pb-3.5">
+        <div className="mobile-sticky-filter-tabs flex items-center gap-2 overflow-x-auto pb-3.5">
           <button
             type="button"
             data-active={filter === "all" ? "true" : undefined}
@@ -600,7 +617,7 @@ export function MobileTasksTab(props: {
                       <button
                         type="button"
                         onClick={archiveAllCompleted}
-                        className="text-xs font-semibold text-primary active:opacity-70"
+                        className="-my-1.5 rounded-full px-1.5 py-1.5 text-xs font-semibold text-primary active:opacity-70"
                       >
                         <T>Archive all</T>
                       </button>
@@ -640,7 +657,7 @@ export function MobileTasksTab(props: {
                   type="button"
                   aria-expanded={snoozedExpanded}
                   onClick={() => setSnoozedExpanded((value) => !value)}
-                  className="flex w-full items-center justify-between px-1 pb-2 text-xs font-semibold text-muted-foreground"
+                  className="flex min-h-10 w-full items-center justify-between px-1 text-xs font-semibold text-muted-foreground"
                 >
                   <span>
                     <T>Snoozed</T> · {snoozedTotal}
@@ -666,7 +683,7 @@ export function MobileTasksTab(props: {
                   type="button"
                   aria-expanded={settledExpanded}
                   onClick={() => setSettledExpandedOverride(!settledExpanded)}
-                  className="flex w-full items-center justify-between px-1 pb-2 text-xs font-semibold text-muted-foreground"
+                  className="flex min-h-10 w-full items-center justify-between px-1 text-xs font-semibold text-muted-foreground"
                 >
                   <span>
                     <T>Settled</T> · {settledTotal}
@@ -695,7 +712,7 @@ export function MobileTasksTab(props: {
         assistants={space.assistants}
         onOpenAssistantRoom={(assistantId) => props.onOpenRoom(`dm-${assistantId}`)}
         onOpenAssistantsSettings={props.onOpenAssistantsSettings}
-        onPrimaryCreate={props.onCreateChannel}
+        onPrimaryCreate={() => setCreatingChannel(true)}
         primaryCreateLabel={gt`New channel`}
       />
 
@@ -772,6 +789,32 @@ export function MobileTasksTab(props: {
                     setTopicArchived(target, true);
                   }}
                 />
+                {actions.setTaskAttention ? (
+                  <MobileBottomSheetItem
+                    icon={
+                      actionTopic.primaryTask.needsYou ? (
+                        <BellOffIcon className="size-5" />
+                      ) : (
+                        <BellIcon className="size-5" />
+                      )
+                    }
+                    label={
+                      actionTopic.primaryTask.needsYou ? (
+                        <T>Clear needs you</T>
+                      ) : (
+                        <T>Mark needs you</T>
+                      )
+                    }
+                    onClick={() => {
+                      const target = actionTopic;
+                      const nextNeedsYou = !target.primaryTask.needsYou;
+                      setActionTopic(null);
+                      for (const task of target.tasks) {
+                        actions.setTaskAttention?.(task.id, nextNeedsYou);
+                      }
+                    }}
+                  />
+                ) : null}
                 <MobileBottomSheetSeparator />
                 {isTopicSnoozed(actionTopic) ? (
                   <MobileBottomSheetItem
@@ -782,28 +825,47 @@ export function MobileTasksTab(props: {
                       setActionTopic(null);
                       for (const task of target.tasks) {
                         unsnoozeTask(task.id);
+                        actions.snoozeTask?.(task.id, null);
                       }
                     }}
                   />
                 ) : (
-                  <MobileBottomSheetItem
-                    icon={<ClockIcon className="size-5" />}
-                    label={<T>Snooze 1 hour</T>}
-                    onClick={() => {
-                      const target = actionTopic;
-                      setActionTopic(null);
-                      snoozeTask(target.primaryTask.id, {
-                        until: now + 3_600_000,
-                        label: gt`1 hour`,
-                      });
-                    }}
-                  />
+                  buildSnoozePresets(now).map((preset) => (
+                    <MobileBottomSheetItem
+                      key={preset.id}
+                      icon={<ClockIcon className="size-5" />}
+                      label={preset.label}
+                      description={preset.hint}
+                      onClick={() => {
+                        const target = actionTopic;
+                        const untilMs = Date.parse(preset.untilIso);
+                        setActionTopic(null);
+                        for (const task of target.tasks) {
+                          if (actions.snoozeTask) {
+                            actions.snoozeTask(task.id, preset.untilIso, preset.label);
+                          } else if (Number.isFinite(untilMs)) {
+                            snoozeTask(task.id, { until: untilMs, label: preset.label });
+                          }
+                        }
+                      }}
+                    />
+                  ))
                 )}
               </>
             )}
           </>
         ) : null}
       </MobileBottomSheet>
+
+      <CreateChannelDialog
+        open={creatingChannel}
+        assistants={space.assistants}
+        onClose={() => setCreatingChannel(false)}
+        onCreate={(name, memberIds) => {
+          setCreatingChannel(false);
+          props.onCreateChannel(name, memberIds);
+        }}
+      />
     </div>
   );
 }

@@ -66,6 +66,7 @@ export function MobileTabDock(props: {
   };
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLElement>) => {
+    suppressNextClickRef.current = false;
     if (event.button !== 0 && event.pointerType === "mouse") return;
     const nav = navRef.current;
     if (nav === null) return;
@@ -107,7 +108,11 @@ export function MobileTabDock(props: {
     }
     const targetTab = dragState?.hoverTab ?? props.activeTab;
     setDragState(null);
-    if (commit && targetTab !== props.activeTab) {
+    if (!commit) {
+      suppressNextClickRef.current = false;
+      return;
+    }
+    if (targetTab !== props.activeTab) {
       selectTab(targetTab);
     }
   };

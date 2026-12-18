@@ -322,7 +322,7 @@ export function ChannelMediaDrawer(props: {
         </div>
         <button
           type="button"
-          className="mx-botset-circle"
+          className="mx-botset-circle mx-desktop-only-action"
           aria-label="关闭面板"
           data-tip="关闭"
           onClick={props.onClose}

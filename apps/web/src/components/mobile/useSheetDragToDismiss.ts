@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -26,10 +27,12 @@ interface SheetDragGesture {
 type SheetDragDirection = "down" | "left";
 
 function findScrollParent(element: Element | null): HTMLElement | null {
-  let current = element?.parentElement ?? null;
+  let current: Element | null = element;
   while (current !== null) {
-    const overflowY = getComputedStyle(current).overflowY;
-    if (overflowY === "auto" || overflowY === "scroll") return current;
+    if (current instanceof HTMLElement) {
+      const overflowY = getComputedStyle(current).overflowY;
+      if (overflowY === "auto" || overflowY === "scroll") return current;
+    }
     current = current.parentElement;
   }
   return null;
@@ -58,7 +61,18 @@ export function useSheetDragToDismiss(
     scrollGuardRef.current = null;
   };
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ensures non-passive touchmove listener is removed if the sheet unmounts mid-drag
+  useEffect(() => {
+    return () => {
+      const guard = scrollGuardRef.current;
+      if (guard === null) return;
+      guard.element.removeEventListener("touchmove", guard.handler);
+      scrollGuardRef.current = null;
+    };
+  }, []);
+
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
+    suppressClickRef.current = false;
     if (event.pointerType === "mouse" && event.button !== 0) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
@@ -122,7 +136,7 @@ export function useSheetDragToDismiss(
     setDragOffset(direction === "down" ? Math.max(0, dy) : Math.min(0, dx));
   };
 
-  const settle = (event: ReactPointerEvent<HTMLElement>) => {
+  const settle = (event: ReactPointerEvent<HTMLElement>, cancelled: boolean) => {
     const gesture = gestureRef.current;
     gestureRef.current = null;
     releaseScrollGuard();
@@ -137,7 +151,7 @@ export function useSheetDragToDismiss(
       }
     }
     setDragOffset(null);
-    if (!dragged) return;
+    if (!dragged || cancelled) return;
 
     const size = event.currentTarget.getBoundingClientRect();
     const [distance, velocity, movingTowardDismiss] =
@@ -172,8 +186,8 @@ export function useSheetDragToDismiss(
     props: {
       onPointerDown,
       onPointerMove,
-      onPointerUp: settle,
-      onPointerCancel: settle,
+      onPointerUp: (event: ReactPointerEvent<HTMLElement>) => settle(event, false),
+      onPointerCancel: (event: ReactPointerEvent<HTMLElement>) => settle(event, true),
       onClickCapture,
     },
   };

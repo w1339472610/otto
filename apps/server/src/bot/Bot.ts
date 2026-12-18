@@ -2617,7 +2617,14 @@ const make = Effect.gen(function* () {
                 createdAt,
               },
             ]);
+      const answerMsg =
+        task.answerSeq === undefined
+          ? undefined
+          : findMessage(latest, task.channelId, task.answerSeq);
+      const isUserTopicFollowUp =
+        answerMsg !== undefined && answerMsg.by === "user" && answerMsg.thread === task.recordSeq;
       const emitLobbyReport =
+        !isUserTopicFollowUp &&
         task.parentTaskId === undefined &&
         (task.mode === "handoff" ||
           task.wakeRequester === false ||
@@ -2671,8 +2678,9 @@ const make = Effect.gen(function* () {
         createdAt,
         ...(autoSettleHandoff ? { decidedAt: createdAt } : {}),
       };
+      const hasExistingInbox = count > 0;
       return [
-        { reportSeq, autoSettleHandoff },
+        { reportSeq, autoSettleHandoff, isUserTopicFollowUp },
         {
           ...withMainState,
           tasks: latest.tasks.map((candidate) => {
@@ -2699,11 +2707,11 @@ const make = Effect.gen(function* () {
                   : {}),
             };
           }),
-          inbox: [...latest.inbox, item],
+          inbox: isUserTopicFollowUp && hasExistingInbox ? latest.inbox : [...latest.inbox, item],
         },
       ] as const;
     });
-    const { reportSeq, autoSettleHandoff } = settledMeta;
+    const { reportSeq, autoSettleHandoff, isUserTopicFollowUp } = settledMeta;
 
     if (autoSettleHandoff && task.threadId !== null) {
       yield* orchestrator
@@ -2736,7 +2744,7 @@ const make = Effect.gen(function* () {
       resolveEffectiveTaskMode(task) !== "handoff"
         ? yield* deliverChildResultToParentTask(task, outcome, reportText)
         : false;
-    if (!deliveredToParent) {
+    if (!deliveredToParent && (!isUserTopicFollowUp || blockedDownstream.length > 0)) {
       yield* scheduleRequesterWake(
         task,
         outcome,
@@ -4090,7 +4098,11 @@ ${unseenTopicHistory}
 </quoted_room_history>
 
 `
-      }请按新要求继续处理并交付；第一段写结论会回显到主线。${depthLimitNote}`,
+      }${
+        request.by === "user"
+          ? "请按新要求继续处理并直接回复。"
+          : "请按新要求继续处理并交付；第一段写结论会回显到主线。"
+      }${depthLimitNote}`,
     }).pipe(
       Effect.tapError(() =>
         shouldReopenTask

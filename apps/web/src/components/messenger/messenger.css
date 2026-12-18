@@ -11711,13 +11711,90 @@ button.mx-botdesk-row:hover {
 }
 
 .mx-fc-sec {
-  padding: 8px 8px 10px;
+  padding: 6px;
   display: flex;
   flex-direction: column;
 }
 
 .mx-fc-sec + .mx-fc-sec {
   border-top: 1px solid var(--mx-edge-faint);
+}
+
+.mx-fc-topics {
+  gap: 6px;
+  padding: 8px 6px;
+}
+
+.mx-fc-tools {
+  gap: 1px;
+  padding: 6px;
+}
+
+.mx-fc-tool-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.mx-fc-empty {
+  height: 28px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  opacity: 0.78;
+}
+
+.mx-fc-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.mx-fc-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  width: 100%;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.mx-fc-group-head:hover {
+  background: var(--mx-focus-row-hover);
+  color: var(--mx-focus-row-fg);
+}
+
+.mx-fc-group-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: color-mix(in srgb, var(--mx-fg) 84%, var(--muted-foreground));
+}
+
+.mx-fc-group-title[data-tone="warn"] {
+  color: color-mix(in srgb, var(--warning, #f59e0b) 84%, var(--mx-fg));
+}
+
+.mx-fc-group-title[data-muted] {
+  color: var(--muted-foreground);
+}
+
+.mx-fc-group-head:hover .mx-fc-group-title[data-muted] {
+  color: var(--mx-focus-row-fg);
 }
 
 .mx-fc-row {
@@ -12136,18 +12213,25 @@ button.mx-botdesk-row:hover {
 }
 
 .mx-fc-sub-row-wrap {
-  height: 30px;
+  height: 32px;
   flex-shrink: 0;
 }
 
 .mx-fc-sub-row {
+  height: 32px;
+  padding-left: 10px;
+  gap: 9px;
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+
+.mx-fc-tool-sub-row {
   height: 30px;
   padding-left: 18px;
   gap: 8px;
-  flex-shrink: 0;
   font-size: 12.5px;
-  font-weight: 400;
-  color: var(--muted-foreground);
 }
 
 .mx-fc-sub-row-wrap:hover .mx-fc-sub-row {
@@ -12162,94 +12246,34 @@ button.mx-botdesk-row:hover {
   flex-shrink: 0;
 }
 
-.mx-fc-av {
-  position: relative;
-  width: 22px;
-  height: 22px;
+.mx-fc-status-ico {
+  width: 16px;
+  height: 16px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  color: var(--muted-foreground);
 }
 
-.mx-fc-av-ring {
-  position: absolute;
-  inset: -1px;
-  width: 24px;
-  height: 24px;
-  pointer-events: none;
+.mx-fc-status-ico[data-tone="run"] {
+  color: var(--info, #3b82f6);
 }
 
-.mx-fc-av-ring-track {
-  stroke: color-mix(in srgb, var(--info, #3b82f6) 22%, transparent);
+.mx-fc-status-ico[data-tone="warn"] {
+  color: var(--warning, #f59e0b);
 }
 
-.mx-fc-av-ring-arc {
-  stroke: var(--info, #3b82f6);
+.mx-fc-status-ico[data-tone="err"] {
+  color: var(--destructive, #ef4444);
 }
 
-.mx-fc-av-ring-warn {
-  stroke: var(--warning, #f59e0b);
+.mx-fc-status-ico[data-tone="done"] {
+  color: color-mix(in srgb, var(--muted-foreground) 76%, transparent);
 }
 
-.mx-fc-av-ring-dashed {
-  stroke: color-mix(in srgb, var(--muted-foreground) 45%, transparent);
-}
-
-.mx-fc-av-face {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 0;
-}
-
-.mx-fc-av-face[data-dim="soft"] {
-  opacity: 0.72;
-  filter: saturate(0.75);
-}
-
-.mx-fc-av-face[data-dim="done"] {
-  opacity: 0.55;
-  filter: saturate(0.55);
-}
-
-.mx-fc-av-face[data-dim="settled"] {
-  opacity: 0.44;
-  filter: saturate(0.3);
-}
-
-.mx-fc-av-corner {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 10px;
-  height: 10px;
-  border-radius: 999px;
-  border: 1.5px solid var(--mx-popover);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-}
-
-.mx-fc-av-corner[data-tone="warn"] {
-  background: var(--warning, #f59e0b);
-  color: #141118;
-}
-
-.mx-fc-av-corner[data-tone="ok"] {
-  background: var(--success, #22c55e);
-  color: #0b140e;
-}
-
-.mx-fc-av-corner[data-tone="err"] {
-  background: var(--destructive, #ef4444);
-  color: #ffffff;
-}
-
-.mx-fc-av-corner[data-tone="muted"] {
-  background: color-mix(in srgb, var(--muted-foreground) 80%, var(--mx-popover));
-  color: var(--mx-popover);
+.mx-fc-status-ico[data-tone="settled"] {
+  color: color-mix(in srgb, var(--muted-foreground) 52%, transparent);
 }
 
 .mx-fc-pager {
@@ -12270,7 +12294,7 @@ button.mx-botdesk-row:hover {
   font-size: 11.5px;
   font-weight: 500;
   height: 26px;
-  padding: 0 10px 0 18px;
+  padding: 0 10px;
   border-radius: 7px;
   display: flex;
   align-items: center;
@@ -13997,7 +14021,7 @@ button.mx-botdesk-row:hover {
     border-radius: 16px;
   }
 
-  /* Full-screen push drawers: cover the z-50 mobile sidebar trigger cleanly */
+  /* Full-screen push drawers: stay above floating headers (z-30) and below RightPanelSheet (46) & Dialogs (50) */
   .mx-conv > .mx-drawer,
   .mx-conv > .mx-drawer[data-kind="tasks"],
   .mx-conv > .mx-drawer[data-kind="thread"],
@@ -14010,7 +14034,7 @@ button.mx-botdesk-row:hover {
     max-width: 100%;
     height: 100dvh;
     border-left: none;
-    z-index: 60;
+    z-index: 44;
     animation: mx-mobile-push 190ms var(--mx-ease-out) both;
   }
 
@@ -14716,9 +14740,23 @@ button.mx-botdesk-row:hover {
     display: inline-flex;
   }
 
-  .mx-v2-settled-restore {
+  .mx-v2-settled-restore,
+  .mx-v2-solve-btn,
+  .mx-v2-att-acts,
+  .mx-fc-hover-acts,
+  .mx-media-row-acts {
     opacity: 1;
     pointer-events: auto;
+  }
+
+  .mx-fc-hover-btn {
+    min-height: 28px;
+    padding: 0 9px;
+  }
+
+  .mx-media-row-act {
+    width: 32px;
+    height: 32px;
   }
 
   /* Touch devices use tap-to-expand actions rather than hover swaps or sticky hover fills. */
@@ -15075,4 +15113,19 @@ button.mx-botdesk-row:hover {
 .mx-notice-empty-tip strong {
   color: var(--mx-fg-3);
   font-weight: 500;
+}
+
+@media (max-width: 767px) {
+  .mx-notice-textarea {
+    font-size: var(--font-size-prompt-touch, 16px);
+  }
+
+  .mx-notice-edit-foot,
+  .mx-notice-foot {
+    padding-bottom: calc(env(safe-area-inset-bottom) + 12px);
+  }
+
+  .mx-media-scroll {
+    padding-bottom: calc(env(safe-area-inset-bottom) + 20px);
+  }
 }

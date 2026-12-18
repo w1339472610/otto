@@ -1910,6 +1910,188 @@ it.effect("opens a wrapped-up task again when the person says more in its topic"
   );
 });
 
+it.effect(
+  "keeps user follow-ups inside a handoff topic without echoing a new task-report to the main flow, while assistant tellTask still echoes",
+  () => {
+    const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+    const followUpPrompts: Array<string> = [];
+    let currentTurnItems: Array<OrchestrationV2TurnItem> = [said(1, "初版调研结论。")];
+    return Effect.gen(function* () {
+      const bot = yield* Bot;
+      const leadBinding = (yield* bot.command({
+        type: "postMessage",
+        channelId: "general",
+        text: "@lead 请让助手调研 Orca",
+      })).bindings.find((binding) => binding.assistantId === "lead")!;
+
+      yield* bot.startTask(leadBinding.threadId, {
+        title: "调研 Orca 是什么",
+        assistant: "dev",
+        brief: "调研 Orca 目前是什么",
+        say: "调研助手：请调研 Orca",
+        mode: "handoff",
+      });
+      const running = (yield* bot.snapshot).tasks.find(
+        (task) => task.title === "调研 Orca 是什么",
+      )!;
+      const taskThread = ThreadId.make(running.threadId!);
+
+      // 1. Initial handoff completion emits one main-flow task-report.
+      yield* Queue.offer(events.get(taskThread)!, {
+        sequence: 1,
+        commandId: null,
+        event: {
+          id: EventId.make("handoff-initial-done"),
+          occurredAt: at,
+          threadId: taskThread,
+          type: "run.updated",
+          payload: makeBotRun(taskThread, MessageId.make("unused-1"), "completed"),
+        },
+      });
+      const afterInitial = Option.getOrThrow(
+        yield* Stream.runHead(
+          bot.streamChanges.pipe(
+            Stream.filter((snapshot) =>
+              snapshot.tasks.some((task) => task.id === running.id && task.status === "done"),
+            ),
+          ),
+        ),
+      );
+      const initialReports = afterInitial.messages.filter(
+        (message) =>
+          message.channelId === "general" &&
+          message.thread === undefined &&
+          message.card?.kind === "task-report" &&
+          message.card.taskId === running.id,
+      );
+      expect(initialReports).toHaveLength(1);
+      expect(initialReports[0]?.text).toBe("初版调研结论。");
+      const initialInboxCount = afterInitial.inbox.filter(
+        (item) => item.taskId === running.id,
+      ).length;
+      expect(initialInboxCount).toBe(1);
+
+      // 2. User follows up directly in the topic: reply stays in topic, no new main-flow report.
+      currentTurnItems = [said(2, "话题内补充回复。")];
+      yield* bot.command({
+        type: "postMessage",
+        channelId: "general",
+        thread: running.recordSeq,
+        text: "对的，我说就是 Stably 的 orca",
+      });
+      yield* Stream.runHead(
+        bot.streamChanges.pipe(
+          Stream.filter((snapshot) =>
+            snapshot.tasks.some((task) => task.id === running.id && task.status === "running"),
+          ),
+        ),
+      );
+      const userFollowUpPrompt = followUpPrompts.at(-1) ?? "";
+      expect(userFollowUpPrompt).not.toContain("回显到主线");
+
+      yield* Queue.offer(events.get(taskThread)!, {
+        sequence: 2,
+        commandId: null,
+        event: {
+          id: EventId.make("handoff-topic-followup-done"),
+          occurredAt: at,
+          threadId: taskThread,
+          type: "run.updated",
+          payload: makeBotRun(taskThread, MessageId.make("unused-2"), "completed"),
+        },
+      });
+      const afterTopicFollowUp = Option.getOrThrow(
+        yield* Stream.runHead(
+          bot.streamChanges.pipe(
+            Stream.filter((snapshot) =>
+              snapshot.tasks.some((task) => task.id === running.id && task.status === "done"),
+            ),
+          ),
+        ),
+      );
+      const reportsAfterUserTopic = afterTopicFollowUp.messages.filter(
+        (message) =>
+          message.channelId === "general" &&
+          message.thread === undefined &&
+          message.card?.kind === "task-report" &&
+          message.card.taskId === running.id,
+      );
+      expect(reportsAfterUserTopic).toHaveLength(1);
+      expect(reportsAfterUserTopic[0]?.seq).toBe(initialReports[0]?.seq);
+      expect(afterTopicFollowUp.inbox.filter((item) => item.taskId === running.id)).toHaveLength(
+        initialInboxCount,
+      );
+      const topicResults = afterTopicFollowUp.messages.filter(
+        (message) =>
+          message.channelId === "general" &&
+          message.thread === running.recordSeq &&
+          message.card?.kind === "task-result" &&
+          message.card.taskId === running.id,
+      );
+      expect(topicResults.at(-1)?.text).toBe("话题内补充回复。");
+
+      // 3. Manager-relayed tellTask follow-up still echoes a superseding task-report to the main flow.
+      currentTurnItems = [said(3, "主管转交后的最新结论。")];
+      yield* bot.command({ type: "archiveTask", taskId: running.id, archived: false });
+      yield* bot.tellTask(leadBinding.threadId, running.id, "按新口径再出一版总结");
+      yield* Queue.offer(events.get(taskThread)!, {
+        sequence: 3,
+        commandId: null,
+        event: {
+          id: EventId.make("handoff-telltask-done"),
+          occurredAt: at,
+          threadId: taskThread,
+          type: "run.updated",
+          payload: makeBotRun(taskThread, MessageId.make("unused-3"), "completed"),
+        },
+      });
+      const afterTellTask = Option.getOrThrow(
+        yield* Stream.runHead(
+          bot.streamChanges.pipe(
+            Stream.filter((snapshot) =>
+              snapshot.messages.some(
+                (message) =>
+                  message.channelId === "general" &&
+                  message.thread === undefined &&
+                  message.card?.kind === "task-report" &&
+                  message.card.taskId === running.id &&
+                  message.card.supersedes === initialReports[0]?.seq,
+              ),
+            ),
+          ),
+        ),
+      );
+      const finalReports = afterTellTask.messages.filter(
+        (message) =>
+          message.channelId === "general" &&
+          message.thread === undefined &&
+          message.card?.kind === "task-report" &&
+          message.card.taskId === running.id,
+      );
+      expect(finalReports).toHaveLength(2);
+      expect(finalReports[1]?.text).toBe("主管转交后的最新结论。");
+      expect(finalReports[1]?.card?.supersedes).toBe(initialReports[0]?.seq);
+    }).pipe(
+      Effect.provide(
+        makeBotTestLayer(events, {
+          sendToThread: ({ threadId, messageId, text }) => {
+            followUpPrompts.push(text);
+            return Effect.succeed({
+              message: { attachments: [] },
+              delivery: "started",
+              run: makeBotRun(threadId, messageId, "running"),
+            } as unknown as ThreadManagementSendResult);
+          },
+          getThreadRecords: () =>
+            Effect.succeed({
+              turnItems: [...currentTurnItems],
+            } as unknown as OrchestrationV2ThreadProjection),
+        }),
+      ),
+    );
+  },
+);
+
 it("evaluates assistant memory tidy backlog deterministically", () => {
   const seed = "# Memory\n\nOne line per fact, newest first.\n\n";
   const smallRaw = `${seed}- 2026-12-06 Lesson: 记住 pnpm\n`;

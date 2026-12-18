@@ -24,7 +24,6 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 
 import { SidebarInset, useSidebar } from "../ui/sidebar";
 import { MobileSpaceList } from "../mobile/MobileSpaceList";
-import { MobileTabDock } from "../mobile/MobileTabDock";
 import { MobileTasksTab } from "../mobile/MobileTasksTab";
 import { AssistantsDrawer } from "./AssistantsDrawer";
 import { ChannelMediaDrawer } from "./ChannelMediaDrawer";
@@ -490,9 +489,6 @@ export function MessengerPage(props: {
               {botSpace.error !== null ? `连接空间失败：${botSpace.error}` : "正在连接空间…"}
             </span>
           </div>
-          {sidebarIsMobile && !hidden ? (
-            <MobileTabDock activeTab={search.tasks === "1" ? "tasks" : "space"} />
-          ) : null}
         </div>
       </SidebarInset>
     );
@@ -1282,6 +1278,7 @@ export function MessengerPage(props: {
             now={now}
             demo={isMock}
             onOpenRoom={(roomId) => actions.openRoom(roomId)}
+            onOpenThread={(roomId, seq) => actions.openThread(roomId, seq)}
             onCreateChannel={handleMobileCreateChannel}
             onCreateAssistant={() => go({ settings: "1", create: "assistant" }, { replace: false })}
             onOpenAssistantsSettings={() => go({ settings: "1" }, { replace: false })}
@@ -1310,7 +1307,7 @@ export function MessengerPage(props: {
             actions={actions}
             onOpenRoom={(roomId) => actions.openRoom(roomId)}
             onOpenAssistantsSettings={() => go({ settings: "1" }, { replace: false })}
-            onCreateChannel={() => go({}, { replace: false })}
+            onCreateChannel={handleMobileCreateChannel}
           />
           {toast !== null && (
             <div className="mx-toast" key={toast.at} role="status">
@@ -1402,13 +1399,28 @@ export function MessengerPage(props: {
                   });
                 }}
                 onToggleMedia={() =>
-                  panel === "media" ? actions.closePanel() : go({ channel: room.id, media: "1" })
+                  panel === "media"
+                    ? actions.closePanel()
+                    : go(
+                        { channel: room.id, media: "1" },
+                        sidebarIsMobile ? { replace: false } : undefined,
+                      )
                 }
                 onToggleNotice={() =>
-                  panel === "notice" ? actions.closePanel() : go({ channel: room.id, notice: "1" })
+                  panel === "notice"
+                    ? actions.closePanel()
+                    : go(
+                        { channel: room.id, notice: "1" },
+                        sidebarIsMobile ? { replace: false } : undefined,
+                      )
                 }
                 onToggleSearch={() =>
-                  panel === "search" ? actions.closePanel() : go({ channel: room.id, search: "1" })
+                  panel === "search"
+                    ? actions.closePanel()
+                    : go(
+                        { channel: room.id, search: "1" },
+                        sidebarIsMobile ? { replace: false } : undefined,
+                      )
                 }
                 onFocusMessageRef={(focus) => {
                   focusMessageRef.current = focus;
@@ -1509,6 +1521,7 @@ export function MessengerPage(props: {
                     if (thread !== undefined) {
                       actions.openThread(room.id, thread);
                     } else {
+                      if (sidebarIsMobile) actions.closePanel();
                       focusMessageRef.current(seq);
                     }
                   }}
@@ -1539,10 +1552,15 @@ export function MessengerPage(props: {
                       return;
                     }
                     if (targetRoomId === room.id) {
+                      if (sidebarIsMobile) actions.closePanel();
                       focusMessageRef.current(seq);
                     } else {
                       pendingRoomJumpRef.current = { roomId: targetRoomId, seq };
-                      go({ channel: targetRoomId, search: "1" });
+                      go(
+                        sidebarIsMobile
+                          ? { channel: targetRoomId }
+                          : { channel: targetRoomId, search: "1" },
+                      );
                     }
                   }}
                   onClose={actions.closePanel}
@@ -1576,7 +1594,13 @@ export function MessengerPage(props: {
                     }
                     initialRoutineId={settingsInitialRoutineId ?? undefined}
                     createAssistant={search.create === "assistant"}
-                    onLeaveCreate={() => go({ channel: room.id, settings: "1" })}
+                    onLeaveCreate={() =>
+                      go(
+                        search.channel !== undefined
+                          ? { channel: room.id, settings: "1" }
+                          : { settings: "1" },
+                      )
+                    }
                     onCreatedAssistant={(assistantId) => {
                       setSettingsInitialRoutineId(null);
                       go({ channel: `dm-${assistantId}` });

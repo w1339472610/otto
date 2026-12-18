@@ -92,9 +92,14 @@ import { MobileThreadRow } from "./MobileThreadRow";
 import { MobileThreadUndoNotice } from "./MobileThreadUndoNotice";
 import { setMobileDockStatus } from "./mobileNavStore";
 
+import {
+  SIDEBAR_BOT_FILTER_STORAGE_KEY,
+  SIDEBAR_BOT_WORKSPACES_FILTER_STORAGE_KEY,
+} from "../sidebar/sidebarViewOptions";
+
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
-const MOBILE_BOT_FILTER_KEY = "t3code:mobile-sessions-bot-filter:v1";
-const MOBILE_BOT_WORKSPACES_FILTER_KEY = "t3code:mobile-sessions-bot-workspaces-filter:v1";
+const MOBILE_BOT_FILTER_KEY = SIDEBAR_BOT_FILTER_STORAGE_KEY;
+const MOBILE_BOT_WORKSPACES_FILTER_KEY = SIDEBAR_BOT_WORKSPACES_FILTER_STORAGE_KEY;
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 
 const mobileInboxReturns = createInboxReturnTracker();
@@ -746,7 +751,7 @@ export function MobileSessionsList(props?: {
                   type="button"
                   aria-label={gt`Clear search`}
                   onClick={() => setQuery("")}
-                  className="flex size-6 items-center justify-center rounded-full text-muted-foreground"
+                  className="-mr-1.5 flex size-9 items-center justify-center rounded-full text-muted-foreground"
                 >
                   <XIcon className="size-4" />
                 </button>
@@ -851,7 +856,7 @@ export function MobileSessionsList(props?: {
                 {hasFilters ? (
                   <T>Choose another filter or start a new thread.</T>
                 ) : composeProject ? (
-                  <T>Tap the compose button below to start a new thread.</T>
+                  <T>Tap the + button above to start a new thread.</T>
                 ) : (
                   <T>Add a project on desktop to start coding threads.</T>
                 )}
@@ -1003,7 +1008,7 @@ export function MobileSessionsList(props?: {
               ) : null}
 
               {sessionFilter === "settled" ? (
-                shelves.renderedSettledThreads.length > 0 ? (
+                shelves.renderedSettledThreads.length > 0 || olderSettledShelf.loading ? (
                   renderSettledRows()
                 ) : (
                   <div className="px-6 py-16 text-center">

@@ -17,9 +17,11 @@ import {
 } from "~/rightPanelStore";
 import { useProjects, useQuietThreadShell } from "~/state/entities";
 import {
+  AtSignIcon,
   BellIcon,
   BrainIcon,
   CheckIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
   ClockIcon,
   CopyIcon,
@@ -2028,6 +2030,7 @@ function MobileMessageActionSheet(props: {
   readonly onOpenChange: (open: boolean) => void;
   readonly space: MxSpace;
   readonly message: MxMessage;
+  readonly sessions: ReadonlyArray<MxSession>;
   readonly userName: string;
   readonly inThread: boolean;
   readonly hasThread: boolean;
@@ -2039,6 +2042,7 @@ function MobileMessageActionSheet(props: {
 }) {
   const { space, message, actions } = props;
   const flash = useFlash();
+  const [view, setView] = useState<"main" | "forward" | "session">("main");
   const task = message.task;
   const room = space.rooms.find((candidate) => candidate.id === message.roomId);
   const sessionTarget = resolveMessageSessionTarget({
@@ -2075,89 +2079,187 @@ function MobileMessageActionSheet(props: {
     !props.hasThread &&
     message.kind !== "dispatch" &&
     message.kind !== "task-mirror";
+  const canMention =
+    props.onMentionAssistant !== undefined &&
+    room?.kind !== "dm" &&
+    message.by !== ME &&
+    message.by !== HOST;
   const topicLabel = props.hasThread ? "在话题中回复" : "新建话题";
-  const close = () => props.onOpenChange(false);
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) setView("main");
+    props.onOpenChange(nextOpen);
+  };
+  const close = () => handleOpenChange(false);
+  const forwardToRoom = (targetRoomId: string, targetTitle: string) => {
+    if (shareText === "") {
+      flash("这条消息没有可转发的文字");
+      return;
+    }
+    const sender = speakerName(space, message.by, props.userName);
+    const body = `> 转发自 ${sender}\n${shareText}`;
+    void actions.send(targetRoomId, body);
+    flash(`已转发到 ${targetTitle}`);
+    close();
+  };
+  const sheetTitle =
+    view === "forward"
+      ? "转发到…"
+      : view === "session"
+        ? "发给会话"
+        : speakerName(space, message.by, props.userName);
 
   return (
-    <MobileBottomSheet
-      open={props.open}
-      onOpenChange={props.onOpenChange}
-      title={speakerName(space, message.by, props.userName)}
-    >
-      {canReply ? (
-        <MobileBottomSheetItem
-          icon={<ReplyIcon className="size-5" />}
-          label="回复"
-          onClick={() => {
-            close();
-            actions.replyTo(message.roomId, message.seq);
-            if (room?.kind !== "dm" && message.by !== ME && message.by !== HOST) {
-              props.onMentionAssistant?.(message.by);
-            }
-          }}
-        />
-      ) : null}
-
-      {!props.inThread ? (
-        <MobileBottomSheetItem
-          icon={<MessageSquareIcon className="size-5" />}
-          label={topicLabel}
-          onClick={() => {
-            close();
-            props.onOpenThread();
-          }}
-        />
-      ) : null}
-
-      {shareText !== "" ? (
-        <MobileBottomSheetItem
-          icon={<CopyIcon className="size-5" />}
-          label="复制文字"
-          onClick={() => {
-            close();
-            void copy(shareText, "已复制文字");
-          }}
-        />
-      ) : null}
-
-      {canOpenSession ? (
-        <MobileBottomSheetItem
-          icon={<SquareArrowOutUpRightIcon className="size-5" />}
-          label="打开会话"
-          onClick={() => {
-            close();
-            openSession();
-          }}
-        />
-      ) : null}
-
-      {actions.recallMessage !== undefined || actions.deleteMessage !== undefined ? (
+    <MobileBottomSheet open={props.open} onOpenChange={handleOpenChange} title={sheetTitle}>
+      {view === "forward" ? (
         <>
+          <MobileBottomSheetItem
+            icon={<ChevronLeftIcon className="size-5" />}
+            label="返回"
+            onClick={() => setView("main")}
+          />
           <MobileBottomSheetSeparator />
-          {actions.recallMessage !== undefined ? (
+          {space.rooms.map((target) => (
             <MobileBottomSheetItem
-              icon={<Undo2Icon className="size-5" />}
-              label="撤回"
-              tone="danger"
+              key={target.id}
+              label={target.kind === "channel" ? `# ${target.title}` : target.title}
+              onClick={() => forwardToRoom(target.id, target.title)}
+            />
+          ))}
+        </>
+      ) : view === "session" ? (
+        <>
+          <MobileBottomSheetItem
+            icon={<ChevronLeftIcon className="size-5" />}
+            label="返回"
+            onClick={() => setView("main")}
+          />
+          <MobileBottomSheetSeparator />
+          {props.sessions.length === 0 ? (
+            <div className="px-4 py-6 text-center text-sm text-muted-foreground">暂无可用会话</div>
+          ) : (
+            props.sessions.map((session) => (
+              <MobileBottomSheetItem
+                key={session.threadId}
+                label={session.title}
+                onClick={() => {
+                  if (shareText === "") {
+                    flash("这条消息没有可发送的文字");
+                    return;
+                  }
+                  actions.sendToSession?.(session.threadId, session.title, shareText);
+                  close();
+                }}
+              />
+            ))
+          )}
+        </>
+      ) : (
+        <>
+          {canReply ? (
+            <MobileBottomSheetItem
+              icon={<ReplyIcon className="size-5" />}
+              label="回复"
               onClick={() => {
                 close();
-                actions.recallMessage?.(message.roomId, message.seq);
+                actions.replyTo(message.roomId, message.seq);
+                if (room?.kind !== "dm" && message.by !== ME && message.by !== HOST) {
+                  props.onMentionAssistant?.(message.by);
+                }
               }}
             />
           ) : null}
-          {actions.deleteMessage !== undefined ? (
+
+          {canMention ? (
             <MobileBottomSheetItem
-              icon={<Trash2Icon className="size-5" />}
-              label="彻底删除"
-              tone="danger"
+              icon={<AtSignIcon className="size-5" />}
+              label={`@${speakerName(space, message.by, props.userName)}`}
               onClick={() => {
                 close();
-                actions.deleteMessage?.(message.roomId, message.seq);
+                props.onMentionAssistant?.(message.by);
               }}
             />
+          ) : null}
+
+          {!props.inThread ? (
+            <MobileBottomSheetItem
+              icon={<MessageSquareIcon className="size-5" />}
+              label={topicLabel}
+              onClick={() => {
+                close();
+                props.onOpenThread();
+              }}
+            />
+          ) : null}
+
+          {shareText !== "" ? (
+            <MobileBottomSheetItem
+              icon={<CopyIcon className="size-5" />}
+              label="复制文字"
+              onClick={() => {
+                close();
+                void copy(shareText, "已复制文字");
+              }}
+            />
+          ) : null}
+
+          {shareText !== "" ? (
+            <MobileBottomSheetItem
+              icon={<ForwardIcon className="size-5" />}
+              label="转发"
+              trailing={<ChevronRightIcon className="size-4 text-muted-foreground" />}
+              onClick={() => setView("forward")}
+            />
+          ) : null}
+
+          {canOpenSession ? (
+            <MobileBottomSheetItem
+              icon={<SquareArrowOutUpRightIcon className="size-5" />}
+              label="打开会话"
+              onClick={() => {
+                close();
+                openSession();
+              }}
+            />
+          ) : null}
+
+          {actions.sendToSession !== undefined && shareText !== "" ? (
+            <MobileBottomSheetItem
+              icon={<SendIcon className="size-5" />}
+              label="发给会话"
+              trailing={<ChevronRightIcon className="size-4 text-muted-foreground" />}
+              onClick={() => setView("session")}
+            />
+          ) : null}
+
+          {actions.recallMessage !== undefined || actions.deleteMessage !== undefined ? (
+            <>
+              <MobileBottomSheetSeparator />
+              {actions.recallMessage !== undefined ? (
+                <MobileBottomSheetItem
+                  icon={<Undo2Icon className="size-5" />}
+                  label="撤回"
+                  tone="danger"
+                  onClick={() => {
+                    close();
+                    actions.recallMessage?.(message.roomId, message.seq);
+                  }}
+                />
+              ) : null}
+              {actions.deleteMessage !== undefined ? (
+                <MobileBottomSheetItem
+                  icon={<Trash2Icon className="size-5" />}
+                  label="彻底删除"
+                  tone="danger"
+                  onClick={() => {
+                    close();
+                    actions.deleteMessage?.(message.roomId, message.seq);
+                  }}
+                />
+              ) : null}
+            </>
           ) : null}
         </>
-      ) : null}
+      )}
     </MobileBottomSheet>
   );
 }
@@ -2832,6 +2934,7 @@ export function MessageItem(props: MessageItemProps) {
             onOpenChange={setMobileSheetOpen}
             space={space}
             message={message}
+            sessions={props.sessions ?? []}
             userName={userName}
             inThread={props.inThread === true}
             hasThread={showThread || message.kind === "report"}

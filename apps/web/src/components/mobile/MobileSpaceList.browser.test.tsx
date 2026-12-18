@@ -5,7 +5,7 @@ import "~/index.css";
 
 import { render } from "../../../test/render";
 import { ME, type MxActions, type MxAssistant, type MxSpace } from "../messenger/messengerModel";
-import { restoreAllMobileRooms, toggleMobilePinnedRoom } from "./mobileNavStore";
+import { getMessengerUiState, togglePinRoom, unsolveRoom } from "../messenger/messengerUiStore";
 import { MobileSpaceList } from "./MobileSpaceList";
 import { MobileTabDock } from "./MobileTabDock";
 import { MobileTasksTab } from "./MobileTasksTab";
@@ -208,8 +208,8 @@ it("renders MobileTasksTab with waiting tasks, filters, and bottom sheet actions
 
 it("supports swiping left to collapse a room from the Messages list with Undo restore", async () => {
   await using _viewport = await withViewport(390, 844);
-  restoreAllMobileRooms();
-  onTestFinished(() => restoreAllMobileRooms());
+  unsolveRoom("dm-lead");
+  onTestFinished(() => unsolveRoom("dm-lead"));
 
   await using screen = await render(
     <MobileSpaceList
@@ -274,11 +274,15 @@ it("supports swiping left to collapse a room from the Messages list with Undo re
 
 it("keeps an explicitly pinned room in the Pinned strip when collapsed from Recent", async () => {
   await using _viewport = await withViewport(390, 844);
-  restoreAllMobileRooms();
-  toggleMobilePinnedRoom("dm-lead");
+  unsolveRoom("dm-lead");
+  if (!getMessengerUiState().pinnedRoomIds.includes("dm-lead")) {
+    togglePinRoom("dm-lead");
+  }
   onTestFinished(() => {
-    restoreAllMobileRooms();
-    toggleMobilePinnedRoom("dm-lead");
+    unsolveRoom("dm-lead");
+    if (getMessengerUiState().pinnedRoomIds.includes("dm-lead")) {
+      togglePinRoom("dm-lead");
+    }
   });
 
   await using screen = await render(

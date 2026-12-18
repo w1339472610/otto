@@ -86,7 +86,7 @@ export function SessionDrawer(props: {
         </button>
         <button
           type="button"
-          className="mx-icon-btn"
+          className="mx-icon-btn mx-desktop-only-action"
           aria-label="关闭"
           data-tip="关闭"
           data-tip-pos="below"

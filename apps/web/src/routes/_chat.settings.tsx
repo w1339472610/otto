@@ -1,6 +1,6 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { Outlet, createFileRoute, redirect, useLocation, useRouter } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ChevronLeftIcon, RotateCcwIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
@@ -152,6 +152,9 @@ function SettingsContentLayout() {
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reset mobile list/detail state when closing settings so direct deep links open detail directly
+  useEffect(() => () => setMobileSettingsView("detail"), []);
 
   if (isMobile && mobileSettingsView === "list") {
     return (

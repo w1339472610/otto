@@ -23,6 +23,7 @@ import {
   useAvailableSettingsSearchItems,
   useHasSecretProvidersEnvironment,
 } from "../settings/useAvailableSettingsSearchItems";
+import { useCloseAppModal } from "../sidebar/mainAppLocation";
 import { setMobileSettingsView } from "./mobileNavStore";
 
 const MOBILE_HIDDEN_SETTINGS_PATHS = new Set<SettingsPath>([
@@ -35,9 +36,12 @@ export function MobileSettingsList() {
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
+  const closeAppModal = useCloseAppModal();
   const [query, setQuery] = useState("");
 
-  const searchableItems = useAvailableSettingsSearchItems();
+  const searchableItems = useAvailableSettingsSearchItems().filter(
+    (item) => !MOBILE_HIDDEN_SETTINGS_PATHS.has(item.to),
+  );
   const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment()).map((group) => ({
     ...group,
     paths: group.paths.filter((path) => !MOBILE_HIDDEN_SETTINGS_PATHS.has(path)),
@@ -69,6 +73,7 @@ export function MobileSettingsList() {
   };
 
   const openSpaceSettings = () => {
+    setMobileSettingsView("detail");
     void navigate({
       to: "/space",
       search: { settings: "1" },
@@ -76,11 +81,12 @@ export function MobileSettingsList() {
   };
 
   const closeSettings = () => {
-    void navigate({ to: "/space", search: {} });
+    setMobileSettingsView("detail");
+    closeAppModal();
   };
 
   return (
-    <div className="flex h-dvh min-h-0 flex-1 flex-col bg-background text-foreground">
+    <div className="flex h-full min-h-0 flex-1 flex-col bg-background text-foreground">
       <header
         data-inset-managed="true"
         className="mobile-glass-header sticky top-0 z-20 shrink-0 px-4 pb-3"
@@ -90,7 +96,7 @@ export function MobileSettingsList() {
             type="button"
             aria-label={gt`Back`}
             onClick={closeSettings}
-            className="mobile-glass-circle flex size-10 shrink-0 items-center justify-center rounded-full text-foreground transition-transform active:scale-95"
+            className="mobile-glass-circle flex size-11 shrink-0 items-center justify-center rounded-full text-foreground transition-transform active:scale-95"
           >
             <ChevronLeftIcon className="size-5" />
           </button>
@@ -113,7 +119,7 @@ export function MobileSettingsList() {
               type="button"
               aria-label={gt`Clear search`}
               onClick={() => setQuery("")}
-              className="flex size-6 items-center justify-center rounded-full text-muted-foreground"
+              className="-mr-1.5 flex size-9 items-center justify-center rounded-full text-muted-foreground"
             >
               <XIcon className="size-4" />
             </button>

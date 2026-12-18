@@ -69,20 +69,18 @@ export function SidebarScheduledTasksButton() {
               aria-pressed={open}
               onClick={() => void navigate({ to: "/settings/scheduled-tasks" })}
               className={cn(
-                "relative inline-flex h-8 items-center justify-center gap-1.5 rounded-full outline-hidden ring-ring transition-all focus-visible:ring-2 focus-visible:ring-inset cursor-pointer",
-                activeCount > 0 ? "px-2.5" : "size-8",
+                "relative inline-flex size-8 items-center justify-center rounded-full outline-hidden ring-ring transition-all focus-visible:ring-2 focus-visible:ring-inset cursor-pointer",
                 open
                   ? "bg-primary/15 text-primary ring-1 ring-primary/30"
-                  : activeCount > 0
-                    ? "bg-sidebar-control-surface/90 text-sidebar-foreground hover:bg-sidebar-row-hover"
-                    : "text-(--sidebar-icon-color) hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                  : "text-(--sidebar-icon-color) hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
               )}
             >
               <Clock3Icon className={cn("size-4 shrink-0", open && "text-primary")} />
               {activeCount > 0 ? (
-                <span className="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-primary px-1 text-3xs font-semibold text-primary-foreground tabular-nums">
-                  {activeCount}
-                </span>
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary"
+                />
               ) : null}
             </button>
           }

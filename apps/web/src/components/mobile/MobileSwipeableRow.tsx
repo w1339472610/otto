@@ -58,11 +58,13 @@ export function MobileSwipeableRow(props: {
   readonly onSwipeStart?: () => void;
   readonly primaryAction: MobileSwipeAction;
   readonly secondaryAction?: MobileSwipeAction | null;
+  readonly surfaceClassName?: string;
   readonly children: (controls: {
     readonly close: () => void;
     readonly isOpen: boolean;
   }) => ReactNode;
 }) {
+  const surfaceClass = props.surfaceClassName ?? "bg-background";
   const enabled = props.enabled !== false;
   const compact = props.compact === true;
   const secondaryAction = props.secondaryAction ?? null;
@@ -326,12 +328,15 @@ export function MobileSwipeableRow(props: {
       ref={containerRef}
       data-swipeable-row=""
       data-swipe-open={props.isOpen ? "true" : "false"}
-      className="relative overflow-hidden bg-background"
+      className={cn("relative overflow-hidden", surfaceClass)}
     >
       {actionsVisible ? (
         <div
           data-swipe-actions=""
-          className="absolute inset-y-0 right-0 z-0 isolate flex items-center justify-end bg-background pr-2"
+          className={cn(
+            "absolute inset-y-0 right-0 z-0 isolate flex items-center justify-end pr-2",
+            surfaceClass,
+          )}
           style={{ width: actionsWidth }}
         >
           {renderAction(props.primaryAction, "primary")}
@@ -346,7 +351,8 @@ export function MobileSwipeableRow(props: {
         onPointerCancel={(event) => finishGesture(event, true)}
         onClickCapture={handleClickCapture}
         className={cn(
-          "relative z-10 touch-pan-y bg-background select-none",
+          "relative z-10 touch-pan-y select-none",
+          surfaceClass,
           !isDragging && "transition-transform duration-200 ease-out",
         )}
         style={{

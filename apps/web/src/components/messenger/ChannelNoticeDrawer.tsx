@@ -1,4 +1,11 @@
-import { MegaphoneIcon, PencilIcon, SaveIcon, Trash2Icon, XIcon } from "lucide-react";
+import {
+  ChevronLeftIcon,
+  MegaphoneIcon,
+  PencilIcon,
+  SaveIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
 
 import ChatMarkdown from "~/components/ChatMarkdown";
@@ -96,6 +103,14 @@ export function ChannelNoticeDrawer(props: {
     <aside className="mx-drawer mx-notice-drawer" aria-label="群公告">
       <header className="mx-drawer-head mx-notice-head">
         <div className="mx-notice-head-left">
+          <button
+            type="button"
+            className="mx-icon-btn mx-mobile-only-btn mx-mobile-back-btn"
+            aria-label="返回"
+            onClick={onClose}
+          >
+            <ChevronLeftIcon />
+          </button>
           <span className="mx-notice-head-icon" aria-hidden="true">
             <MegaphoneIcon className="size-3.5" />
           </span>
@@ -113,7 +128,12 @@ export function ChannelNoticeDrawer(props: {
               <span>编辑</span>
             </button>
           )}
-          <button type="button" className="mx-icon-btn" onClick={onClose} aria-label="关闭群公告">
+          <button
+            type="button"
+            className="mx-icon-btn mx-desktop-only-action"
+            onClick={onClose}
+            aria-label="关闭群公告"
+          >
             <XIcon className="size-4" />
           </button>
         </div>
@@ -163,7 +183,9 @@ export function ChannelNoticeDrawer(props: {
                 onClick={submitSave}
               >
                 <SaveIcon className="size-3.5" />
-                <span>保存 {saveShortcutLabel}</span>
+                <span>
+                  保存 <span className="max-md:hidden">{saveShortcutLabel}</span>
+                </span>
               </button>
             </div>
           </footer>

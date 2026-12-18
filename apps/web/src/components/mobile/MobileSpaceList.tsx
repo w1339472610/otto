@@ -1,5 +1,6 @@
 import { T, useGT } from "gt-react";
 import {
+  BellOffIcon,
   BotIcon,
   ChevronsDownIcon,
   HashIcon,
@@ -8,6 +9,7 @@ import {
   PinIcon,
   PinOffIcon,
   PlusIcon,
+  RotateCcwIcon,
   SearchIcon,
   XIcon,
 } from "lucide-react";
@@ -16,51 +18,85 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { CreateChannelDialog } from "../messenger/CreateChannelDialog";
-import { AssistantFace, RoomFace } from "../messenger/Faces";
+import { AssistantFace, RoomFace, TopicFace } from "../messenger/Faces";
 import {
   assistantOf,
+  isTaskSnoozedAt,
   listTime,
+  ME,
   roomMessages,
   roomPreview,
+  spaceMessageTopics,
   type MxAssistant,
   type MxRoom,
   type MxSpace,
+  type MxSubscribedTopic,
 } from "../messenger/messengerModel";
+import {
+  clearMarkUnreadRoom,
+  solveRoom,
+  togglePinRoom,
+  unsolveRoom,
+  useMessengerUiState,
+  type SnoozedTaskEntry,
+} from "../messenger/messengerUiStore";
 import { MobileBottomSheet, MobileBottomSheetItem } from "./MobileBottomSheet";
 import { MobileLeftDrawer } from "./MobileLeftDrawer";
-import {
-  dismissMobileRoom,
-  restoreMobileRoom,
-  setMobileDockStatus,
-  toggleMobilePinnedRoom,
-  useMobileDismissedRooms,
-  useMobilePinnedRoomIds,
-} from "./mobileNavStore";
+import { setMobileDockStatus } from "./mobileNavStore";
 import { MobileSwipeableRow } from "./MobileSwipeableRow";
 import { countSpaceWaitingItems } from "./MobileTasksTab";
 
-type MobileSpaceFilter = "all" | "dm" | "channel" | "unread";
+type MobileSpaceFilter = "all" | "dm" | "channel" | "topic" | "unread" | "solved";
 
-function isRoomWorking(space: MxSpace, roomId: string): boolean {
-  return space.messages.some(
-    (message) =>
-      message.roomId === roomId &&
-      ((message.state === "working" && message.by !== "me") ||
-        (message.task !== undefined &&
-          message.task.archived !== true &&
-          (message.task.status === "running" || message.task.status === "queued"))),
-  );
+function isRoomWorking(
+  space: MxSpace,
+  roomId: string,
+  now: number,
+  localSnoozedTasks: Readonly<Record<string, SnoozedTaskEntry>>,
+): boolean {
+  return space.messages.some((message) => {
+    if (message.roomId !== roomId) return false;
+    if (message.thread !== undefined) return false;
+    if (space.archivedTopics?.[`${roomId}:${message.seq}`] === true) return false;
+    if (message.state === "working" && message.by !== ME) return true;
+    if (
+      message.task !== undefined &&
+      message.task.archived !== true &&
+      !isTaskSnoozedAt(message.task, now, localSnoozedTasks) &&
+      (message.task.status === "running" ||
+        message.task.status === "queued" ||
+        message.task.status === "waiting_dependency")
+    ) {
+      return true;
+    }
+    return false;
+  });
 }
 
-function isRoomWaiting(space: MxSpace, roomId: string): boolean {
-  return space.messages.some(
-    (message) =>
-      message.roomId === roomId &&
-      (message.waiting === true ||
-        (message.task !== undefined &&
-          message.task.archived !== true &&
-          message.task.status === "waiting")),
-  );
+function isRoomWaiting(
+  space: MxSpace,
+  roomId: string,
+  now: number,
+  localSnoozedTasks: Readonly<Record<string, SnoozedTaskEntry>>,
+): boolean {
+  return space.messages.some((message) => {
+    if (message.roomId !== roomId) return false;
+    if (message.thread !== undefined) return false;
+    if (space.archivedTopics?.[`${roomId}:${message.seq}`] === true) return false;
+    if (message.waiting === true) return true;
+    if (message.by !== ME && message.choice !== undefined && message.choice.answer === undefined) {
+      return true;
+    }
+    if (
+      message.task !== undefined &&
+      message.task.archived !== true &&
+      !isTaskSnoozedAt(message.task, now, localSnoozedTasks) &&
+      (message.task.status === "waiting" || message.task.needsYou === true)
+    ) {
+      return true;
+    }
+    return false;
+  });
 }
 
 function roomLatestTimestamp(space: MxSpace, room: MxRoom): number {
@@ -74,6 +110,9 @@ function MobileSpaceRoomRow(props: {
   readonly status: "working" | "waiting" | "idle";
   readonly showSeparator: boolean;
   readonly isPinned: boolean;
+  readonly isMuted: boolean;
+  readonly isMarkedUnread: boolean;
+  readonly isSolved?: boolean;
   readonly isSwipeOpen: boolean;
   readonly onSwipeOpenChange: (open: boolean) => void;
   readonly onSwipeStart: () => void;
@@ -97,14 +136,25 @@ function MobileSpaceRoomRow(props: {
         isOpen={props.isSwipeOpen}
         onOpenChange={props.onSwipeOpenChange}
         onSwipeStart={props.onSwipeStart}
-        primaryAction={{
-          key: "collapse",
-          label: gt`Collapse`,
-          accessibilityLabel: gt`Collapse ${{ room: room.title }}`,
-          tone: "secondary",
-          icon: <ChevronsDownIcon className="size-4" />,
-          onPress: props.onCollapse,
-        }}
+        primaryAction={
+          props.isSolved
+            ? {
+                key: "restore",
+                label: gt`Restore`,
+                accessibilityLabel: gt`Restore ${{ room: room.title }}`,
+                tone: "primary",
+                icon: <RotateCcwIcon className="size-4" />,
+                onPress: props.onCollapse,
+              }
+            : {
+                key: "collapse",
+                label: gt`Collapse`,
+                accessibilityLabel: gt`Collapse ${{ room: room.title }}`,
+                tone: "secondary",
+                icon: <ChevronsDownIcon className="size-4" />,
+                onPress: props.onCollapse,
+              }
+        }
         secondaryAction={{
           key: "pin",
           label: props.isPinned ? gt`Unpin` : gt`Pin`,
@@ -137,8 +187,16 @@ function MobileSpaceRoomRow(props: {
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-baseline justify-between gap-2">
-                <span className="truncate text-base font-semibold text-foreground">
-                  {room.title}
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate text-base font-semibold text-foreground">
+                    {room.title}
+                  </span>
+                  {props.isMuted ? (
+                    <BellOffIcon
+                      className="size-3.5 shrink-0 text-muted-foreground/70"
+                      aria-hidden="true"
+                    />
+                  ) : null}
                 </span>
                 {timeLabel ? (
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
@@ -169,15 +227,77 @@ function MobileSpaceRoomRow(props: {
                   </span>
                 </div>
                 {room.unread > 0 ? (
-                  <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-3xs font-semibold text-primary-foreground tabular-nums">
+                  <span
+                    className={cn(
+                      "flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-3xs font-semibold tabular-nums",
+                      props.isMuted
+                        ? "bg-muted text-muted-foreground"
+                        : "bg-primary text-primary-foreground",
+                    )}
+                  >
                     {room.unread > 99 ? "99+" : room.unread}
                   </span>
+                ) : props.isMarkedUnread ? (
+                  <span className="size-2.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
                 ) : null}
               </div>
             </div>
           </button>
         )}
       </MobileSwipeableRow>
+    </div>
+  );
+}
+
+function MobileTopicRow(props: {
+  readonly space: MxSpace;
+  readonly topic: MxSubscribedTopic;
+  readonly now: number;
+  readonly showSeparator: boolean;
+  readonly onOpen: () => void;
+}) {
+  const { space, topic, now } = props;
+  const room = space.rooms.find((candidate) => candidate.id === topic.roomId);
+  const timeLabel = listTime(topic.lastAt, now);
+  const replyCount = topic.topicState.replies.length;
+  const lastReply = topic.topicState.replies.at(-1);
+  const preview = lastReply?.text.trim() || topic.root?.text.trim() || room?.title || "";
+
+  return (
+    <div>
+      {props.showSeparator ? (
+        <div className="mr-4 ml-[72px] h-px bg-border/60" aria-hidden="true" />
+      ) : null}
+      <button
+        type="button"
+        onClick={props.onOpen}
+        className="flex w-full items-center gap-3.5 px-4 py-3.5 text-left transition-colors active:bg-foreground/[0.04]"
+      >
+        <div className="shrink-0">
+          <TopicFace size={44} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="truncate text-base font-semibold text-foreground">{topic.title}</span>
+            {timeLabel ? (
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                {timeLabel}
+              </span>
+            ) : null}
+          </div>
+          <div className="mt-1 flex items-center justify-between gap-2">
+            <span className="truncate text-sm text-muted-foreground">
+              {room ? `${room.title} · ` : ""}
+              {preview}
+            </span>
+            {replyCount > 0 ? (
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                {replyCount}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      </button>
     </div>
   );
 }
@@ -219,18 +339,22 @@ export function MobileSpaceList(props: {
   readonly now: number;
   readonly demo: boolean;
   readonly onOpenRoom: (roomId: string) => void;
+  readonly onOpenThread?: (roomId: string, seq: number) => void;
   readonly onCreateChannel: (name: string, memberIds: ReadonlyArray<string>) => void;
   readonly onCreateAssistant: () => void;
   readonly onOpenAssistantsSettings: () => void;
 }) {
   const { space, now } = props;
   const gt = useGT();
+  const ui = useMessengerUiState();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primaryEnv =
     environments.find((env) => env.environmentId === primaryEnvironmentId) ?? environments[0];
-  const pinnedRoomIds = useMobilePinnedRoomIds();
-  const dismissedRooms = useMobileDismissedRooms();
+  const pinnedRoomIds = ui.pinnedRoomIds;
+  const solvedRoomIdSet = new Set(ui.solvedRoomIds);
+  const mutedRoomIdSet = new Set(ui.mutedRoomIds);
+  const markedUnreadRoomIdSet = new Set(ui.markedUnreadRoomIds);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -256,13 +380,18 @@ export function MobileSpaceList(props: {
 
   const handleOpenRoom = (roomId: string) => {
     setOpenSwipeRoomId(null);
-    restoreMobileRoom(roomId);
+    unsolveRoom(roomId);
+    clearMarkUnreadRoom(roomId);
     props.onOpenRoom(roomId);
   };
 
   const handleCollapseRoom = (room: MxRoom) => {
     setOpenSwipeRoomId(null);
-    dismissMobileRoom(room.id, roomLatestTimestamp(space, room));
+    if (solvedRoomIdSet.has(room.id)) {
+      unsolveRoom(room.id);
+      return;
+    }
+    solveRoom(room.id);
     setUndoRemoved({ roomId: room.id, title: room.title });
     if (undoTimerRef.current !== null) {
       window.clearTimeout(undoTimerRef.current);
@@ -279,21 +408,43 @@ export function MobileSpaceList(props: {
   const sortedRooms = [...space.rooms].toSorted(
     (left, right) => roomLatestTimestamp(space, right) - roomLatestTimestamp(space, left),
   );
-  const isRoomDismissed = (room: MxRoom) => {
-    const dismissedAt = dismissedRooms[room.id];
-    if (dismissedAt === undefined) return false;
-    if (room.unread > 0) return false;
-    return roomLatestTimestamp(space, room) <= dismissedAt;
+  const isRoomSolved = (room: MxRoom) => {
+    if (!solvedRoomIdSet.has(room.id)) return false;
+    if (room.unread > 0 || markedUnreadRoomIdSet.has(room.id)) return false;
+    return true;
   };
-  const visibleRooms = needle !== "" ? sortedRooms : sortedRooms.filter((r) => !isRoomDismissed(r));
-  const unreadRoomCount = visibleRooms.filter((room) => room.unread > 0).length;
+  const solvedRooms = sortedRooms.filter(isRoomSolved);
+  const visibleRooms =
+    filter === "solved"
+      ? solvedRooms
+      : needle !== ""
+        ? sortedRooms
+        : sortedRooms.filter((r) => !isRoomSolved(r));
+  const isRoomUnread = (room: MxRoom) => room.unread > 0 || markedUnreadRoomIdSet.has(room.id);
+  const unreadRoomCount = sortedRooms.filter((r) => !isRoomSolved(r) && isRoomUnread(r)).length;
 
-  const filteredRooms = visibleRooms.filter((room) => {
-    if (filter === "dm" && room.kind !== "dm") return false;
-    if (filter === "channel" && room.kind !== "channel") return false;
-    if (filter === "unread" && room.unread <= 0) return false;
-    return matches(room.title) || matches(roomPreview(space, room));
-  });
+  const messageTopics = spaceMessageTopics(space);
+  const filteredTopics =
+    filter === "topic"
+      ? messageTopics.filter((topic) => {
+          const room = space.rooms.find((candidate) => candidate.id === topic.roomId);
+          return (
+            matches(topic.title) ||
+            (room !== undefined && matches(room.title)) ||
+            matches(topic.root?.text ?? "")
+          );
+        })
+      : [];
+
+  const filteredRooms =
+    filter === "topic"
+      ? []
+      : visibleRooms.filter((room) => {
+          if (filter === "dm" && room.kind !== "dm") return false;
+          if (filter === "channel" && room.kind !== "channel") return false;
+          if (filter === "unread" && !isRoomUnread(room)) return false;
+          return matches(room.title) || matches(roomPreview(space, room));
+        });
 
   const explicitPinnedRooms = pinnedRoomIds
     .map((id) => sortedRooms.find((room) => room.id === id))
@@ -308,9 +459,9 @@ export function MobileSpaceList(props: {
   const activeRooms: Array<{ room: MxRoom; status: "working" | "waiting" }> = [];
   const otherRooms: MxRoom[] = [];
   for (const room of filteredRooms) {
-    if (isRoomWaiting(space, room.id)) {
+    if (isRoomWaiting(space, room.id, now, ui.snoozedTasks)) {
       activeRooms.push({ room, status: "waiting" });
-    } else if (isRoomWorking(space, room.id)) {
+    } else if (isRoomWorking(space, room.id, now, ui.snoozedTasks)) {
       activeRooms.push({ room, status: "working" });
     } else {
       otherRooms.push(room);
@@ -321,7 +472,7 @@ export function MobileSpaceList(props: {
     space.rooms.filter((room) => room.kind === "dm").map((room) => room.assistantId),
   );
   const freshAssistants =
-    filter === "channel" || filter === "unread"
+    filter === "channel" || filter === "unread" || filter === "topic" || filter === "solved"
       ? []
       : space.assistants.filter(
           (assistant) =>
@@ -329,9 +480,20 @@ export function MobileSpaceList(props: {
             (matches(assistant.name) || matches(assistant.tagline)),
         );
 
-  const totalUnread = space.rooms.reduce((sum, room) => sum + room.unread, 0);
-  const waitingBadge = countSpaceWaitingItems(space);
-  const hasAny = activeRooms.length > 0 || otherRooms.length > 0 || freshAssistants.length > 0;
+  const totalUnread = sortedRooms.reduce((sum, room) => {
+    if (isRoomSolved(room) || mutedRoomIdSet.has(room.id)) return sum;
+    if (room.unread > 0) return sum + room.unread;
+    return markedUnreadRoomIdSet.has(room.id) ? sum + 1 : sum;
+  }, 0);
+  const waitingBadge = countSpaceWaitingItems(space, {
+    now,
+    localSnoozedTasks: ui.snoozedTasks,
+  });
+  const hasAny =
+    activeRooms.length > 0 ||
+    otherRooms.length > 0 ||
+    freshAssistants.length > 0 ||
+    filteredTopics.length > 0;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the layout-owned dock badges in step with the visible tab
   useLayoutEffect(() => {
@@ -428,7 +590,7 @@ export function MobileSpaceList(props: {
                 type="button"
                 aria-label={gt`Clear search`}
                 onClick={() => setQuery("")}
-                className="flex size-6 items-center justify-center rounded-full text-muted-foreground"
+                className="-mr-1.5 flex size-9 items-center justify-center rounded-full text-muted-foreground"
               >
                 <XIcon className="size-4" />
               </button>
@@ -443,7 +605,7 @@ export function MobileSpaceList(props: {
           if (openSwipeRoomId !== null) setOpenSwipeRoomId(null);
         }}
       >
-        <div className="flex items-center gap-2 overflow-x-auto px-4 pt-1 pb-3">
+        <div className="mobile-sticky-filter-tabs flex items-center gap-2 overflow-x-auto px-4 pt-1 pb-3">
           <button
             type="button"
             data-active={filter === "all" ? "true" : undefined}
@@ -468,6 +630,19 @@ export function MobileSpaceList(props: {
           >
             <T>Channels</T>
           </button>
+          {messageTopics.length > 0 ? (
+            <button
+              type="button"
+              data-active={filter === "topic" ? "true" : undefined}
+              onClick={() => setFilter("topic")}
+              className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
+            >
+              <span>
+                <T>Topics</T>
+              </span>
+              <span className="tabular-nums opacity-75">{messageTopics.length}</span>
+            </button>
+          ) : null}
           <button
             type="button"
             data-active={filter === "unread" ? "true" : undefined}
@@ -481,6 +656,19 @@ export function MobileSpaceList(props: {
               <span className="tabular-nums opacity-75">{unreadRoomCount}</span>
             ) : null}
           </button>
+          {solvedRooms.length > 0 ? (
+            <button
+              type="button"
+              data-active={filter === "solved" ? "true" : undefined}
+              onClick={() => setFilter("solved")}
+              className="mobile-filter-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors"
+            >
+              <span>
+                <T>Collapsed</T>
+              </span>
+              <span className="tabular-nums opacity-75">{solvedRooms.length}</span>
+            </button>
+          ) : null}
         </div>
 
         {showPinnedStrip ? (
@@ -491,7 +679,7 @@ export function MobileSpaceList(props: {
             <div className="grid grid-cols-4 gap-2.5">
               {pinnedStripRooms.map((room) => {
                 const assistant = assistantOf(space, room.assistantId);
-                const working = isRoomWorking(space, room.id);
+                const working = isRoomWorking(space, room.id, now, ui.snoozedTasks);
                 const hasMention = (room.unreadMentions ?? 0) > 0;
                 return (
                   <button
@@ -544,6 +732,30 @@ export function MobileSpaceList(props: {
           </div>
         ) : (
           <div>
+            {filteredTopics.length > 0 ? (
+              <section aria-label={gt`Topics`}>
+                <div className="px-4 pt-1 pb-1 text-xs font-semibold text-muted-foreground">
+                  <T>Topics</T>
+                </div>
+                {filteredTopics.map((topic, index) => (
+                  <MobileTopicRow
+                    key={topic.key}
+                    space={space}
+                    topic={topic}
+                    now={now}
+                    showSeparator={index > 0}
+                    onOpen={() => {
+                      if (props.onOpenThread) {
+                        props.onOpenThread(topic.roomId, topic.recordSeq);
+                      } else {
+                        handleOpenRoom(topic.roomId);
+                      }
+                    }}
+                  />
+                ))}
+              </section>
+            ) : null}
+
             {activeRooms.length > 0 ? (
               <section aria-label={gt`In progress`}>
                 <div className="px-4 pt-1 pb-1 text-xs font-semibold text-muted-foreground">
@@ -558,6 +770,9 @@ export function MobileSpaceList(props: {
                     status={status}
                     showSeparator={index > 0}
                     isPinned={pinnedRoomIds.includes(room.id)}
+                    isMuted={mutedRoomIdSet.has(room.id)}
+                    isMarkedUnread={markedUnreadRoomIdSet.has(room.id)}
+                    isSolved={filter === "solved"}
                     isSwipeOpen={openSwipeRoomId === room.id}
                     onSwipeOpenChange={(open) =>
                       setOpenSwipeRoomId((current) =>
@@ -571,7 +786,7 @@ export function MobileSpaceList(props: {
                     }
                     onTogglePin={() => {
                       setOpenSwipeRoomId(null);
-                      toggleMobilePinnedRoom(room.id);
+                      togglePinRoom(room.id);
                     }}
                     onCollapse={() => handleCollapseRoom(room)}
                     onOpen={() => handleOpenRoom(room.id)}
@@ -588,7 +803,7 @@ export function MobileSpaceList(props: {
                     activeRooms.length > 0 ? "pt-4" : "pt-1",
                   )}
                 >
-                  <T>Recent</T>
+                  {filter === "solved" ? <T>Collapsed</T> : <T>Recent</T>}
                 </div>
                 {otherRooms.map((room, index) => (
                   <MobileSpaceRoomRow
@@ -599,6 +814,9 @@ export function MobileSpaceList(props: {
                     status="idle"
                     showSeparator={index > 0}
                     isPinned={pinnedRoomIds.includes(room.id)}
+                    isMuted={mutedRoomIdSet.has(room.id)}
+                    isMarkedUnread={markedUnreadRoomIdSet.has(room.id)}
+                    isSolved={filter === "solved"}
                     isSwipeOpen={openSwipeRoomId === room.id}
                     onSwipeOpenChange={(open) =>
                       setOpenSwipeRoomId((current) =>
@@ -612,7 +830,7 @@ export function MobileSpaceList(props: {
                     }
                     onTogglePin={() => {
                       setOpenSwipeRoomId(null);
-                      toggleMobilePinnedRoom(room.id);
+                      togglePinRoom(room.id);
                     }}
                     onCollapse={() => handleCollapseRoom(room)}
                     onOpen={() => handleOpenRoom(room.id)}
@@ -650,7 +868,7 @@ export function MobileSpaceList(props: {
             <button
               type="button"
               onClick={() => {
-                restoreMobileRoom(undoRemoved.roomId);
+                unsolveRoom(undoRemoved.roomId);
                 setUndoRemoved(null);
               }}
               className="rounded-full bg-primary/15 px-3 py-1 text-xs font-semibold text-primary active:opacity-75"
